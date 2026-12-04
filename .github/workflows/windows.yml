@@ -33,3 +33,5 @@ jobs:
           dotnet-version: 8.0.x
       - name: Build the C# core
         run: dotnet build windows/src/OpenBoard.Core -c Release
+      - name: Test the C# core against the Rust DLL
+        run: dotnet test windows/tests/OpenBoard.Core.Tests -c Release --logger "console;verbosity=normal"
