@@ -4,6 +4,7 @@ pub mod agent;
 pub mod cli;
 mod db;
 mod error;
+pub mod ffi;
 mod model;
 pub mod previous;
 mod search;

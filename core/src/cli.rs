@@ -81,14 +81,47 @@ fn take_store_option(args: &mut Vec<String>) -> Option<String> {
 }
 
 fn default_store() -> String {
-    let home = std::env::var("HOME").map(PathBuf::from).unwrap_or_default();
-    let path = home.join("Library/Application Support/OpenBoard/OpenBoard.sqlite");
+    let path = default_store_path();
     // Data kept under the app's previous name comes along the first time.
     let _ = crate::previous::adopt_data(&path);
     path.to_string_lossy().into_owned()
 }
 
+/// Where the app keeps its data on this platform, and so where the command looks by default:
+/// `~/Library/Application Support/OpenBoard` on macOS, `%APPDATA%\OpenBoard` on Windows, and the XDG
+/// data folder elsewhere.
+pub fn default_store_path() -> PathBuf {
+    data_folder().join("OpenBoard").join("OpenBoard.sqlite")
+}
+
+fn data_folder() -> PathBuf {
+    let variable = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from);
+    if cfg!(target_os = "macos") {
+        variable("HOME").unwrap_or_default().join("Library/Application Support")
+    } else if cfg!(windows) {
+        variable("APPDATA")
+            .or_else(|| variable("USERPROFILE").map(|home| home.join("AppData").join("Roaming")))
+            .unwrap_or_default()
+    } else {
+        variable("XDG_DATA_HOME")
+            .or_else(|| variable("HOME").map(|home| home.join(".local").join("share")))
+            .unwrap_or_default()
+    }
+}
+
 fn fail(message: &str) -> i32 {
     eprintln!("openboard: {message}");
     1
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_default_store_is_in_the_platform_data_folder() {
+        let path = super::default_store_path();
+        assert!(path.ends_with("OpenBoard/OpenBoard.sqlite"), "{}", path.display());
+        if cfg!(windows) {
+            assert!(path.to_string_lossy().contains("AppData") || std::env::var_os("APPDATA").is_some());
+        }
+    }
 }
