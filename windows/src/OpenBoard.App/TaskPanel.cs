@@ -1,0 +1,366 @@
+using System.Globalization;
+using Microsoft.UI.Text;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using OpenBoard.Core;
+using Windows.ApplicationModel.DataTransfer;
+using Windows.System;
+
+namespace OpenBoard.App;
+
+/// <summary>
+/// The task panel beside the board, with Details and History. Its controls are built once and kept, and
+/// a redraw only sets their values, so typing is never interrupted. Title and notes save after a 2 s
+/// pause, on Enter (title), on leaving the field, or with the ✓ that shows while they're unsaved;
+/// everything else saves at once.
+/// </summary>
+public sealed class TaskPanel
+{
+    private static readonly TimeSpan TypingPause = TimeSpan.FromSeconds(2);
+
+    private readonly MainWindow shell;
+    private readonly Grid root = new() { Padding = new Thickness(12, 12, 12, 0) };
+    private readonly SelectorBar tabs = new();
+    private readonly SelectorBarItem detailsTab = new() { Text = "Details" };
+    private readonly SelectorBarItem historyTab = new() { Text = "History" };
+    private readonly ScrollViewer detailsScroll = new() { HorizontalScrollMode = ScrollMode.Disabled };
+    private readonly ScrollViewer historyScroll = new() { HorizontalScrollMode = ScrollMode.Disabled };
+    private readonly TextBlock breadcrumb = Ui.Caption("");
+    private readonly TextBlock identifier = Ui.Text("", 12, FontWeights.SemiBold, null);
+    private readonly TextBox title = new() { TextWrapping = TextWrapping.Wrap, FontSize = 20, FontWeight = FontWeights.SemiBold, PlaceholderText = "Title", AcceptsReturn = false };
+    private readonly Button saveTitle;
+    private readonly ComboBox status = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
+    private readonly ComboBox kind = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
+    private readonly ComboBox priority = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
+    private readonly ComboBox module = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
+    private readonly CalendarDatePicker due = new() { HorizontalAlignment = HorizontalAlignment.Stretch, PlaceholderText = "No due date" };
+    private readonly Button clearDue;
+    private readonly FlowPanel labels = new() { Spacing = 4 };
+    private readonly Button saveNotes;
+    private readonly MarkdownEditor notes;
+    private readonly StackPanel dates = new() { Spacing = 4 };
+    private readonly DispatcherTimer pause = new() { Interval = TypingPause };
+    private string? taskId;
+    private bool syncing;
+    private bool showsHistory;
+
+    public FrameworkElement Element => root;
+    private AppModel Model => shell.Model;
+
+    public TaskPanel(MainWindow shell)
+    {
+        this.shell = shell;
+        notes = new MarkdownEditor(shell) { Placeholder = "Add notes…" };
+        root.Id("task-panel");
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+
+        tabs.Items.Add(detailsTab);
+        tabs.Items.Add(historyTab);
+        tabs.SelectedItem = detailsTab;
+        detailsTab.Id("panel-tab-details");
+        historyTab.Id("panel-tab-history");
+        tabs.SelectionChanged += (_, _) =>
+        {
+            showsHistory = tabs.SelectedItem == historyTab;
+            ShowTab();
+        };
+        var expand = Ui.IconButton("", "Open in a larger window (Ctrl+O)", () =>
+        {
+            if (Model.SelectedTask is { } task) Model.OpenInSheet(task);
+        }, 12).Id("panel-expand");
+        var close = Ui.IconButton("", "Close (Esc)", () => Model.SelectedTaskId = null, 12).Id("panel-close");
+        var more = Ui.IconButton("", "More", () => { }, 12).Id("panel-more");
+        more.Click += (_, _) =>
+        {
+            if (Model.SelectedTask is { } task) Parts.TaskMenu(shell, task).ShowAt(more);
+        };
+        root.Children.Add(Ui.Columns("*,auto,auto,auto", tabs, expand, more, close));
+
+        // Details.
+        saveTitle = SaveButton(SaveText).Id("panel-save-title");
+        saveNotes = SaveButton(SaveText).Id("panel-save-notes");
+        title.Id("panel-title");
+        title.TextChanged += (_, _) => TextEdited();
+        title.KeyDown += (_, e) =>
+        {
+            if (e.Key == VirtualKey.Enter)
+            {
+                e.Handled = true;
+                SaveText();
+            }
+        };
+        title.LostFocus += (_, _) => SaveText();
+        notes.Changed += TextEdited;
+        notes.FocusLost += SaveText;
+        notes.Element.Id("panel-notes");
+        pause.Tick += (_, _) =>
+        {
+            pause.Stop();
+            SaveText();
+        };
+
+        foreach (var value in Names.Kinds) kind.Items.Add(new ComboBoxItem { Content = Ui.Row(8, Parts.KindIcon(value), Ui.Text(value.Title())), Tag = value });
+        foreach (var value in Names.Priorities) priority.Items.Add(new ComboBoxItem { Content = Ui.Row(8, Parts.PriorityIcon(value), Ui.Text(value.Title())), Tag = value });
+        status.Id("panel-status");
+        kind.Id("panel-type");
+        priority.Id("panel-priority");
+        module.Id("panel-module");
+        due.Id("panel-due");
+        status.SelectionChanged += (_, _) =>
+        {
+            if (syncing || Model.SelectedTask is not { } task || status.SelectedItem is not ComboBoxItem { Tag: Lane lane } || lane.Id == task.LaneId) return;
+            Model.MoveTask(task.Id, lane, 0);
+        };
+        kind.SelectionChanged += (_, _) =>
+        {
+            if (syncing || Model.SelectedTask is not { } task || kind.SelectedItem is not ComboBoxItem { Tag: TaskKind value }) return;
+            Model.Save(task with { Kind = value });
+        };
+        priority.SelectionChanged += (_, _) =>
+        {
+            if (syncing || Model.SelectedTask is not { } task || priority.SelectedItem is not ComboBoxItem { Tag: Priority value }) return;
+            Model.SetPriority(value, task);
+        };
+        module.SelectionChanged += (_, _) =>
+        {
+            if (syncing || Model.SelectedTask is not { } task || module.SelectedItem is not ComboBoxItem item) return;
+            Model.Save(task with { ModuleId = item.Tag as string });
+        };
+        due.DateChanged += (_, _) =>
+        {
+            if (syncing || Model.SelectedTask is not { } task) return;
+            var day = due.Date is { } date ? Day.String(date.DateTime) : null;
+            if (day != task.DueDate) Model.Save(task with { DueDate = day });
+        };
+        clearDue = Ui.IconButton("", "No due date", () => due.Date = null, 10).Id("panel-clear-due");
+        var copy = Ui.IconButton("", "Copy ID", () =>
+        {
+            if (Model.SelectedTask is not { } task) return;
+            var package = new DataPackage();
+            package.SetText(Model.Identifier(task));
+            Clipboard.SetContent(package);
+        }, 11).Id("panel-copy-id");
+
+        var head = Ui.Column(6,
+            Ui.Columns("*,auto", Ui.Row(6, breadcrumb, Ui.Icon("", 9, Ui.TextTertiary), identifier), copy),
+            Ui.Columns("*,auto", title, saveTitle));
+        var properties = Ui.Column(6,
+            Property("Status", "", status),
+            Property("Type", "", kind),
+            Property("Priority", "", priority),
+            Property("Labels", "", labels),
+            Property("Due date", "", Ui.Columns("*,auto", due, clearDue)),
+            Property("Module", "", module));
+        var notesGroup = Ui.Column(6,
+            Ui.Columns("*,auto", Ui.BodyStrong("Notes"), saveNotes),
+            notes.Element);
+        var details = Ui.Column(10, Group(head), Group(properties), Group(notesGroup), Group(dates));
+        details.Padding = new Thickness(0, 10, 0, 16);
+        detailsScroll.Content = details;
+        Grid.SetRow(detailsScroll, 1);
+        Grid.SetRow(historyScroll, 1);
+        root.Children.Add(detailsScroll);
+        root.Children.Add(historyScroll);
+        historyScroll.Id("panel-history");
+        ShowTab();
+    }
+
+    private static Button SaveButton(Action save)
+    {
+        var button = new Button
+        {
+            Content = Ui.Icon("", 12),
+            Padding = new Thickness(6),
+            Visibility = Visibility.Collapsed,
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(6, 0, 0, 0),
+            Style = (Style)Application.Current.Resources["AccentButtonStyle"],
+        }.Tip("Save");
+        button.Click += (_, _) => save();
+        return button;
+    }
+
+    private static Border Group(UIElement content) => new()
+    {
+        Child = content,
+        Padding = new Thickness(12),
+        CornerRadius = new CornerRadius(8),
+        Background = Ui.CardBackground,
+        BorderBrush = Ui.CardStroke,
+        BorderThickness = new Thickness(1),
+    };
+
+    private static FrameworkElement Property(string name, string glyph, FrameworkElement control) =>
+        Ui.Columns("96,*", Ui.Row(8, Ui.Icon(glyph, 13, Ui.TextSecondary), Ui.Text(name, 13, null, Ui.TextSecondary)), control);
+
+    private void ShowTab()
+    {
+        detailsScroll.Visibility = showsHistory ? Visibility.Collapsed : Visibility.Visible;
+        historyScroll.Visibility = showsHistory ? Visibility.Visible : Visibility.Collapsed;
+        if (showsHistory && Model.SelectedTask is { } task) RenderHistory(task);
+    }
+
+    // MARK: Rendering
+
+    public void Render()
+    {
+        if (!Model.ShowsInspector || Model.SelectedTask is not { } task)
+        {
+            if (taskId is not null) SaveText();
+            root.Visibility = Visibility.Collapsed;
+            taskId = null;
+            return;
+        }
+        root.Visibility = Visibility.Visible;
+        var isNew = task.Id != taskId;
+        if (isNew && taskId is not null) SaveText();
+        taskId = task.Id;
+        syncing = true;
+        try
+        {
+            foreach (var group in ((StackPanel)detailsScroll.Content).Children.OfType<Border>())
+            {
+                group.Background = Ui.CardBackground;
+                group.BorderBrush = Ui.CardStroke;
+            }
+            breadcrumb.Text = Model.ProjectOf(task)?.Name ?? "";
+            breadcrumb.Foreground = Ui.TextSecondary;
+            identifier.Text = Model.Identifier(task);
+            identifier.Foreground = Ui.TextPrimary;
+            if (isNew || (title.FocusState == FocusState.Unfocused && !TitleUnsaved(task))) title.Text = task.Title;
+            if (isNew || (!notes.IsFocused && !NotesUnsaved(task))) notes.Text = task.Notes;
+            if (isNew) detailsScroll.ChangeView(null, 0, null, true);
+
+            status.Items.Clear();
+            foreach (var lane in Model.LanesFor(task.ProjectId))
+            {
+                var item = new ComboBoxItem { Content = Ui.Row(8, Parts.StatusIcon(lane.Status), Ui.Text(lane.Name)), Tag = lane };
+                status.Items.Add(item);
+                if (lane.Id == task.LaneId) status.SelectedItem = item;
+            }
+            kind.SelectedItem = kind.Items.OfType<ComboBoxItem>().FirstOrDefault(item => (TaskKind)item.Tag == task.Kind);
+            priority.SelectedItem = priority.Items.OfType<ComboBoxItem>().FirstOrDefault(item => (Priority)item.Tag == task.Priority);
+            module.Items.Clear();
+            var none = new ComboBoxItem { Content = "None", Tag = null };
+            module.Items.Add(none);
+            module.SelectedItem = none;
+            foreach (var value in Model.ModulesFor(task.ProjectId))
+            {
+                var item = new ComboBoxItem { Content = value.Name, Tag = value.Id };
+                module.Items.Add(item);
+                if (value.Id == task.ModuleId) module.SelectedItem = item;
+            }
+            due.Date = Day.Date(task.DueDate) is { } date ? new DateTimeOffset(date) : null;
+            clearDue.Visibility = task.DueDate is null ? Visibility.Collapsed : Visibility.Visible;
+            RenderLabels(task);
+            RenderDates(task);
+            UpdateSaveButtons(task);
+            if (showsHistory) RenderHistory(task);
+        }
+        finally
+        {
+            syncing = false;
+        }
+    }
+
+    private void RenderLabels(TaskItem task)
+    {
+        labels.Children.Clear();
+        var taskLabels = Model.LabelsOf(task);
+        if (taskLabels.Count == 0) labels.Children.Add(Ui.Text("None", 13, null, Ui.TextTertiary));
+        foreach (var label in taskLabels) labels.Children.Add(Parts.LabelChip(label));
+        var add = new Button { Content = Ui.Icon("", 10), Padding = new Thickness(6, 3, 6, 3) }.Tip("Add or remove labels").Id("panel-labels");
+        var menu = new MenuFlyout();
+        foreach (var label in Model.LabelsFor(task.ProjectId))
+        {
+            menu.Items.Add(Ui.Toggle(label.Name, task.LabelIds.Contains(label.Id), _ =>
+            {
+                if (Model.SelectedTask is { } current) Model.ToggleLabel(label, current);
+            }));
+        }
+        if (menu.Items.Count > 0) menu.Items.Add(Ui.Separator());
+        menu.Items.Add(Ui.Item("Manage Labels…", () => Model.ProjectBeingEdited = Model.ProjectOf(task), ""));
+        add.Flyout = menu;
+        labels.Children.Add(add);
+    }
+
+    private void RenderDates(TaskItem task)
+    {
+        dates.Children.Clear();
+        void Line(string name, long millis) =>
+            dates.Children.Add(Ui.Columns("96,*", Ui.Caption(name), Ui.Text(Day.Timestamp(millis), 12, null, Ui.TextSecondary)));
+        Line("Created", task.CreatedAt);
+        var history = Model.History(task);
+        if (history.Count > 0 && history[^1].At > task.CreatedAt) Line("Updated", history.Max(change => change.At));
+        if (task.CompletedAt is { } completed) Line("Completed", completed);
+    }
+
+    private void RenderHistory(TaskItem task)
+    {
+        var changes = Model.History(task);
+        if (changes.Count == 0)
+        {
+            historyScroll.Content = Ui.Unavailable("", "No Changes Yet", "Edits to this work item show here.").Margin(0, 60, 0, 0);
+            return;
+        }
+        var column = Ui.Column(8);
+        column.Padding = new Thickness(0, 10, 0, 16);
+        foreach (var change in changes.OrderByDescending(change => change.At))
+        {
+            var heading = change.Field == "created" ? "Created" : char.ToUpperInvariant(change.Field[0]) + change.Field[1..];
+            var body = Ui.Column(4, Ui.Columns("*,auto", Ui.Text(heading, 13, FontWeights.SemiBold), Ui.Caption(Day.Relative(change.At)).Tip(Day.Timestamp(change.At))));
+            if (change.Field == "created")
+            {
+                body.Children.Add(Ui.Caption($"In {change.NewValue}"));
+            }
+            else if (change.Field is not ("archived" or "restored"))
+            {
+                body.Children.Add(Value(change.OldValue, change.Field, isOld: true));
+                body.Children.Add(Ui.Row(6, Ui.Icon("", 11, Ui.TextTertiary), Value(change.NewValue, change.Field, isOld: false)));
+            }
+            column.Children.Add(Group(Ui.Columns("auto,*", Ui.Icon(Names.HistoryGlyph(change.Field), 14, Ui.TextSecondary).Margin(0, 2, 10, 0).Align(vertical: VerticalAlignment.Top), body)));
+        }
+        historyScroll.Content = column;
+    }
+
+    private static TextBlock Value(string text, string field, bool isOld)
+    {
+        var block = Ui.Text(text.Length == 0 ? "None" : text, 13, null, isOld ? Ui.TextTertiary : Ui.TextPrimary, wrap: true);
+        block.MaxLines = field == "notes" ? 4 : 2;
+        if (isOld) block.TextDecorations = TextDecorations.Strikethrough;
+        return block;
+    }
+
+    // MARK: Saving text
+
+    private bool TitleUnsaved(TaskItem task) => title.Text != task.Title;
+    private bool NotesUnsaved(TaskItem task) => notes.Text != task.Notes;
+
+    private void TextEdited()
+    {
+        if (syncing || Model.SelectedTask is not { } task) return;
+        UpdateSaveButtons(task);
+        pause.Stop();
+        pause.Start();
+    }
+
+    private void UpdateSaveButtons(TaskItem task)
+    {
+        saveTitle.Visibility = TitleUnsaved(task) ? Visibility.Visible : Visibility.Collapsed;
+        saveNotes.Visibility = NotesUnsaved(task) ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void SaveText()
+    {
+        pause.Stop();
+        if (syncing || taskId is null) return;
+        var task = Model.Tasks.FirstOrDefault(item => item.Id == taskId);
+        if (task is null) return;
+        var newTitle = title.Text.Trim();
+        if (newTitle.Length == 0) newTitle = task.Title;
+        var edited = task with { Title = newTitle, Notes = notes.Text };
+        if (!edited.Same(task)) Model.Save(edited);
+        if (Model.Tasks.FirstOrDefault(item => item.Id == taskId) is { } saved) UpdateSaveButtons(saved);
+    }
+}

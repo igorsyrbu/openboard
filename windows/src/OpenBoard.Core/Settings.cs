@@ -66,7 +66,7 @@ public sealed class AppSettings
     private static readonly Dictionary<string, JsonNode> Defaults = new()
     {
         [SettingKey.Appearance] = "system",
-        [SettingKey.Accent] = "blue",
+        [SettingKey.Accent] = "system",
         [SettingKey.AppIcon] = "columns",
         [SettingKey.AppIconLook] = "light",
         [SettingKey.Density] = "comfortable",

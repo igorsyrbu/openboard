@@ -1,0 +1,210 @@
+using Microsoft.UI.Text;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Shapes;
+using OpenBoard.Core;
+using Windows.ApplicationModel.DataTransfer;
+
+namespace OpenBoard.App;
+
+/// <summary>Pieces every view shares: icons for projects, statuses, types and priorities, chips, menus.</summary>
+public static class Parts
+{
+    /// <summary>A project's icon: its emoji, or the Segoe Fluent glyph for its symbol. Never on a tile.</summary>
+    public static FrameworkElement ProjectIcon(Project? project, double size = 16, bool dotWhenEmpty = false)
+    {
+        var icon = project?.Icon ?? "";
+        if (icon.Length == 0 && dotWhenEmpty) return Ui.Dot(Ui.Token(project?.Color ?? "gray"), size * 0.5).Center();
+        if (ProjectIcons.IsEmoji(icon))
+        {
+            return new TextBlock
+            {
+                Text = icon,
+                FontSize = size * 0.95,
+                FontFamily = new FontFamily("Segoe UI Emoji"),
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                LineHeight = size,
+            };
+        }
+        return Ui.Icon(ProjectIcons.Glyph(icon), size, Ui.TextPrimary).Center();
+    }
+
+    public static FrameworkElement StatusIcon(TaskStatus status, double size = 14) =>
+        Ui.Icon(status.Glyph(), size, status.Color() is { } hex ? Ui.HexBrush(hex) : Ui.TextSecondary).Tip(status.Title());
+
+    public static FrameworkElement KindIcon(TaskKind kind, double size = 14) =>
+        Ui.Icon(kind.Glyph(), size, Ui.HexBrush(kind.Color())).Tip(kind.Title());
+
+    /// <summary>Signal bars for low to high; urgent is a filled badge with an exclamation mark.</summary>
+    public static FrameworkElement PriorityIcon(Priority priority, double size = 14)
+    {
+        if (priority == Priority.Urgent)
+        {
+            var badge = new Border
+            {
+                Width = size,
+                Height = size,
+                CornerRadius = new CornerRadius(3),
+                Background = Ui.HexBrush(Palette.Hex("red")),
+                Child = new TextBlock
+                {
+                    Text = "!",
+                    FontSize = size * 0.8,
+                    FontWeight = FontWeights.Bold,
+                    Foreground = Ui.Solid(Microsoft.UI.Colors.White),
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0, -2, 0, 0),
+                },
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            return badge.Tip("Urgent");
+        }
+        var bars = new StackPanel { Orientation = Orientation.Horizontal, Spacing = size * 0.12, VerticalAlignment = VerticalAlignment.Center, Height = size };
+        var filled = priority.Bars();
+        for (var index = 0; index < 3; index++)
+        {
+            bars.Children.Add(new Rectangle
+            {
+                Width = size * 0.22,
+                Height = size * (0.4 + 0.3 * index),
+                RadiusX = 1,
+                RadiusY = 1,
+                VerticalAlignment = VerticalAlignment.Bottom,
+                Fill = index < filled ? Ui.TextSecondary : Ui.Divider,
+            });
+        }
+        if (priority == Priority.None)
+        {
+            return new TextBlock { Text = "···", Foreground = Ui.TextTertiary, FontSize = size * 0.9, VerticalAlignment = VerticalAlignment.Center }.Tip("No priority");
+        }
+        return bars.Tip(priority.Title());
+    }
+
+    /// <summary>A bordered property chip, the way cards show due dates, labels, and modules.</summary>
+    public static Border Chip(UIElement? leading, string text, Brush? foreground = null, string? tip = null)
+    {
+        var chip = new Border
+        {
+            BorderBrush = Ui.SurfaceStroke,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(4),
+            Padding = new Thickness(6, 1, 6, 2),
+            Child = Ui.Row(4, leading, Ui.Text(text, 12, null, foreground ?? Ui.TextSecondary)),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        if (tip is not null) chip.Tip(tip);
+        return chip;
+    }
+
+    public static Border DueChip(string dueDate, bool isDone)
+    {
+        var overdue = !isDone && Day.IsOverdue(dueDate);
+        var brush = overdue ? Ui.Critical : dueDate == Day.Today && !isDone ? Ui.Caution : Ui.TextSecondary;
+        return Chip(Ui.Icon("", 11, brush), Day.Label(dueDate), brush, overdue ? "Overdue" : "Due date");
+    }
+
+    public static Border LabelChip(TaskLabel label) => Chip(Ui.Dot(Ui.Token(label.Color), 7), label.Name);
+
+    public static Border ModuleChip(Module module) => Chip(Ui.Icon("", 11, Ui.TextSecondary), module.Name, tip: "Module");
+
+    /// <summary>A thin progress bar in a color.</summary>
+    public static FrameworkElement ProgressBar(double fraction, Brush tint, double height = 4)
+    {
+        var track = new Grid { Height = height, CornerRadius = new CornerRadius(height / 2), Background = Ui.Divider };
+        track.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.0001, fraction), GridUnitType.Star) });
+        track.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.0001, 1 - fraction), GridUnitType.Star) });
+        var fill = new Border { Background = tint, CornerRadius = new CornerRadius(height / 2) };
+        if (fraction > 0) track.Children.Add(fill);
+        return track;
+    }
+
+    /// <summary>The project menu, the same wherever a project is right-clicked.</summary>
+    public static MenuFlyout ProjectMenu(MainWindow shell, Project project)
+    {
+        var model = shell.Model;
+        return Ui.Menu(
+            Ui.Item("Change Icon…", () => model.ChangeIcon(project), "", "project-menu-icon"),
+            Ui.Item("Rename", () => model.BeginRename(project), "", "project-menu-rename"),
+            Ui.Item("Edit Theme…", () => model.EditTheme(project), "", "project-menu-theme"),
+            Ui.Item("Project Settings…", () => model.ProjectBeingEdited = project, "", "project-menu-settings"),
+            Ui.Separator(),
+            Ui.Item("New Module…", () => model.NewModule(project), "", "project-menu-module"),
+            Ui.Separator(),
+            Ui.Item("Export Project…", () => _ = DataTransfer.ExportProject(shell, project), "", "project-menu-export"),
+            Ui.Item("Archived Work Items…", () => model.ArchiveProjectId = project.Id, "", "project-menu-archived"),
+            Ui.Item("Manage Projects…", () => model.IsManagingProjects = true, "", "project-menu-manage"),
+            Ui.Separator(),
+            Ui.Item("Archive", () => model.ArchiveProject(project), "", "project-menu-archive"),
+            Ui.Item("Delete…", () => model.ProjectPendingDeletion = project, "", "project-menu-delete"));
+    }
+
+    /// <summary>A work item's menu: on cards, rows, and in the task panel.</summary>
+    public static MenuFlyout TaskMenu(MainWindow shell, TaskItem task)
+    {
+        var model = shell.Model;
+        var lanes = model.LanesFor(task.ProjectId);
+        var status = Ui.Submenu("Status", "", lanes.Select(lane =>
+            (MenuFlyoutItemBase)Ui.Radio(lane.Name, $"lane-{task.Id}", lane.Id == task.LaneId, () => model.MoveTask(task.Id, lane, 0))).ToArray());
+        var priority = Ui.Submenu("Priority", "", Names.Priorities.Select(value =>
+            (MenuFlyoutItemBase)Ui.Radio(value.Title(), $"priority-{task.Id}", value == task.Priority, () => model.SetPriority(value, task))).ToArray());
+        var kind = Ui.Submenu("Type", "", Names.Kinds.Select(value =>
+            (MenuFlyoutItemBase)Ui.Radio(value.Title(), $"kind-{task.Id}", value == task.Kind, () => model.Save(task with { Kind = value }))).ToArray());
+        var labels = model.LabelsFor(task.ProjectId);
+        var labelMenu = labels.Count == 0 ? null : Ui.Submenu("Labels", "", labels.Select(label =>
+            (MenuFlyoutItemBase)Ui.Toggle(label.Name, task.LabelIds.Contains(label.Id), _ => model.ToggleLabel(label, task))).ToArray());
+        var pinned = model.IsPinned(PinKind.Task, task.Id, task.ProjectId);
+        return Ui.Menu(
+            Ui.Item("Open…", () => model.OpenInSheet(task), "", "task-menu-open"),
+            Ui.Item("Rename", () =>
+            {
+                model.SelectedTaskId = task.Id;
+                model.RenamingTaskId = task.Id;
+            }, "", "task-menu-rename"),
+            Ui.Item("Copy ID", () =>
+            {
+                var package = new DataPackage();
+                package.SetText(model.Identifier(task));
+                Clipboard.SetContent(package);
+            }, "", "task-menu-copy-id"),
+            Ui.Separator(),
+            status, priority, kind, labelMenu,
+            Ui.Separator(),
+            Ui.Item(pinned ? "Unpin from Sidebar" : "Pin to Sidebar", () =>
+            {
+                if (pinned) model.Unpin(PinKind.Task, task.Id); else model.PinItem(PinKind.Task, task.Id);
+            }, pinned ? "" : "", "task-menu-pin"),
+            Ui.Item("Archive", () => model.ArchiveTask(task), "", "task-menu-archive"),
+            Ui.Item("Delete Task…", () => model.RequestDelete(task), "", "task-menu-delete"));
+    }
+
+    public static MenuFlyout ModuleMenu(MainWindow shell, Module module)
+    {
+        var model = shell.Model;
+        var pinned = model.IsPinned(PinKind.Module, module.Id, module.ProjectId);
+        return Ui.Menu(
+            Ui.Item("View on Board", () =>
+            {
+                model.Destination = Destination.Project(module.ProjectId);
+                model.ShowWorkItems(module: module);
+            }, ""),
+            Ui.Item("Edit…", () => model.ModuleBeingEdited = module, ""),
+            Ui.Item(pinned ? "Unpin from Sidebar" : "Pin to Sidebar", () =>
+            {
+                if (pinned) model.Unpin(PinKind.Module, module.Id); else model.PinItem(PinKind.Module, module.Id);
+            }, pinned ? "" : ""),
+            Ui.Separator(),
+            Ui.Item("Delete", () => model.DeleteModule(module), ""));
+    }
+
+    /// <summary>Done of total, as the macOS app's TaskProgress.</summary>
+    public static (int Done, int Total, double Fraction, string Percent) Progress(IEnumerable<TaskItem> tasks)
+    {
+        var list = tasks.ToList();
+        var done = list.Count(task => task.Status == TaskStatus.Done);
+        var fraction = list.Count == 0 ? 0 : done / (double)list.Count;
+        return (done, list.Count, fraction, $"{Math.Round(fraction * 100)}%");
+    }
+}
