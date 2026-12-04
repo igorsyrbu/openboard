@@ -18,7 +18,7 @@ public static class Program
     {
         WinRT.ComWrappersSupport.InitializeComWrappers();
         Launch = Launch.FromEnvironment();
-        Application.Start(_ =>
+        Application.Start(start =>
         {
             SynchronizationContext.SetSynchronizationContext(new DispatcherQueueSynchronizationContext(DispatcherQueue.GetForCurrentThread()));
             _ = new App();

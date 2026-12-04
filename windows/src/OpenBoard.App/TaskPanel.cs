@@ -328,7 +328,7 @@ public sealed class TaskPanel
     {
         var block = Ui.Text(text.Length == 0 ? "None" : text, 13, null, isOld ? Ui.TextTertiary : Ui.TextPrimary, wrap: true);
         block.MaxLines = field == "notes" ? 4 : 2;
-        if (isOld) block.TextDecorations = TextDecorations.Strikethrough;
+        if (isOld) block.TextDecorations = Windows.UI.Text.TextDecorations.Strikethrough;
         return block;
     }
 

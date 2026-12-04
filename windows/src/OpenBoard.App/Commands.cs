@@ -112,10 +112,10 @@ public static class Commands
             C("previous-project", "Previous Project", "", VirtualKey.Left, CtrlAlt, HasSpace, () => shell.Sidebar.ShowAdjacent(-1)),
             C("all-projects", "All Projects…", "", VirtualKey.P, Ctrl, () => model.Projects.Count > 0, model.ShowProjectList),
         });
-        foreach (var (project, index) in model.Projects.Take(9).Select((project, index) => (project, index)))
+        foreach (var (target, index) in model.Projects.Take(9).Select((item, position) => (item, position)))
         {
-            view.Add(C($"go-{project.Key}", $"Go to {project.Name}", null, VirtualKey.Number1 + index, Alt, Always,
-                () => model.Pager.Show(project.Id, model)));
+            view.Add(C($"go-{target.Key}", $"Go to {target.Name}", null, VirtualKey.Number1 + index, Alt, Always,
+                () => model.Pager.Show(target.Id, model)));
         }
         view.AddRange(new[]
         {

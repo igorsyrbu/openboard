@@ -1,6 +1,7 @@
-# The Windows app: builds the Rust core (DLL and the openboard command), tests the C# bridge against
-# it, builds the WinUI 3 app self-contained, drives it with the WinApp CLI, and packages zips.
-# On a tag like v0.2.0 the zips are attached to that release.
+# The Windows app: builds the Rust core (DLL and the openboard command) for x64 and ARM64, tests the
+# C# bridge against it, publishes the WinUI 3 app self-contained for both, drives the x64 build with
+# the WinApp CLI (light and dark, screenshots of every screen), and packages zips. On a tag like
+# v0.2.0 the zips are attached to that release.
 name: Windows
 
 on:
@@ -12,26 +13,123 @@ permissions:
   contents: read
 
 jobs:
-  core:
+  build:
     runs-on: windows-latest
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
+
+      - name: Version
+        id: version
+        shell: pwsh
+        run: |
+          $version = '0.0.0'
+          if ($env:GITHUB_REF -like 'refs/tags/v*') { $version = $env:GITHUB_REF_NAME.Substring(1) }
+          "value=$version" >> $env:GITHUB_OUTPUT
+
       - name: Rust tests
         working-directory: core
         run: cargo test --locked
-      - name: Build the core
+      - name: Build the core (x64)
         working-directory: core
         run: cargo build --release --locked
+      - name: Build the core (ARM64)
+        working-directory: core
+        run: |
+          rustup target add aarch64-pc-windows-msvc
+          cargo build --release --locked --target aarch64-pc-windows-msvc
       - name: Smoke-test the command
         shell: pwsh
         run: |
-          $exe = "core/target/release/openboard.exe"
-          & $exe help | Select-Object -First 3
-          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $exe = Resolve-Path core/target/release/openboard.exe
+          $guide = & $exe help 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0) { Write-Host $guide; exit 1 }
+          if ($guide -notmatch 'Working with OpenBoard tasks') { Write-Host $guide; exit 1 }
+          $store = Join-Path $env:TEMP 'smoke.sqlite'
+          $answer = & $exe --store $store projects 2>&1 | Out-String
+          Write-Host "Expected refusal for a missing store: $answer"
+          if ($LASTEXITCODE -ne 1) { exit 1 }
+
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x
-      - name: Build the C# core
-        run: dotnet build windows/src/OpenBoard.Core -c Release
       - name: Test the C# core against the Rust DLL
         run: dotnet test windows/tests/OpenBoard.Core.Tests -c Release --logger "console;verbosity=normal"
+
+      - name: Publish the app (x64)
+        shell: pwsh
+        run: |
+          dotnet publish windows/src/OpenBoard.App/OpenBoard.App.csproj -c Release -r win-x64 -p:Platform=x64 `
+            -p:Version=${{ steps.version.outputs.value }} `
+            -p:CoreLibraryDir="$PWD/core/target/release/" -o dist/OpenBoard-windows-x64
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Publish the app (ARM64)
+        shell: pwsh
+        run: |
+          dotnet publish windows/src/OpenBoard.App/OpenBoard.App.csproj -c Release -r win-arm64 -p:Platform=ARM64 `
+            -p:Version=${{ steps.version.outputs.value }} `
+            -p:CoreLibraryDir="$PWD/core/target/aarch64-pc-windows-msvc/release/" -o dist/OpenBoard-windows-arm64
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Check the published files
+        shell: pwsh
+        run: |
+          foreach ($arch in 'x64', 'arm64') {
+            foreach ($file in 'OpenBoard.exe', 'openboard.exe', 'openboard_core.dll', 'Microsoft.WindowsAppRuntime.Bootstrap.dll', 'resources.pri') {
+              $path = "dist/OpenBoard-windows-$arch/$file"
+              if (-not (Test-Path $path)) { Write-Host "missing $path"; exit 1 }
+            }
+            $size = (Get-ChildItem -Recurse "dist/OpenBoard-windows-$arch" | Measure-Object Length -Sum).Sum / 1MB
+            Write-Host ("{0}: {1:N1} MB" -f $arch, $size)
+          }
+          $guide = & dist/OpenBoard-windows-x64/openboard.exe help 2>&1 | Out-String
+          if ($guide -notmatch 'Working with OpenBoard tasks') { Write-Host $guide; exit 1 }
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install the WinApp CLI
+        run: npm install -g @microsoft/winappcli@0.8.0
+      - name: UI tests (WinApp CLI)
+        shell: pwsh
+        run: ./windows/tests/ui/run.ps1 -App "$PWD/dist/OpenBoard-windows-x64" -Out "$PWD/artifacts/screenshots"
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: artifacts/screenshots
+          if-no-files-found: ignore
+
+      - name: Zip
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force artifacts | Out-Null
+          Compress-Archive -Path dist/OpenBoard-windows-x64/* -DestinationPath artifacts/OpenBoard-windows-x64.zip
+          Compress-Archive -Path dist/OpenBoard-windows-arm64/* -DestinationPath artifacts/OpenBoard-windows-arm64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenBoard-windows-x64
+          path: artifacts/OpenBoard-windows-x64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenBoard-windows-arm64
+          path: artifacts/OpenBoard-windows-arm64.zip
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: OpenBoard-windows-*
+          merge-multiple: true
+      - name: Attach the zips to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+            || gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes ""
+          gh release upload "$GITHUB_REF_NAME" OpenBoard-windows-*.zip --repo "$GITHUB_REPOSITORY" --clobber

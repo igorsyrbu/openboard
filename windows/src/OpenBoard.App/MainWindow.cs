@@ -104,6 +104,7 @@ public sealed class MainWindow : Window
         };
         AppWindow.Changed += (_, e) =>
         {
+            if (e.DidSizeChange) KeepMinimumSize();
             if (e.DidSizeChange || e.DidPositionChange) SaveBoundsSoon();
             if (e.DidPresenterChange) Invalidate();
         };
@@ -259,12 +260,12 @@ public sealed class MainWindow : Window
         Sidebar.Render();
         if (Model.Destination.IsHome || Model.SelectedProject is null)
         {
-            if (pageHost.Content != home.Element) pageHost.Content = home.Element;
+            if (!ReferenceEquals(pageHost.Content, home.Element)) pageHost.Content = home.Element;
             home.Render();
         }
         else
         {
-            if (pageHost.Content != projectView.Element) pageHost.Content = projectView.Element;
+            if (!ReferenceEquals(pageHost.Content, projectView.Element)) pageHost.Content = projectView.Element;
             projectView.Render();
         }
         inspectorColumn.Width = new GridLength(Model.ShowsInspector ? 330 : 0);
@@ -405,6 +406,17 @@ public sealed class MainWindow : Window
 
     // MARK: Window bounds
 
+    /// <summary>The window doesn't get smaller than 800 × 560 (in view pixels).</summary>
+    private void KeepMinimumSize()
+    {
+        if (AppWindow.Presenter is not OverlappedPresenter { State: OverlappedPresenterState.Restored }) return;
+        var scale = Content?.XamlRoot?.RasterizationScale ?? 1;
+        var size = AppWindow.Size;
+        var width = Math.Max(size.Width, (int)(800 * scale));
+        var height = Math.Max(size.Height, (int)(560 * scale));
+        if (width != size.Width || height != size.Height) AppWindow.Resize(new SizeInt32(width, height));
+    }
+
     private DispatcherTimer? boundsTimer;
 
     private void SaveBoundsSoon()
@@ -451,11 +463,6 @@ public sealed class MainWindow : Window
             var width = Math.Min(display.Width - 80, (int)(1320 * Math.Max(1, scale)));
             var height = Math.Min(display.Height - 80, (int)(840 * Math.Max(1, scale)));
             AppWindow.MoveAndResize(new RectInt32(display.X + (display.Width - width) / 2, display.Y + (display.Height - height) / 2, width, height));
-        }
-        if (AppWindow.Presenter is OverlappedPresenter presenterWithLimits)
-        {
-            presenterWithLimits.PreferredMinimumWidth = 800;
-            presenterWithLimits.PreferredMinimumHeight = 560;
         }
     }
 }

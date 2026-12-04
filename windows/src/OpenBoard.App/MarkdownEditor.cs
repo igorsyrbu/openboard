@@ -144,7 +144,7 @@ public sealed class MarkdownEditor
     {
         for (var node = source; node is not null; node = VisualTreeHelper.GetParent(node))
         {
-            if (node is ButtonBase or CheckBox) return true;
+            if (node is Microsoft.UI.Xaml.Controls.Primitives.ButtonBase or CheckBox) return true;
             if (node is Border { Tag: "preview" }) return false;
         }
         return false;

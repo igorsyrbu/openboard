@@ -56,7 +56,7 @@ public sealed class BoardView
         root.SizeChanged += (_, _) => shell.Invalidate();
         root.Tapped += (_, e) =>
         {
-            if (e.OriginalSource == root || e.OriginalSource == lanesPanel || e.OriginalSource == scroll) Model.SelectedTaskId = null;
+            if (ReferenceEquals(e.OriginalSource, root) || ReferenceEquals(e.OriginalSource, lanesPanel) || ReferenceEquals(e.OriginalSource, scroll)) Model.SelectedTaskId = null;
         };
         root.IsTabStop = true;
         root.KeyDown += (_, e) =>

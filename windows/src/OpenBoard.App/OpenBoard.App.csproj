@@ -20,6 +20,7 @@
     <EnableDefaultApplicationDefinition>false</EnableDefaultApplicationDefinition>
     <DefineConstants Condition="'$(Configuration)' == 'Debug' or '$(TestTools)' == 'true'">$(DefineConstants);TEST_TOOLS</DefineConstants>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <!-- Lets the C# type-check on Linux and macOS (resource packaging needs Windows). -->
     <AppxGeneratePriEnabled Condition="!$([MSBuild]::IsOSPlatform('Windows'))">false</AppxGeneratePriEnabled>
     <CoreLibraryDir Condition="'$(CoreLibraryDir)' == ''">$(MSBuildThisFileDirectory)../../../core/target/release/</CoreLibraryDir>

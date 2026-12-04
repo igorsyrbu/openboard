@@ -81,7 +81,7 @@ public static class ProjectList
             var index = shown.FindIndex(project => project.Id == highlighted);
             highlighted = shown[Math.Clamp(index + step, 0, shown.Count - 1)].Id;
             Render();
-            var row = rows.Children.OfType<FrameworkElement>().FirstOrDefault(item => item.Name == $"project-list-{shown.First(p => p.Id == highlighted).Key}");
+            var row = rows.Children.OfType<FrameworkElement>().FirstOrDefault(item => Microsoft.UI.Xaml.Automation.AutomationProperties.GetAutomationId(item) == $"project-list-{shown.First(p => p.Id == highlighted).Key}");
             row?.StartBringIntoView();
         }
 

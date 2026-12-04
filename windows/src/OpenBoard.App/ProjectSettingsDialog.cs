@@ -64,6 +64,7 @@ public static class ProjectSettingsDialog
         var newColor = "blue";
         var newName = new TextBox { PlaceholderText = "New label" }.Id("project-settings-new-label");
         var newDot = ColorButton(() => newColor, color => newColor = color);
+        Button add = new Button { Content = "Add" }.Id("project-settings-add-label");
         void AddLabel()
         {
             if (newName.Text.Trim().Length == 0) return;
@@ -71,13 +72,13 @@ public static class ProjectSettingsDialog
             newName.Text = "";
             RenderLabels();
         }
+        add.Click += (_, _) => AddLabel();
         newName.KeyDown += (_, e) =>
         {
             if (e.Key != VirtualKey.Enter) return;
             e.Handled = true;
             AddLabel();
         };
-        var add = Ui.Button("Add", AddLabel).Id("project-settings-add-label");
 
         void RenderLabels()
         {
