@@ -27,6 +27,9 @@ jobs:
           if ($env:GITHUB_REF -like 'refs/tags/v*') { $version = $env:GITHUB_REF_NAME.Substring(1) }
           "value=$version" >> $env:GITHUB_OUTPUT
 
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
       - name: Rust tests
         working-directory: core
         run: cargo test --locked

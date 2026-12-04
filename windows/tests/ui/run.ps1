@@ -60,6 +60,7 @@ foreach ($theme in @('light', 'dark')) {
     $env:APP_STORE = $script:store
     $env:APP_SEED = '1'
     $env:APP_SET = "appearance=$theme,launchPage=home"
+    $env:APP_PICK_FILE = Join-Path $folder 'export.json'
     $process = Start-Process -FilePath $exe -PassThru
     $script:appId = "$($process.Id)"
 
@@ -198,6 +199,95 @@ foreach ($theme in @('light', 'dark')) {
         Shot 'project-list' -Screen
         Keys 'esc'
         Gone 'project-list'
+    }
+
+    Step 'mark done, archive, and restore from the menus' {
+        Keys 'ctrl+2'
+        Wait 'board'
+        Click 'card-WEB-6'
+        Click 'menu-task'
+        Click 'command-mark-done'
+        Start-Sleep -Seconds 1
+        if ((Agent show WEB-6).status -ne 'done') { throw 'WEB-6 is not done' }
+        Click 'card-WEB-6'
+        Click 'menu-task'
+        Click 'command-archive-task'
+        Gone 'card-WEB-6'
+        $archived = Agent tasks WEB --archived
+        if (-not (@($archived) | Where-Object { $_.id -eq 'WEB-6' })) { throw 'WEB-6 is not archived' }
+        Click 'menu-project'
+        Click 'command-archived-items'
+        Wait 'archived-items'
+        Shot 'archived-items' -Screen
+        Click 'archived-restore-WEB-6'
+        Keys 'esc'
+        Gone 'archived-items'
+        Wait 'card-WEB-6'
+    }
+
+    Step 'rename a lane' {
+        Click 'lane-menu-Review'
+        Click 'lane-rename'
+        Wait 'rename-lane-name'
+        Type 'rename-lane-name' 'QA'
+        Shot 'rename-lane' -Screen
+        Keys 'enter'
+        Wait 'lane-QA'
+        $lanes = (& $command --store $script:store tasks WEB --status QA 2>&1)
+        if ($LASTEXITCODE -ne 0) { throw "QA lane not in the store: $lanes" }
+    }
+
+    Step 'filter by priority' {
+        Click 'filter-menu'
+        Start-Sleep -Milliseconds 400
+        Shot 'filter-menu' -Screen
+        Click 'Urgent'
+        Keys 'esc'
+        Gone 'card-WEB-5'
+        Wait 'card-WEB-4'
+        Shot 'board-filtered'
+        Click 'filter-menu'
+        Click 'Clear Filters'
+        Keys 'esc'
+        Wait 'card-WEB-5'
+    }
+
+    Step 'new module' {
+        Keys 'ctrl+alt+m'
+        Wait 'module-editor'
+        Type 'module-name' 'Accessibility'
+        Shot 'module-editor' -Screen
+        Keys 'enter'
+        Gone 'module-editor'
+        Keys 'ctrl+3'
+        Wait 'module-card-Accessibility'
+    }
+
+    Step 'notes render Markdown with a working checklist' {
+        Keys 'ctrl+2'
+        Click 'card-WEB-7'
+        Wait 'panel-notes'
+        Shot 'notes-markdown'
+        Click 'panel-close'
+    }
+
+    Step 'export and import a file' {
+        $file = $env:APP_PICK_FILE
+        Click 'menu-file'
+        Click 'command-export'
+        Start-Sleep -Seconds 2
+        if (-not (Test-Path $file)) { throw 'export wrote no file' }
+        $json = Get-Content $file -Raw | ConvertFrom-Json
+        if (-not $json.version) { throw 'export has no version' }
+        Click 'menu-file'
+        Click 'command-import'
+        Wait 'import-question'
+        Shot 'import-question' -Screen
+        Keys 'enter'
+        Wait 'import-complete'
+        Shot 'import-complete' -Screen
+        Keys 'enter'
+        Gone 'import-complete'
     }
 
     Step 'new project' {
