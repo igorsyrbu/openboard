@@ -46,6 +46,9 @@ function Step([string] $name, [scriptblock] $body) {
     } catch {
         Write-Host "FAIL $script:theme $name`n$($_.Exception.Message)"
         $script:failures += "$script:theme $name"
+        $log = Join-Path (Split-Path $script:store) 'app.log'
+        if (Test-Path $log) { Write-Host "--- app.log ---"; Get-Content $log -Tail 30 | Write-Host }
+        try { Ui screenshot --output (Join-Path $Out ("{0}-fail-{1}.png" -f $script:theme, ($name -replace '\W', '-'))) | Out-Null } catch { }
         try { Keys 'esc'; Keys 'esc' } catch { }
     }
 }

@@ -20,6 +20,7 @@ public sealed class App : Application, IXamlMetadataProvider
         UnhandledException += (_, e) =>
         {
             e.Handled = true;
+            Program.Log($"unhandled: {e.Exception}");
             window?.ShowError(e.Exception.Message);
         };
     }
@@ -43,6 +44,7 @@ public sealed class App : Application, IXamlMetadataProvider
         }
         catch (Exception error) when (error is CoreException or DllNotFoundException or InvalidOperationException)
         {
+            Program.Log($"store failed: {error}");
             var failed = new Window { Title = "OpenBoard" };
             failed.Content = Ui.Unavailable("", "Your data could not be opened.", $"{error.Message}\n\n{launch.StorePath}");
             failed.Activate();
@@ -51,5 +53,6 @@ public sealed class App : Application, IXamlMetadataProvider
         var model = new AppModel(store, launch.StorePath, settings);
         window = new MainWindow(model, launch);
         window.Activate();
+        Program.Log("window shown");
     }
 }

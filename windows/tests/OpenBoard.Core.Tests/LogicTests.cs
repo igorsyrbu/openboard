@@ -154,11 +154,52 @@ public class AppIconTests
         return folder?.FullName ?? throw new DirectoryNotFoundException("repository root");
     }
 
+    /// <summary>The RGBA pixels of each image in an .ico of unfiltered PNGs, by size.</summary>
+    private static Dictionary<int, byte[]> Images(byte[] ico)
+    {
+        var images = new Dictionary<int, byte[]>();
+        int count = BitConverter.ToUInt16(ico, 4);
+        for (var index = 0; index < count; index++)
+        {
+            var entry = 6 + 16 * index;
+            var length = BitConverter.ToInt32(ico, entry + 8);
+            var offset = BitConverter.ToInt32(ico, entry + 12);
+            var png = ico.AsSpan(offset, length).ToArray();
+            var size = (png[16] << 24) | (png[17] << 16) | (png[18] << 8) | png[19];
+            using var data = new MemoryStream();
+            for (var at = 8; at < png.Length;)
+            {
+                var chunk = (png[at] << 24) | (png[at + 1] << 16) | (png[at + 2] << 8) | png[at + 3];
+                if (System.Text.Encoding.ASCII.GetString(png, at + 4, 4) == "IDAT") data.Write(png, at + 8, chunk);
+                at += 12 + chunk;
+            }
+            data.Position = 0;
+            using var inflated = new MemoryStream();
+            using (var zlib = new System.IO.Compression.ZLibStream(data, System.IO.Compression.CompressionMode.Decompress)) zlib.CopyTo(inflated);
+            var raw = inflated.ToArray();
+            var pixels = new byte[size * size * 4];
+            for (var row = 0; row < size; row++)
+            {
+                Assert.Equal(0, raw[row * (size * 4 + 1)]);
+                Array.Copy(raw, row * (size * 4 + 1) + 1, pixels, row * size * 4, size * 4);
+            }
+            images[size] = pixels;
+        }
+        return images;
+    }
+
     [Fact]
     public void TheExecutableIconIsTheDefaultDrawnIcon()
     {
-        var committed = File.ReadAllBytes(Path.Combine(Repository(), "windows", "src", "OpenBoard.App", "Assets", "OpenBoard.ico"));
-        Assert.Equal(AppIconArt.Ico(AppIconStyle.Columns, AppIconLook.Light), committed);
+        var committed = Images(File.ReadAllBytes(Path.Combine(Repository(), "windows", "src", "OpenBoard.App", "Assets", "OpenBoard.ico")));
+        var drawn = Images(AppIconArt.Ico(AppIconStyle.Columns, AppIconLook.Light));
+        Assert.Equal(drawn.Keys.Order(), committed.Keys.Order());
+        foreach (var (size, pixels) in drawn)
+        {
+            // Compression differs between platforms' zlib builds; the pixels may differ by rounding only.
+            var differences = pixels.Zip(committed[size]).Count(pair => Math.Abs(pair.First - pair.Second) > 2);
+            Assert.True(differences == 0, $"{differences} channel values differ at {size} px");
+        }
     }
 
     [Fact]

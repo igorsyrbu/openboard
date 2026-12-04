@@ -61,6 +61,7 @@ jobs:
         run: dotnet test windows/tests/OpenBoard.Core.Tests -c Release --logger "console;verbosity=normal"
 
       - name: Publish the app (x64)
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: |
           dotnet publish windows/src/OpenBoard.App/OpenBoard.App.csproj -c Release -r win-x64 -p:Platform=x64 `
@@ -68,6 +69,7 @@ jobs:
             -p:CoreLibraryDir="$PWD/core/target/release/" -o dist/OpenBoard-windows-x64
           if ($LASTEXITCODE -ne 0) { exit 1 }
       - name: Publish the app (ARM64)
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: |
           dotnet publish windows/src/OpenBoard.App/OpenBoard.App.csproj -c Release -r win-arm64 -p:Platform=ARM64 `
@@ -75,6 +77,7 @@ jobs:
             -p:CoreLibraryDir="$PWD/core/target/aarch64-pc-windows-msvc/release/" -o dist/OpenBoard-windows-arm64
           if ($LASTEXITCODE -ne 0) { exit 1 }
       - name: Check the published files
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: |
           foreach ($arch in 'x64', 'arm64') {
@@ -89,11 +92,14 @@ jobs:
           if ($guide -notmatch 'Working with OpenBoard tasks') { Write-Host $guide; exit 1 }
 
       - uses: actions/setup-node@v4
+        if: ${{ !cancelled() }}
         with:
           node-version: 22
       - name: Install the WinApp CLI
+        if: ${{ !cancelled() }}
         run: npm install -g @microsoft/winappcli@0.8.0
       - name: UI tests (WinApp CLI)
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: ./windows/tests/ui/run.ps1 -App "$PWD/dist/OpenBoard-windows-x64" -Out "$PWD/artifacts/screenshots"
       - name: Upload screenshots
@@ -105,16 +111,19 @@ jobs:
           if-no-files-found: ignore
 
       - name: Zip
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force artifacts | Out-Null
           Compress-Archive -Path dist/OpenBoard-windows-x64/* -DestinationPath artifacts/OpenBoard-windows-x64.zip
           Compress-Archive -Path dist/OpenBoard-windows-arm64/* -DestinationPath artifacts/OpenBoard-windows-arm64.zip
       - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
         with:
           name: OpenBoard-windows-x64
           path: artifacts/OpenBoard-windows-x64.zip
       - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
         with:
           name: OpenBoard-windows-arm64
           path: artifacts/OpenBoard-windows-arm64.zip

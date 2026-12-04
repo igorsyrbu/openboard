@@ -18,12 +18,36 @@ public static class Program
     {
         WinRT.ComWrappersSupport.InitializeComWrappers();
         Launch = Launch.FromEnvironment();
-        Application.Start(start =>
+        AppDomain.CurrentDomain.UnhandledException += (_, e) => Log($"fatal: {e.ExceptionObject}");
+        Log("starting");
+        try
         {
-            SynchronizationContext.SetSynchronizationContext(new DispatcherQueueSynchronizationContext(DispatcherQueue.GetForCurrentThread()));
-            _ = new App();
-        });
+            Application.Start(start =>
+            {
+                SynchronizationContext.SetSynchronizationContext(new DispatcherQueueSynchronizationContext(DispatcherQueue.GetForCurrentThread()));
+                _ = new App();
+            });
+        }
+        catch (Exception error)
+        {
+            Log($"fatal: {error}");
+            throw;
+        }
         return 0;
+    }
+
+    /// <summary>Test runs log startup and errors to app.log beside their store, for CI to show.</summary>
+    public static void Log(string line)
+    {
+        if (Launch is not { IsTest: true } launch) return;
+        try
+        {
+            File.AppendAllText(Path.Combine(Path.GetDirectoryName(launch.StorePath)!, "app.log"),
+                $"{DateTime.Now:HH:mm:ss.fff} {line}{Environment.NewLine}");
+        }
+        catch (IOException)
+        {
+        }
     }
 }
 
