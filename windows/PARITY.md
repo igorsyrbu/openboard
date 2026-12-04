@@ -23,7 +23,7 @@ macOS-only mechanisms are replaced by the Windows way of doing the same job; tho
 | 1.8 | Data under the previous name (OpenAgile) adopted on first start | Same (`%APPDATA%\OpenAgile`) | R |
 | 1.9 | App reloads within ~1 s after another connection writes (`data_version`) | Same 1 s poll, skipped while dragging/renaming/drafting | C, U |
 | 1.10 | Swift↔Rust bridge (UniFFI) | C ABI JSON bridge (`core/src/ffi.rs`): panic-safe, null-safe, owned strings freed by Rust; C# `ProjectStore` wrapper | R, C |
-| 1.11 | The command reachable from a shell (`~/.local/bin/openboard` link) | Settings › Data › "Add openboard to PATH" (user PATH) | U (button present) |
+| 1.11 | The command reachable from a shell (`~/.local/bin/openboard` link) | Settings › General › "Add openboard to PATH" (user PATH) | U (button present) |
 
 ## 2. Window and chrome
 
@@ -188,7 +188,7 @@ macOS-only mechanisms are replaced by the Windows way of doing the same job; tho
 | 16.2 | Appearance | Theme, accent, density, page frame (on, width, corners, full screen) | U |
 | 16.3 | Sidebar | Peek on left edge, project theme tint (window/sidebar/off), swipe, show modules and labels | U |
 | 16.4 | Board | Card style, card fields, backlog column, done window | U |
-| 16.5 | Data | Data file path + Show in Explorer, daily automatic backups (14 kept), last backup, Show Backups, Back Up Now, Import, Export, Add `openboard` to PATH | C (backups), U |
+| 16.5 | Data | Data file path + Show in Explorer, daily automatic backups (14 kept), last backup, Show Backups, Back Up Now, Import, Export (Add `openboard` to PATH is under General) | C (backups), U |
 | 16.6 | Icon | Look light/dark, 10 styles | U |
 | 16.7 | Settings persisted; previous-name settings adopted; test runs use cleared settings and `APP_SET` | `%APPDATA%\OpenBoard\settings.json` | C |
 

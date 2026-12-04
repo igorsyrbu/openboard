@@ -144,3 +144,35 @@ public class BasicsTests
         Assert.Equal("#000000", Hsb.Mix("#000000", "#FFFFFF", 0).ToUpperInvariant());
     }
 }
+
+public class AppIconTests
+{
+    private static string Repository()
+    {
+        var folder = new DirectoryInfo(AppContext.BaseDirectory);
+        while (folder is not null && !Directory.Exists(Path.Combine(folder.FullName, "windows", "src"))) folder = folder.Parent;
+        return folder?.FullName ?? throw new DirectoryNotFoundException("repository root");
+    }
+
+    [Fact]
+    public void TheExecutableIconIsTheDefaultDrawnIcon()
+    {
+        var committed = File.ReadAllBytes(Path.Combine(Repository(), "windows", "src", "OpenBoard.App", "Assets", "OpenBoard.ico"));
+        Assert.Equal(AppIconArt.Ico(AppIconStyle.Columns, AppIconLook.Light), committed);
+    }
+
+    [Fact]
+    public void EveryStyleDrawsInBothLooks()
+    {
+        foreach (var style in Enum.GetValues<AppIconStyle>())
+        {
+            var light = AppIconArt.Render(style, AppIconLook.Light, 64);
+            var dark = AppIconArt.Render(style, AppIconLook.Dark, 64);
+            Assert.Equal(64 * 64 * 4, light.Length);
+            Assert.NotEqual(light, dark);
+            // Some pixels are opaque, and the corners stay clear for the rounded tile.
+            Assert.Contains(light.Where((_, index) => index % 4 == 3), alpha => alpha == 255);
+            Assert.Equal(0, light[3]);
+        }
+    }
+}

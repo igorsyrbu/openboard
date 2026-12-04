@@ -68,6 +68,15 @@ Updates will install themselves in a later release. Until then, download the new
 [Releases](https://github.com/igorsyrbu/openboard/releases) and replace the app; your data stays
 where it is.
 
+### Windows
+
+Download `OpenBoard-windows-x64.zip` (or `-arm64`) from
+[Releases](https://github.com/omar-Suleiman14/openboard/releases), unzip it anywhere, and run
+`OpenBoard.exe`. It needs Windows 10 version 2004 or later (Windows 11 for Mica) and nothing else:
+the .NET and Windows App SDK runtimes are inside. `openboard.exe` beside it is the agent command;
+Settings › General › “Add openboard to PATH” makes it available in every terminal. Data lives in
+`%APPDATA%\OpenBoard\OpenBoard.sqlite`, in the same format as the Mac app's.
+
 ## Build from source
 
 Requirements: macOS 15 or later, the Xcode Command Line Tools (`xcode-select --install`), and
@@ -84,6 +93,13 @@ This builds the Rust core, generates the Swift bindings, builds the app, install
 `./build.sh --dmg` also writes `dist/OpenBoard-<version>.dmg`; `./build.sh --clean` removes all
 build output.
 
+On Windows, with Rust and the .NET 8 SDK:
+
+```bash
+cd core && cargo build --release && cd ..
+dotnet publish windows/src/OpenBoard.App -c Release -r win-x64 -p:Platform=x64 -o dist/OpenBoard
+```
+
 ## Agents
 
 ```bash
@@ -98,8 +114,8 @@ Agents use the same names and rules as the app, and archive instead of delete. T
 ## How it's built
 
 ```text
-SwiftUI app (Sources/OpenBoard)
-   |  generated Swift bindings (UniFFI)
+SwiftUI app (Sources/OpenBoard)      WinUI 3 app (windows/, C#)
+   |  generated Swift bindings (UniFFI)   |  JSON C ABI (core/src/ffi.rs)
 Rust core (core/): models, rules, SQLite, export and import, the agent command
 ```
 
