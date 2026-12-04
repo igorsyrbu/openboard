@@ -57,6 +57,7 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x
+      - uses: microsoft/setup-msbuild@v2
       - name: Test the C# core against the Rust DLL
         run: dotnet test windows/tests/OpenBoard.Core.Tests -c Release --logger "console;verbosity=normal"
 
@@ -64,17 +65,19 @@ jobs:
         if: ${{ !cancelled() }}
         shell: pwsh
         run: |
-          dotnet publish windows/src/OpenBoard.App/OpenBoard.App.csproj -c Release -r win-x64 -p:Platform=x64 `
+          msbuild windows/src/OpenBoard.App/OpenBoard.App.csproj -restore -t:Publish -v:minimal -nologo `
+            -p:Configuration=Release -p:Platform=x64 -p:RuntimeIdentifier=win-x64 `
             -p:Version=${{ steps.version.outputs.value }} `
-            -p:CoreLibraryDir="$PWD/core/target/release/" -o dist/OpenBoard-windows-x64
+            -p:CoreLibraryDir="$PWD/core/target/release/" -p:PublishDir="$PWD/dist/OpenBoard-windows-x64/"
           if ($LASTEXITCODE -ne 0) { exit 1 }
       - name: Publish the app (ARM64)
         if: ${{ !cancelled() }}
         shell: pwsh
         run: |
-          dotnet publish windows/src/OpenBoard.App/OpenBoard.App.csproj -c Release -r win-arm64 -p:Platform=ARM64 `
+          msbuild windows/src/OpenBoard.App/OpenBoard.App.csproj -restore -t:Publish -v:minimal -nologo `
+            -p:Configuration=Release -p:Platform=ARM64 -p:RuntimeIdentifier=win-arm64 `
             -p:Version=${{ steps.version.outputs.value }} `
-            -p:CoreLibraryDir="$PWD/core/target/aarch64-pc-windows-msvc/release/" -o dist/OpenBoard-windows-arm64
+            -p:CoreLibraryDir="$PWD/core/target/aarch64-pc-windows-msvc/release/" -p:PublishDir="$PWD/dist/OpenBoard-windows-arm64/"
           if ($LASTEXITCODE -ne 0) { exit 1 }
       - name: Check the published files
         if: ${{ !cancelled() }}
