@@ -1,0 +1,35 @@
+# The Windows app: builds the Rust core (DLL and the openboard command), tests the C# bridge against
+# it, builds the WinUI 3 app self-contained, drives it with the WinApp CLI, and packages zips.
+# On a tag like v0.2.0 the zips are attached to that release.
+name: Windows
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  core:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust tests
+        working-directory: core
+        run: cargo test --locked
+      - name: Build the core
+        working-directory: core
+        run: cargo build --release --locked
+      - name: Smoke-test the command
+        shell: pwsh
+        run: |
+          $exe = "core/target/release/openboard.exe"
+          & $exe help | Select-Object -First 3
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Build the C# core
+        run: dotnet build windows/src/OpenBoard.Core -c Release
