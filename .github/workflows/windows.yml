@@ -49,6 +49,7 @@ jobs:
           $answer = & $exe --store $store projects 2>&1 | Out-String
           Write-Host "Expected refusal for a missing store: $answer"
           if ($LASTEXITCODE -ne 1) { exit 1 }
+          exit 0
 
       - uses: actions/setup-dotnet@v4
         with:
