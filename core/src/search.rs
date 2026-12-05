@@ -1,12 +1,3 @@
-//! ⌘K search across every active project.
-//!
-//! The query is split into words. A result matches when every word is found somewhere on it: a task's
-//! title, notes, id (`WEB-12`), labels, module, or its project's name and key. At least one word
-//! has to hit the task itself, so typing a project name lists the project, not all of its tasks.
-//! Matching ignores case for any script, not only ASCII. Results are ranked: an exact id first, then
-//! titles that start with a word, then titles that contain it, then labels, modules, and notes. Open
-//! work comes before done work, and newer before older.
-
 use std::collections::HashMap;
 
 use rusqlite::Connection;
@@ -15,104 +6,154 @@ use crate::db;
 use crate::error::CoreError;
 use crate::model::{Module, Project, TaskItem, TaskStatus};
 
-#[derive(Debug, Clone, PartialEq, Eq, Default, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize, uniffi::Record)]
 pub struct SearchResults {
     pub projects: Vec<Project>,
     pub tasks: Vec<TaskItem>,
     pub modules: Vec<Module>,
 }
 
-/// Projects and modules are capped at this many each; tasks at the caller's limit.
 const MAX_OTHER_RESULTS: usize = 8;
 
-pub(crate) fn search(conn: &Connection, query: &str, limit: u32) -> Result<SearchResults, CoreError> {
-    let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
-    if words.is_empty() {
-        return Ok(SearchResults::default());
-    }
-    let projects = db::projects(conn, false)?;
-    let mut results = SearchResults::default();
-    let mut scored_tasks: Vec<(i64, TaskItem)> = Vec::new();
+#[derive(Default)]
+pub(crate) struct SearchIndex {
+    version: Option<(u64, i64)>,
+    projects: Vec<IndexedProject>,
+}
 
-    for project in &projects {
-        let project_text = [project.name.to_lowercase(), project.key.to_lowercase()];
-        let in_project = |word: &str| project_text.iter().any(|text| text.contains(word));
+struct IndexedProject {
+    project: Project,
+    name: String,
+    key: String,
+    notes: String,
+    modules: Vec<(Module, String)>,
+    tasks: Vec<IndexedTask>,
+}
 
-        if words.iter().all(|word| in_project(word) || project.notes.to_lowercase().contains(word)) {
-            results.projects.push(project.clone());
+struct IndexedTask {
+    task: TaskItem,
+    id: String,
+    title: String,
+    notes: String,
+    labels: Vec<String>,
+    module: Option<String>,
+}
+
+impl SearchIndex {
+    pub(crate) fn search(&mut self, conn: &Connection, query: &str, limit: u32) -> Result<SearchResults, CoreError> {
+        let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+        if words.is_empty() {
+            return Ok(SearchResults::default());
+        }
+        let version = (conn.total_changes(), conn.query_row("PRAGMA data_version", [], |row| row.get(0))?);
+        if self.version != Some(version) {
+            let snapshot = conn.unchecked_transaction()?;
+            let projects = db::projects(&snapshot, false)?
+                .into_iter()
+                .map(|project| IndexedProject::load(&snapshot, project))
+                .collect::<Result<Vec<_>, _>>()?;
+            snapshot.commit()?;
+            self.projects = projects;
+            self.version = Some(version);
         }
 
-        let labels: HashMap<String, String> =
-            db::labels(conn, &project.id)?.into_iter().map(|label| (label.id, label.name.to_lowercase())).collect();
-        let modules = db::modules(conn, Some(&project.id))?;
-        let module_names: HashMap<&str, String> =
-            modules.iter().map(|module| (module.id.as_str(), module.name.to_lowercase())).collect();
-
-        for module in &modules {
-            let text = format!("{} {}", module.name.to_lowercase(), module.description.to_lowercase());
-            if words.iter().any(|word| text.contains(word.as_str()))
-                && words.iter().all(|word| text.contains(word.as_str()) || in_project(word))
+        let mut results = SearchResults::default();
+        let mut scored_tasks = Vec::new();
+        for project in &self.projects {
+            let in_project = |word: &str| project.name.contains(word) || project.key.contains(word);
+            if results.projects.len() < MAX_OTHER_RESULTS
+                && words.iter().all(|word| in_project(word) || project.notes.contains(word))
             {
-                results.modules.push(module.clone());
+                results.projects.push(project.project.clone());
             }
-        }
-
-        for task in db::tasks_in_project(conn, &project.id)? {
-            let id = format!("{}-{}", project.key, task.number).to_lowercase();
-            let title = task.title.to_lowercase();
-            let notes = task.notes.to_lowercase();
-            let task_labels: Vec<&str> =
-                task.label_ids.iter().filter_map(|id| labels.get(id).map(String::as_str)).collect();
-            let module = task.module_id.as_deref().and_then(|id| module_names.get(id)).map(String::as_str);
-
-            let mut score = 0;
-            let mut hits_task = false;
-            let mut all_found = true;
-            for word in &words {
-                let word = word.as_str();
-                let hit = if id == word {
-                    100
-                } else if id.starts_with(word) && word.contains('-') {
-                    80
-                } else if title.starts_with(word) {
-                    40
-                } else if title.split(|c: char| !c.is_alphanumeric()).any(|part| part.starts_with(word)) {
-                    30
-                } else if title.contains(word) {
-                    20
-                } else if task_labels.iter().any(|label| label.contains(word)) {
-                    12
-                } else if module.is_some_and(|name| name.contains(word)) {
-                    10
-                } else if notes.contains(word) {
-                    6
-                } else if in_project(word) {
-                    1
-                } else {
-                    0
-                };
-                if hit == 0 {
-                    all_found = false;
+            for (module, text) in &project.modules {
+                if results.modules.len() == MAX_OTHER_RESULTS {
                     break;
                 }
-                hits_task |= hit > 1;
-                score += hit;
-            }
-            if all_found && hits_task {
-                if task.status != TaskStatus::Done {
-                    score += 5;
+                if words.iter().any(|word| text.contains(word))
+                    && words.iter().all(|word| text.contains(word) || in_project(word))
+                {
+                    results.modules.push(module.clone());
                 }
-                scored_tasks.push((score, task));
+            }
+            if limit > 0 {
+                for task in &project.tasks {
+                    if let Some(score) = task.score(&words, in_project) {
+                        scored_tasks.push((score, &task.task));
+                    }
+                }
             }
         }
+        scored_tasks.sort_by(|(a_score, a), (b_score, b)| {
+            b_score.cmp(a_score).then(b.created_at.cmp(&a.created_at)).then(b.number.cmp(&a.number))
+        });
+        results.tasks = scored_tasks.into_iter().take(limit as usize).map(|(_, task)| task.clone()).collect();
+        Ok(results)
     }
+}
 
-    scored_tasks.sort_by(|(a_score, a), (b_score, b)| {
-        // Newer first; tasks made in the same millisecond fall back to their number, which only grows.
-        b_score.cmp(a_score).then(b.created_at.cmp(&a.created_at)).then(b.number.cmp(&a.number))
-    });
-    results.tasks = scored_tasks.into_iter().take(limit as usize).map(|(_, task)| task).collect();
-    results.projects.truncate(MAX_OTHER_RESULTS);
-    results.modules.truncate(MAX_OTHER_RESULTS);
-    Ok(results)
+impl IndexedProject {
+    fn load(conn: &Connection, project: Project) -> Result<Self, CoreError> {
+        let name = project.name.to_lowercase();
+        let key = project.key.to_lowercase();
+        let notes = project.notes.to_lowercase();
+        let labels: HashMap<_, _> =
+            db::labels(conn, &project.id)?.into_iter().map(|label| (label.id, label.name.to_lowercase())).collect();
+        let modules = db::modules(conn, Some(&project.id))?;
+        let module_names: HashMap<_, _> =
+            modules.iter().map(|module| (module.id.as_str(), module.name.to_lowercase())).collect();
+        let tasks = db::tasks_in_project(conn, &project.id)?
+            .into_iter()
+            .map(|task| IndexedTask {
+                id: format!("{key}-{}", task.number),
+                title: task.title.to_lowercase(),
+                notes: task.notes.to_lowercase(),
+                labels: task.label_ids.iter().filter_map(|id| labels.get(id).cloned()).collect(),
+                module: task.module_id.as_deref().and_then(|id| module_names.get(id).cloned()),
+                task,
+            })
+            .collect();
+        let modules = modules
+            .into_iter()
+            .map(|module| {
+                let text = format!("{} {}", module.name.to_lowercase(), module.description.to_lowercase());
+                (module, text)
+            })
+            .collect();
+        Ok(Self { project, name, key, notes, modules, tasks })
+    }
+}
+
+impl IndexedTask {
+    fn score(&self, words: &[String], in_project: impl Fn(&str) -> bool) -> Option<u64> {
+        let mut score = 0;
+        let mut hits_task = false;
+        for word in words {
+            let word = word.as_str();
+            let hit = if self.id == word {
+                100
+            } else if self.id.starts_with(word) && word.contains('-') {
+                80
+            } else if self.title.starts_with(word) {
+                40
+            } else if self.title.split(|c: char| !c.is_alphanumeric()).any(|part| part.starts_with(word)) {
+                30
+            } else if self.title.contains(word) {
+                20
+            } else if self.labels.iter().any(|label| label.contains(word)) {
+                12
+            } else if self.module.as_ref().is_some_and(|name| name.contains(word)) {
+                10
+            } else if self.notes.contains(word) {
+                6
+            } else if in_project(word) {
+                1
+            } else {
+                return None;
+            };
+            hits_task |= hit > 1;
+            score += hit;
+        }
+        hits_task.then_some(score + if self.task.status != TaskStatus::Done { 5 } else { 0 })
+    }
 }

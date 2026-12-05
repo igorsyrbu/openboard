@@ -10,7 +10,7 @@ use crate::model::{
     TaskLabel, TaskStatus, normalized_key, normalized_theme_colors, required_text, suggested_key, validate_cycle_dates,
     validate_date,
 };
-use crate::search::{self, SearchResults};
+use crate::search::{SearchIndex, SearchResults};
 use crate::transfer::{self, ImportMode, ImportSummary};
 
 pub const IN_MEMORY: &str = ":memory:";
@@ -18,11 +18,11 @@ pub const IN_MEMORY: &str = ":memory:";
 #[derive(uniffi::Object)]
 pub struct ProjectStore {
     connection: Mutex<Connection>,
+    search_index: Mutex<SearchIndex>,
 }
 
 #[uniffi::export]
 impl ProjectStore {
-    /// Opens or creates the store at `path`, applying schema migrations. Pass `:memory:` for a throwaway store.
     #[uniffi::constructor]
     pub fn open(path: String) -> Result<Arc<Self>, CoreError> {
         let connection = if path == IN_MEMORY {
@@ -34,20 +34,17 @@ impl ProjectStore {
             Connection::open(&path)?
         };
         db::prepare(&connection)?;
-        Ok(Arc::new(Self { connection: Mutex::new(connection) }))
+        Ok(Arc::new(Self { connection: Mutex::new(connection), search_index: Mutex::default() }))
     }
 
     pub fn projects(&self, include_archived: bool) -> Result<Vec<Project>, CoreError> {
         db::projects(&self.connection(), include_archived)
     }
 
-    /// Creates the project with a unique key, a color, and the lanes Backlog, To Do, In Progress, and Done.
     pub fn create_project(&self, name: String) -> Result<Project, CoreError> {
         self.create_project_from(NewProject::named(name))
     }
 
-    /// Creates a project with its name, key, icon, color, and theme in one step, so a form that fails
-    /// validation leaves nothing behind. An empty key picks a free one from the name.
     pub fn create_project_from(&self, draft: NewProject) -> Result<Project, CoreError> {
         let name = required_text(&draft.name, "Project name")?;
         let theme_colors = normalized_theme_colors(&draft.theme_colors)?;
@@ -422,13 +419,11 @@ impl ProjectStore {
         Ok(edited)
     }
 
-    /// Searches every active project: projects, tasks (up to `limit`), cycles, and modules.
-    /// See `search.rs` for how words match and rank.
     pub fn search(&self, query: String, limit: u32) -> Result<SearchResults, CoreError> {
-        search::search(&self.connection(), &query, limit)
+        let connection = self.connection();
+        self.search_index.lock().unwrap_or_else(|error| error.into_inner()).search(&connection, &query, limit)
     }
 
-    /// The tasks of `search`, best match first.
     pub fn search_tasks(&self, query: String, limit: u32) -> Result<Vec<TaskItem>, CoreError> {
         Ok(self.search(query, limit)?.tasks)
     }
@@ -1016,6 +1011,8 @@ mod tests {
         let reopened = ProjectStore::open(path).unwrap();
         let project = reopened.projects(false).unwrap().remove(0);
         assert_eq!(reopened.tasks(project.id).unwrap(), vec![task]);
+        // Windows can't delete a file that's still open.
+        drop(reopened);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1052,6 +1049,7 @@ mod tests {
         assert_eq!(by_id("t2").priority, Priority::High);
         let next = store.create_task(lane(&store, &project, TaskStatus::Todo).id, "Next".into(), true).unwrap();
         assert_eq!(next.number, 4);
+        drop(store);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1248,6 +1246,29 @@ mod tests {
         assert_eq!(titles("web-2"), ["Fix the header"]);
         assert_eq!(titles("100%"), ["Write 100% better copy"]);
         assert!(titles("  ").is_empty());
+    }
+
+    #[test]
+    fn search_index_refreshes_after_local_and_external_edits() {
+        let path = std::env::temp_dir().join(format!("openboard-search-{}.sqlite", uuid::Uuid::new_v4()));
+        let path = path.to_string_lossy().into_owned();
+        let reader = ProjectStore::open(path.clone()).unwrap();
+        let project = reader.create_project("Website".into()).unwrap();
+        let todo = lane(&reader, &project, TaskStatus::Todo);
+        let task = reader.create_task(todo.id, "First title".into(), false).unwrap();
+        assert_eq!(reader.search_tasks("first title".into(), 10).unwrap(), vec![task.clone()]);
+
+        let task = reader.update_task(TaskItem { title: "Local edit".into(), ..task }).unwrap();
+        assert!(reader.search_tasks("first title".into(), 10).unwrap().is_empty());
+        assert_eq!(reader.search_tasks("local edit".into(), 10).unwrap(), vec![task.clone()]);
+
+        let writer = ProjectStore::open(path.clone()).unwrap();
+        let task = writer.update_task(TaskItem { title: "External edit".into(), ..task }).unwrap();
+        assert!(reader.search_tasks("local edit".into(), 10).unwrap().is_empty());
+        assert_eq!(reader.search_tasks("external edit".into(), 10).unwrap(), vec![task]);
+        drop(writer);
+        drop(reader);
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

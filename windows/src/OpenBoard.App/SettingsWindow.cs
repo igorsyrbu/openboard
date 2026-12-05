@@ -1,0 +1,399 @@
+using System.Globalization;
+using System.Runtime.InteropServices;
+using Microsoft.UI.Text;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.Win32;
+using OpenBoard.Core;
+
+namespace OpenBoard.App;
+
+public sealed class SettingsWindow : Window
+{
+    private readonly MainWindow shell;
+    private readonly Grid root = new();
+    private readonly NavigationView navigation = new()
+    {
+        PaneDisplayMode = NavigationViewPaneDisplayMode.Left,
+        IsBackButtonVisible = NavigationViewBackButtonVisible.Collapsed,
+        IsSettingsVisible = false,
+        IsPaneToggleButtonVisible = false,
+        OpenPaneLength = 220,
+    };
+    private readonly ScrollViewer page = new() { Padding = new Thickness(36, 8, 36, 36) };
+    private readonly TextBlock caption = Ui.Caption("Settings");
+    private SettingsTab? renderedTab;
+
+    private AppSettings Settings => shell.Settings;
+    private AppModel Model => shell.Model;
+
+    public SettingsWindow(MainWindow shell)
+    {
+        this.shell = shell;
+        Title = "OpenBoard Settings";
+        ExtendsContentIntoTitleBar = true;
+        SystemBackdrop = new MicaBackdrop();
+        AppIcon.Apply(this, Settings);
+        AppWindow.Resize(new Windows.Graphics.SizeInt32(980, 760));
+
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(48) });
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        var titleBar = Ui.Row(12, new Image { Width = 16, Height = 16, Source = AppIcon.Source(Settings) }, caption);
+        titleBar.Margin = new Thickness(16, 0, 0, 0);
+        titleBar.VerticalAlignment = VerticalAlignment.Center;
+        var drag = new Grid { Background = Ui.Transparent };
+        drag.Children.Add(titleBar);
+        root.Children.Add(drag);
+        SetTitleBar(drag);
+
+        foreach (var (tab, glyph) in new[]
+        {
+            (SettingsTab.General, ""), (SettingsTab.Appearance, ""), (SettingsTab.Sidebar, ""),
+            (SettingsTab.Board, ""), (SettingsTab.Data, ""), (SettingsTab.Icon, ""),
+        })
+        {
+            navigation.MenuItems.Add(new NavigationViewItem { Content = tab.ToString(), Icon = new FontIcon { Glyph = glyph }, Tag = tab }
+                .Id($"settings-tab-{tab.ToString().ToLowerInvariant()}"));
+        }
+        navigation.Content = page;
+        navigation.SelectionChanged += (_, e) =>
+        {
+            if (e.SelectedItem is NavigationViewItem { Tag: SettingsTab tab })
+            {
+                Settings.Set(SettingKey.SettingsTab, tab);
+                Render();
+            }
+        };
+        Grid.SetRow(navigation, 1);
+        root.Children.Add(navigation);
+        root.Id("settings-window", "OpenBoard Settings");
+        root.RequestedTheme = shell.Root.RequestedTheme;
+        Content = root;
+        var current = Settings.Choice(SettingKey.SettingsTab, SettingsTab.General);
+        navigation.SelectedItem = navigation.MenuItems.OfType<NavigationViewItem>().First(item => (SettingsTab)item.Tag == current);
+        Settings.Changed += OnSettingChanged;
+        root.ActualThemeChanged += (_, _) => Render();
+        root.Loaded += (_, _) => Render();
+        Closed += (_, _) => Settings.Changed -= OnSettingChanged;
+    }
+
+    private void OnSettingChanged(string key)
+    {
+        if (key == SettingKey.Appearance) root.RequestedTheme = shell.Root.RequestedTheme;
+        if (key is SettingKey.AppIcon or SettingKey.AppIconLook) AppIcon.Apply(this, Settings);
+        if (key is SettingKey.LastBackupAt) DispatcherQueue.TryEnqueue(Render);
+    }
+
+    private void Render()
+    {
+        var previous = Ui.IsDark;
+        Ui.IsDark = root.ActualTheme == ElementTheme.Dark;
+        try
+        {
+            caption.Foreground = Ui.TextPrimary;
+            AppWindow.TitleBar.ButtonForegroundColor = Ui.TextPrimaryColor;
+            AppWindow.TitleBar.ButtonHoverForegroundColor = Ui.TextPrimaryColor;
+            AppWindow.TitleBar.ButtonInactiveForegroundColor = Ui.TextPrimaryColor;
+            RenderPage();
+        }
+        finally
+        {
+            Ui.IsDark = previous;
+        }
+    }
+
+    private void RenderPage()
+    {
+        var tab = Settings.Choice(SettingKey.SettingsTab, SettingsTab.General);
+        var column = Ui.Column(4, Ui.Title(tab.ToString()).Margin(0, 0, 0, 20));
+        column.MaxWidth = 1000;
+        foreach (var element in tab switch
+        {
+            SettingsTab.General => General(),
+            SettingsTab.Appearance => Appearance(),
+            SettingsTab.Sidebar => SidebarPage(),
+            SettingsTab.Board => Board(),
+            SettingsTab.Data => Data(),
+            _ => IconPage(),
+        })
+        {
+            column.Children.Add(element);
+        }
+        page.Content = column;
+        if (renderedTab is { } previous && previous != tab)
+        {
+            page.ChangeView(null, 0, null);
+            Motion.Reveal(column, y: 6);
+        }
+        renderedTab = tab;
+    }
+
+
+    private static FrameworkElement Card(string title, string? description, UIElement? control, string? glyph = null,
+        bool enabled = true, bool stacked = false)
+    {
+        var text = Ui.Column(4, Ui.Text(title, 14, FontWeights.SemiBold, wrap: true),
+            description is null ? null : Ui.Text(description, 13, null, Ui.TextSecondary, wrap: true));
+        text.VerticalAlignment = VerticalAlignment.Center;
+        var icon = glyph is null ? null : Ui.Icon(glyph, 18, Ui.TextSecondary).Margin(0, 0, 16, 0);
+        var grid = stacked ? Ui.Columns("auto,*", icon, Ui.Column(12, text, control)) : Ui.Columns("auto,*,auto", icon, text, control);
+        if (control is FrameworkElement element)
+        {
+            element.VerticalAlignment = VerticalAlignment.Center;
+            if (!stacked) element.Margin = new Thickness(16, 0, 0, 0);
+        }
+        var card = new Border
+        {
+            Child = grid,
+            MinHeight = 68,
+            Padding = new Thickness(16, 12, 16, 12),
+            CornerRadius = new CornerRadius(4),
+            Background = Ui.CardBackground,
+            BorderBrush = Ui.CardStroke,
+            BorderThickness = new Thickness(1),
+            Opacity = enabled ? 1 : 0.5,
+            IsHitTestVisible = enabled,
+        };
+        return card;
+    }
+
+    private static FrameworkElement Heading(string text) => Ui.Text(text, 14, FontWeights.SemiBold).Margin(0, 20, 0, 6);
+
+    private static FrameworkElement Footnote(string text) => Ui.Text(text, 12, null, Ui.TextSecondary, wrap: true).Margin(2, 6, 0, 0);
+
+    private ToggleSwitch Switch(string key, string id)
+    {
+        var toggle = new ToggleSwitch { IsOn = Settings.Bool(key), OnContent = "On", OffContent = "Off", MinWidth = 0 }.Id(id);
+        toggle.Toggled += (_, _) => Settings.Set(key, toggle.IsOn);
+        return toggle;
+    }
+
+    private ComboBox Choice<T>(string key, T fallback, Func<T, string> title, string id) where T : struct, Enum
+    {
+        var box = new ComboBox { MinWidth = 152, MaxWidth = 224 }.Id(id);
+        var current = Settings.Choice(key, fallback);
+        foreach (var value in Enum.GetValues<T>())
+        {
+            var item = new ComboBoxItem { Content = title(value), Tag = value };
+            box.Items.Add(item);
+            if (EqualityComparer<T>.Default.Equals(value, current)) box.SelectedItem = item;
+        }
+        box.SelectionChanged += (_, _) =>
+        {
+            if (box.SelectedItem is ComboBoxItem { Tag: T value }) Settings.Set(key, value);
+        };
+        return box;
+    }
+
+    private FrameworkElement NumberSlider(string key, double min, double max, string id, bool enabled)
+    {
+        var slider = new Slider { Minimum = min, Maximum = max, StepFrequency = 1, Width = 180, Value = Settings.Double(key), IsEnabled = enabled }.Id(id);
+        var value = Ui.Text(Pixels(slider.Value), 13, null, Ui.TextSecondary).Width(44);
+        value.TextAlignment = TextAlignment.Right;
+        slider.ValueChanged += (_, _) =>
+        {
+            value.Text = Pixels(slider.Value);
+            Settings.Set(key, Math.Round(slider.Value));
+        };
+        return Ui.Row(8, slider, value);
+    }
+
+    private static string Pixels(double value) => string.Create(CultureInfo.CurrentCulture, $"{Math.Round(value)} px");
+
+
+    private IEnumerable<FrameworkElement> General()
+    {
+        yield return Card("Open at launch", null, Choice(SettingKey.LaunchPage, LaunchPage.LastProject, value => value.Title(), "setting-launch-page"), "");
+        yield return Card("Add new tasks to the", null, Choice(SettingKey.NewTaskPosition, NewTaskPosition.Bottom, value => value.Title(), "setting-new-task-position"), "");
+        yield return Card("Ask before deleting tasks", null, Switch(SettingKey.ConfirmDeletes, "setting-confirm-deletes"), "");
+        yield return Heading("Agents");
+        var path = new ToggleSwitch { IsOn = CommandPath.IsInstalled(), OnContent = "On", OffContent = "Off", MinWidth = 0 }.Id("setting-command-path");
+        path.Toggled += (_, _) =>
+        {
+            var done = path.IsOn ? CommandPath.Install() : CommandPath.Uninstall();
+            if (!done) shell.ShowError("Your PATH could not be changed.");
+            path.IsOn = CommandPath.IsInstalled();
+        };
+        yield return Card("Add openboard to PATH",
+            $"Lets agents and terminals run the openboard command and its MCP server (openboard mcp). Folder: {CommandPath.Folder}",
+            path, "");
+    }
+
+    private IEnumerable<FrameworkElement> Appearance()
+    {
+        yield return Card("App theme", "Light, dark, or the same as Windows.", Choice(SettingKey.Appearance, AppAppearance.System, value => value.Title(), "setting-appearance"), "");
+        var accents = new FlowPanel { Spacing = 6 };
+        var current = Settings.Choice(SettingKey.Accent, AccentChoice.System);
+        foreach (var choice in Enum.GetValues<AccentChoice>())
+        {
+            var color = choice.Hex() is { } hex ? Ui.Hex(hex) : Accent.SystemColor;
+            var dot = new Border
+            {
+                Width = 24,
+                Height = 24,
+                CornerRadius = new CornerRadius(12),
+                Background = Ui.Solid(color),
+                BorderBrush = choice == current ? Ui.TextPrimary : (choice == AccentChoice.System ? Ui.Solid(Microsoft.UI.Colors.White) : Ui.Transparent),
+                BorderThickness = new Thickness(choice == current ? 2.5 : 1),
+            };
+            var button = new Button { Content = dot, Padding = new Thickness(4), MinWidth = 32, Background = Ui.Transparent, BorderThickness = new Thickness(0) }
+                .Tip(choice.Title()).Id($"setting-accent-{choice.ToString().ToLowerInvariant()}");
+            button.Click += (_, _) =>
+            {
+                Settings.Set(SettingKey.Accent, choice);
+                Render();
+            };
+            accents.Children.Add(button);
+        }
+        yield return Card("Accent color", "Choose a color for buttons and selection highlights. The first swatch follows Windows.", accents, "", stacked: true);
+        yield return Card("Card density", null, Choice(SettingKey.Density, CardDensity.Comfortable, value => value.Title(), "setting-density"), "");
+        yield return Card("Tinted search and menus", "Experimental appearance for the search palette and menus.", Switch(SettingKey.TintedOverlays, "setting-tinted-overlays"), "");
+        yield return Heading("Page frame");
+        var frame = Settings.Bool(SettingKey.PageFrame);
+        var toggle = Switch(SettingKey.PageFrame, "setting-page-frame");
+        toggle.Toggled += (_, _) => Render();
+        yield return Card("Frame around the page", "The page sits on a rounded card with the project's theme around it. Ctrl+Alt+F turns it on or off.", toggle, "");
+        yield return Card("Frame width", null, NumberSlider(SettingKey.PageFrameWidth, PageFrame.MinWidth, PageFrame.MaxWidth, "setting-frame-width", frame), enabled: frame);
+        yield return Card("Page corners", null, NumberSlider(SettingKey.PageCornerRadius, PageFrame.MinCorner, PageFrame.MaxCorner, "setting-page-corners", frame), enabled: frame);
+        yield return Card("In full screen", null, Choice(SettingKey.PageFrameInFullScreen, FullScreenFrame.Keep, value => value.Title(), "setting-frame-full-screen"), enabled: frame);
+    }
+
+    private IEnumerable<FrameworkElement> SidebarPage()
+    {
+        yield return Card("Show the hidden sidebar when pointing at the left edge", null, Switch(SettingKey.SidebarAutoHides, "setting-sidebar-auto-hides"), "");
+        yield return Card("Project theme", "Where a project's colors show.", Choice(SettingKey.ThemeTint, ThemeTint.Window, value => value.Title(), "setting-theme-tint"), "");
+        yield return Card("Switch projects with scrolling", "Hold Shift while scrolling, or swipe sideways over the sidebar on a precision touchpad.", Switch(SettingKey.SwipeBetweenProjects, "setting-swipe"), "");
+        yield return Card("Show modules and labels", null, Switch(SettingKey.SidebarShowsPlanning, "setting-sidebar-planning"), "");
+        yield return Footnote("Each project has its own color, gradient, intensity, and grain in Project Settings. Pin tasks and modules to a project's page from their menus, and click a section title to fold it. Click a project's dot at the bottom of the sidebar, press Ctrl+Alt+← or Ctrl+Alt+→, or Alt+1 to Alt+9 to switch.");
+    }
+
+    private IEnumerable<FrameworkElement> Board()
+    {
+        yield return Card("Cards", "Acrylic cards let the project's theme show through the board.", Choice(SettingKey.CardStyle, CardStyle.Glass, value => value.Title(), "setting-card-style"), "");
+        yield return Heading("Show on cards");
+        yield return Card("Type and ID", null, Switch(SettingKey.ShowTaskId, "setting-show-id"));
+        yield return Card("Priority", null, Switch(SettingKey.ShowPriority, "setting-show-priority"));
+        yield return Card("Labels", null, Switch(SettingKey.ShowLabels, "setting-show-labels"));
+        yield return Card("Due date", null, Switch(SettingKey.ShowDueDate, "setting-show-due"));
+        yield return Card("Module", null, Switch(SettingKey.ShowModule, "setting-show-module"));
+        yield return Heading("Lanes");
+        yield return Card("Show the Backlog as the first Kanban column", null, Switch(SettingKey.ShowBacklogColumn, "setting-show-backlog"));
+        yield return Card("Done lanes show", "Older finished tasks stay in your data and in exports; they are only hidden from the board.",
+            Choice(SettingKey.DoneWindow, DoneWindow.Month, value => value.Title(), "setting-done-window"));
+    }
+
+    private IEnumerable<FrameworkElement> Data()
+    {
+        var reveal = Ui.Button("Show in File Explorer", () => Explorer.Select(Model.StorePath)).Id("setting-show-data");
+        yield return Card("Data file", Model.StorePath, reveal, "");
+        yield return Heading("Backups");
+        yield return Card("Back up automatically every day", $"Backups are JSON exports kept next to your data. The newest {Backups.Kept} are kept.",
+            Switch(SettingKey.AutomaticBackups, "setting-backups"), "");
+        var last = Backups.LastBackup(Settings) is { } when ? when.ToString("g", CultureInfo.CurrentCulture) : "Never";
+        var show = Ui.Button("Show Backups", () =>
+        {
+            var folder = Backups.Folder(Model.StorePath);
+            Directory.CreateDirectory(folder);
+            Explorer.Open(folder);
+        }).Id("setting-show-backups");
+        var now = Ui.Button("Back Up Now", () =>
+        {
+            if (Backups.BackUp(Model)) Render();
+        }, accent: true).Id("setting-back-up-now");
+        yield return Card("Last backup", last, Ui.Row(8, show, now));
+        yield return Heading("Move your data");
+        var import = Ui.Button("Import…", () => _ = DataTransfer.Import(shell, this)).Id("setting-import");
+        var export = Ui.Button("Export…", () => _ = DataTransfer.Export(shell, this)).Id("setting-export");
+        yield return Card("Import or export", "Move your data to another computer or keep a copy anywhere. The file is the same JSON the Mac app reads.", Ui.Row(8, import, export), "");
+    }
+
+    private IEnumerable<FrameworkElement> IconPage()
+    {
+        var look = Settings.Choice(SettingKey.AppIconLook, AppIconLook.Light);
+        var lookBox = Choice(SettingKey.AppIconLook, AppIconLook.Light, value => value.Title(), "setting-icon-look");
+        lookBox.SelectionChanged += (_, _) => DispatcherQueue.TryEnqueue(Render);
+        yield return Card("Look", "A white or a black tile. It keeps its look in light and dark mode.", lookBox, "");
+        var chosen = Settings.Choice(SettingKey.AppIcon, AppIconStyle.Columns);
+        var grid = new VariableSizedWrapGrid { Orientation = Orientation.Horizontal, ItemWidth = 104, ItemHeight = 108 };
+        foreach (var style in Enum.GetValues<AppIconStyle>())
+        {
+            var tile = new Border
+            {
+                Child = new Image { Source = AppIcon.Bitmap(style, look, 128), Width = 56, Height = 56 },
+                Padding = new Thickness(6),
+                CornerRadius = new CornerRadius(12),
+                BorderBrush = style == chosen ? Ui.Accent : Ui.Transparent,
+                BorderThickness = new Thickness(2.5),
+                HorizontalAlignment = HorizontalAlignment.Center,
+            };
+            var label = Ui.Text(style.Title(), 12, null, style == chosen ? Ui.TextPrimary : Ui.TextSecondary);
+            label.HorizontalAlignment = HorizontalAlignment.Center;
+            var button = new Button
+            {
+                Content = Ui.Column(6, tile, label),
+                Background = Ui.Transparent,
+                BorderThickness = new Thickness(0),
+                Padding = new Thickness(4),
+            }.Id($"setting-icon-{AppSettings.RawValue(style)}", style.Title());
+            button.Click += (_, _) =>
+            {
+                Settings.Set(SettingKey.AppIcon, style);
+                Render();
+            };
+            grid.Children.Add(button);
+        }
+        yield return Heading("App icon");
+        yield return Ui.Card(grid, 16, 4);
+        yield return Footnote("The title bar and taskbar icon change right away.");
+    }
+}
+
+public static class Explorer
+{
+    public static void Open(string folder) =>
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe") { ArgumentList = { folder }, UseShellExecute = false });
+
+    public static void Select(string file) =>
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe") { Arguments = $"/select,\"{file}\"", UseShellExecute = false });
+}
+
+public static partial class CommandPath
+{
+    public static string Folder => Path.Combine(AppContext.BaseDirectory, "bin");
+
+    private static List<string> Entries()
+    {
+        using var key = Registry.CurrentUser.OpenSubKey("Environment");
+        var value = key?.GetValue("Path", "", RegistryValueOptions.DoNotExpandEnvironmentNames) as string ?? "";
+        return value.Split(';', StringSplitOptions.RemoveEmptyEntries).ToList();
+    }
+
+    private static bool Same(string entry) =>
+        string.Equals(Environment.ExpandEnvironmentVariables(entry).TrimEnd('\\'), Folder, StringComparison.OrdinalIgnoreCase);
+
+    public static bool IsInstalled() => Entries().Any(Same);
+
+    public static bool Install() => File.Exists(Path.Combine(Folder, "openboard.exe")) &&
+        (IsInstalled() || Write(Entries().Append(Folder)));
+
+    public static bool Uninstall() => Write(Entries().Where(entry => !Same(entry)));
+
+    private static bool Write(IEnumerable<string> entries)
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.CreateSubKey("Environment");
+            key.SetValue("Path", string.Join(';', entries), RegistryValueKind.ExpandString);
+            SendMessageTimeout(0xFFFF, 0x001A, 0, "Environment", 2, 1000, out _);
+            return true;
+        }
+        catch (Exception error) when (error is UnauthorizedAccessException or System.Security.SecurityException or IOException)
+        {
+            return false;
+        }
+    }
+
+    [LibraryImport("user32.dll", EntryPoint = "SendMessageTimeoutW", StringMarshalling = StringMarshalling.Utf16)]
+    private static partial nint SendMessageTimeout(nint window, uint message, nint wParam, string lParam, uint flags, uint timeout, out nint result);
+}

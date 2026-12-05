@@ -242,7 +242,7 @@ pub struct TaskChange {
 }
 
 /// Everything a project starts with, from the New Project form in the sidebar.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
 pub struct NewProject {
     pub name: String,
     /// Empty picks a free key from the name.

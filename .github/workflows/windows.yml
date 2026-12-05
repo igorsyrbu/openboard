@@ -1,0 +1,145 @@
+name: Windows
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version
+        id: version
+        shell: pwsh
+        run: |
+          $version = '0.0.0'
+          if ($env:GITHUB_REF -like 'refs/tags/v*') { $version = $env:GITHUB_REF_NAME.Substring(1) }
+          "value=$version" >> $env:GITHUB_OUTPUT
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+      - name: Rust tests
+        working-directory: core
+        run: cargo test --locked
+      - name: Build the core (x64)
+        working-directory: core
+        run: cargo build --release --locked --lib --bin openboard
+      - name: Build the core (ARM64)
+        working-directory: core
+        run: |
+          rustup target add aarch64-pc-windows-msvc
+          cargo build --release --locked --lib --bin openboard --target aarch64-pc-windows-msvc
+      - name: Smoke-test the command
+        shell: pwsh
+        run: |
+          $exe = Resolve-Path core/target/release/openboard.exe
+          $guide = & $exe help 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0) { Write-Host $guide; exit 1 }
+          if ($guide -notmatch 'Working with OpenBoard tasks') { Write-Host $guide; exit 1 }
+          $store = Join-Path $env:TEMP 'smoke.sqlite'
+          $answer = & $exe --store $store projects 2>&1 | Out-String
+          Write-Host "Expected refusal for a missing store: $answer"
+          if ($LASTEXITCODE -ne 1) { exit 1 }
+          exit 0
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Test the C# core against the Rust DLL
+        run: dotnet test windows/tests/OpenBoard.Core.Tests -c Release --logger "console;verbosity=normal"
+
+      - name: Publish the app (x64)
+        shell: pwsh
+        run: |
+          dotnet publish windows/src/OpenBoard.App -c Release -r win-x64 -p:Platform=x64 `
+            -p:Version=${{ steps.version.outputs.value }} `
+            -p:CoreLibraryDir="$PWD/core/target/release/" -o "$PWD/dist/OpenBoard-windows-x64"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Publish the app (ARM64)
+        shell: pwsh
+        run: |
+          dotnet publish windows/src/OpenBoard.App -c Release -r win-arm64 -p:Platform=ARM64 `
+            -p:Version=${{ steps.version.outputs.value }} `
+            -p:CoreLibraryDir="$PWD/core/target/aarch64-pc-windows-msvc/release/" -o "$PWD/dist/OpenBoard-windows-arm64"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Check the published files
+        shell: pwsh
+        run: |
+          foreach ($arch in 'x64', 'arm64') {
+            foreach ($file in 'OpenBoard.exe', 'bin/openboard.exe', 'openboard_core.dll', 'Microsoft.UI.Xaml.dll', 'resources.pri') {
+              $path = "dist/OpenBoard-windows-$arch/$file"
+              if (-not (Test-Path $path)) { Write-Host "missing $path"; exit 1 }
+            }
+            $size = (Get-ChildItem -Recurse "dist/OpenBoard-windows-$arch" | Measure-Object Length -Sum).Sum / 1MB
+            Write-Host ("{0}: {1:N1} MB" -f $arch, $size)
+          }
+          $guide = & dist/OpenBoard-windows-x64/bin/openboard.exe help 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0 -or $guide -notmatch 'Working with OpenBoard tasks') { Write-Host $guide; exit 1 }
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install the WinApp CLI
+        shell: pwsh
+        run: npm install --prefix "$env:RUNNER_TEMP/openboard-winapp" @microsoft/winappcli@0.8.0
+      - name: UI tests (WinApp CLI)
+        timeout-minutes: 15
+        shell: pwsh
+        run: |
+          $winapp = "$env:RUNNER_TEMP/openboard-winapp/node_modules/@microsoft/winappcli/bin/win-x64/winapp.exe"
+          ./windows/tests/ui/run.ps1 -App "$PWD/dist/OpenBoard-windows-x64" -Out "$PWD/artifacts/screenshots" -WinApp $winapp
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: artifacts/screenshots
+          if-no-files-found: ignore
+
+      - name: Zip
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force artifacts | Out-Null
+          Compress-Archive -Path dist/OpenBoard-windows-x64/* -DestinationPath artifacts/OpenBoard-windows-x64.zip
+          Compress-Archive -Path dist/OpenBoard-windows-arm64/* -DestinationPath artifacts/OpenBoard-windows-arm64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenBoard-windows-x64
+          path: artifacts/OpenBoard-windows-x64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenBoard-windows-arm64
+          path: artifacts/OpenBoard-windows-arm64.zip
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: OpenBoard-windows-*
+          merge-multiple: true
+      - name: Attach the zips to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+            || gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes ""
+          gh release upload "$GITHUB_REF_NAME" OpenBoard-windows-*.zip --repo "$GITHUB_REPOSITORY" --clobber
