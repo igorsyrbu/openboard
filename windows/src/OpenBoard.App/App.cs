@@ -6,10 +6,6 @@ using OpenBoard.Core;
 
 namespace OpenBoard.App;
 
-/// <summary>
-/// The application. The UI is built in code, so the app answers XAML type lookups itself with the
-/// provider WinUI's controls ship (what the XAML compiler would otherwise generate).
-/// </summary>
 public sealed class App : Application, IXamlMetadataProvider
 {
     private readonly XamlControlsXamlMetaDataProvider provider = new();
@@ -19,9 +15,12 @@ public sealed class App : Application, IXamlMetadataProvider
     {
         UnhandledException += (_, e) =>
         {
-            e.Handled = true;
             Program.Log($"unhandled: {e.Exception}");
-            window?.ShowError(e.Exception.Message);
+            if (window is not null)
+            {
+                e.Handled = true;
+                window.ShowError(e.Exception.Message);
+            }
         };
     }
 

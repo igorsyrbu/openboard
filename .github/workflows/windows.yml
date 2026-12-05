@@ -1,21 +1,23 @@
-# The Windows app: builds the Rust core (DLL and the openboard command) for x64 and ARM64, tests the
-# C# bridge against it, publishes the WinUI 3 app self-contained for both, drives the x64 build with
-# the WinApp CLI (light and dark, screenshots of every screen), and packages zips. On a tag like
-# v0.2.0 the zips are attached to that release.
 name: Windows
 
 on:
   push:
+    branches: [main]
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: windows-latest
-    timeout-minutes: 75
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
 
@@ -35,12 +37,12 @@ jobs:
         run: cargo test --locked
       - name: Build the core (x64)
         working-directory: core
-        run: cargo build --release --locked
+        run: cargo build --release --locked --lib --bin openboard
       - name: Build the core (ARM64)
         working-directory: core
         run: |
           rustup target add aarch64-pc-windows-msvc
-          cargo build --release --locked --target aarch64-pc-windows-msvc
+          cargo build --release --locked --lib --bin openboard --target aarch64-pc-windows-msvc
       - name: Smoke-test the command
         shell: pwsh
         run: |
@@ -57,54 +59,49 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x
-      - uses: microsoft/setup-msbuild@v2
       - name: Test the C# core against the Rust DLL
         run: dotnet test windows/tests/OpenBoard.Core.Tests -c Release --logger "console;verbosity=normal"
 
       - name: Publish the app (x64)
-        if: ${{ !cancelled() }}
         shell: pwsh
         run: |
-          msbuild windows/src/OpenBoard.App/OpenBoard.App.csproj -restore -t:Publish -v:minimal -nologo `
-            -p:Configuration=Release -p:Platform=x64 -p:RuntimeIdentifier=win-x64 `
+          dotnet publish windows/src/OpenBoard.App -c Release -r win-x64 -p:Platform=x64 `
             -p:Version=${{ steps.version.outputs.value }} `
-            -p:CoreLibraryDir="$PWD/core/target/release/" -p:PublishDir="$PWD/dist/OpenBoard-windows-x64/"
+            -p:CoreLibraryDir="$PWD/core/target/release/" -o "$PWD/dist/OpenBoard-windows-x64"
           if ($LASTEXITCODE -ne 0) { exit 1 }
       - name: Publish the app (ARM64)
-        if: ${{ !cancelled() }}
         shell: pwsh
         run: |
-          msbuild windows/src/OpenBoard.App/OpenBoard.App.csproj -restore -t:Publish -v:minimal -nologo `
-            -p:Configuration=Release -p:Platform=ARM64 -p:RuntimeIdentifier=win-arm64 `
+          dotnet publish windows/src/OpenBoard.App -c Release -r win-arm64 -p:Platform=ARM64 `
             -p:Version=${{ steps.version.outputs.value }} `
-            -p:CoreLibraryDir="$PWD/core/target/aarch64-pc-windows-msvc/release/" -p:PublishDir="$PWD/dist/OpenBoard-windows-arm64/"
+            -p:CoreLibraryDir="$PWD/core/target/aarch64-pc-windows-msvc/release/" -o "$PWD/dist/OpenBoard-windows-arm64"
           if ($LASTEXITCODE -ne 0) { exit 1 }
       - name: Check the published files
-        if: ${{ !cancelled() }}
         shell: pwsh
         run: |
           foreach ($arch in 'x64', 'arm64') {
-            foreach ($file in 'OpenBoard.exe', 'openboard.exe', 'openboard_core.dll', 'Microsoft.WindowsAppRuntime.Bootstrap.dll', 'resources.pri') {
+            foreach ($file in 'OpenBoard.exe', 'bin/openboard.exe', 'openboard_core.dll', 'Microsoft.UI.Xaml.dll', 'resources.pri') {
               $path = "dist/OpenBoard-windows-$arch/$file"
               if (-not (Test-Path $path)) { Write-Host "missing $path"; exit 1 }
             }
             $size = (Get-ChildItem -Recurse "dist/OpenBoard-windows-$arch" | Measure-Object Length -Sum).Sum / 1MB
             Write-Host ("{0}: {1:N1} MB" -f $arch, $size)
           }
-          $guide = & dist/OpenBoard-windows-x64/openboard.exe help 2>&1 | Out-String
-          if ($guide -notmatch 'Working with OpenBoard tasks') { Write-Host $guide; exit 1 }
+          $guide = & dist/OpenBoard-windows-x64/bin/openboard.exe help 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0 -or $guide -notmatch 'Working with OpenBoard tasks') { Write-Host $guide; exit 1 }
 
       - uses: actions/setup-node@v4
-        if: ${{ !cancelled() }}
         with:
           node-version: 22
       - name: Install the WinApp CLI
-        if: ${{ !cancelled() }}
-        run: npm install -g @microsoft/winappcli@0.8.0
-      - name: UI tests (WinApp CLI)
-        if: ${{ !cancelled() }}
         shell: pwsh
-        run: ./windows/tests/ui/run.ps1 -App "$PWD/dist/OpenBoard-windows-x64" -Out "$PWD/artifacts/screenshots"
+        run: npm install --prefix "$env:RUNNER_TEMP/openboard-winapp" @microsoft/winappcli@0.8.0
+      - name: UI tests (WinApp CLI)
+        timeout-minutes: 15
+        shell: pwsh
+        run: |
+          $winapp = "$env:RUNNER_TEMP/openboard-winapp/node_modules/@microsoft/winappcli/bin/win-x64/winapp.exe"
+          ./windows/tests/ui/run.ps1 -App "$PWD/dist/OpenBoard-windows-x64" -Out "$PWD/artifacts/screenshots" -WinApp $winapp
       - name: Upload screenshots
         if: always()
         uses: actions/upload-artifact@v4
@@ -114,19 +111,16 @@ jobs:
           if-no-files-found: ignore
 
       - name: Zip
-        if: ${{ !cancelled() }}
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force artifacts | Out-Null
           Compress-Archive -Path dist/OpenBoard-windows-x64/* -DestinationPath artifacts/OpenBoard-windows-x64.zip
           Compress-Archive -Path dist/OpenBoard-windows-arm64/* -DestinationPath artifacts/OpenBoard-windows-arm64.zip
       - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
         with:
           name: OpenBoard-windows-x64
           path: artifacts/OpenBoard-windows-x64.zip
       - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
         with:
           name: OpenBoard-windows-arm64
           path: artifacts/OpenBoard-windows-arm64.zip

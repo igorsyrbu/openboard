@@ -11,16 +11,13 @@ using Windows.UI;
 
 namespace OpenBoard.App;
 
-/// <summary>
-/// Fluent design tokens (the values of WinUI's theme resources) for the current light or dark theme, and
-/// small builders for the app's views. Views are rebuilt when the theme changes, so a brush taken from
-/// here is always the current one. Standard controls theme themselves.
-/// </summary>
 public static class Ui
 {
     public static bool IsDark { get; set; }
+    private static readonly Windows.UI.ViewManagement.AccessibilitySettings Accessibility = new();
+    public static string? OverlayTint { private get; set; }
+    public static bool UsesTintedOverlays => OverlayTint is not null && !Accessibility.HighContrast;
 
-    // Fluent's text, fill, and stroke tokens (TextFillColorPrimary, CardBackgroundFillColorDefault, …).
     public static Color TextPrimaryColor => IsDark ? Argb(0xFF, 0xFF, 0xFF, 0xFF) : Argb(0xE4, 0, 0, 0);
     public static Brush TextPrimary => Solid(TextPrimaryColor);
     public static Brush TextSecondary => Solid(IsDark ? Argb(0xC5, 0xFF, 0xFF, 0xFF) : Argb(0x9E, 0, 0, 0));
@@ -33,7 +30,6 @@ public static class Ui
     public static Brush SubtleSecondary => Solid(IsDark ? Argb(0x0F, 0xFF, 0xFF, 0xFF) : Argb(0x09, 0, 0, 0));
     public static Brush SubtleTertiary => Solid(IsDark ? Argb(0x0A, 0xFF, 0xFF, 0xFF) : Argb(0x06, 0, 0, 0));
     public static Brush ControlStrong => Solid(IsDark ? Argb(0x8B, 0xFF, 0xFF, 0xFF) : Argb(0x72, 0, 0, 0));
-    /// <summary>LayerFillColorDefault: the content layer over Mica, as in Windows Settings.</summary>
     public static Brush Layer => Solid(IsDark ? Argb(0x4C, 0x3A, 0x3A, 0x3A) : Argb(0x80, 0xFF, 0xFF, 0xFF));
     public static Brush LayerOnMicaAlt => Solid(IsDark ? Argb(0x73, 0x3A, 0x3A, 0x3A) : Argb(0xB3, 0xFF, 0xFF, 0xFF));
     public static Brush SolidBase => Solid(IsDark ? Argb(0xFF, 0x20, 0x20, 0x20) : Argb(0xFF, 0xF3, 0xF3, 0xF3));
@@ -64,7 +60,6 @@ public static class Ui
 
     public static SolidColorBrush HexBrush(string hex, double opacity = 1) => new(Hex(hex, opacity));
 
-    /// <summary>A palette token ("pink") or a hex color.</summary>
     public static Color Token(string token, double opacity = 1) => Hex(token.StartsWith('#') ? token : Palette.Hex(token), opacity);
 
     public static string ToHex(Color color) => $"#{color.R:X2}{color.G:X2}{color.B:X2}";
@@ -75,7 +70,6 @@ public static class Ui
     public static Color Darken(Color color, double amount) => Color.FromArgb(color.A,
         (byte)(color.R * (1 - amount)), (byte)(color.G * (1 - amount)), (byte)(color.B * (1 - amount)));
 
-    // MARK: Builders
 
     public static T Id<T>(this T element, string id, string? name = null) where T : FrameworkElement
     {
@@ -140,7 +134,7 @@ public static class Ui
         return block;
     }
 
-    public static TextBlock Caption(string text, Brush? brush = null) => Text(text, 12, null, brush ?? TextSecondary);
+    public static TextBlock Caption(string text, Brush? brush = null) => Text(text, 13, null, brush ?? TextSecondary);
     public static TextBlock BodyStrong(string text) => Text(text, 14, FontWeights.SemiBold);
     public static TextBlock Subtitle(string text) => Text(text, 20, FontWeights.SemiBold);
     public static TextBlock Title(string text) => Text(text, 28, FontWeights.SemiBold);
@@ -166,7 +160,6 @@ public static class Ui
         return panel;
     }
 
-    /// <summary>A grid of columns: "auto", "*", "2*", or a number of pixels.</summary>
     public static Grid Columns(string definition, params UIElement?[] children)
     {
         var grid = new Grid { ColumnSpacing = 0 };
@@ -207,7 +200,6 @@ public static class Ui
         _ => new GridLength(double.Parse(part, CultureInfo.InvariantCulture)),
     };
 
-    /// <summary>A Fluent card: CardBackgroundFillColorDefault with a hairline stroke, 8 px corners.</summary>
     public static Border Card(UIElement content, double padding = 16, double radius = 8) => new()
     {
         Child = content,
@@ -220,9 +212,12 @@ public static class Ui
 
     public static Button Button(string text, Action click, bool accent = false, string? glyph = null)
     {
+        var label = Text(text, 14, accent ? FontWeights.SemiBold : null);
+        label.ClearValue(TextBlock.ForegroundProperty);
         var button = new Button
         {
-            Content = glyph is null ? text : Row(8, Icon(glyph, 14), Text(text)),
+            Content = glyph is null ? label : Row(8, Icon(glyph, 14), label),
+            MinHeight = 32,
         };
         if (accent) button.Style = (Style)Application.Current.Resources["AccentButtonStyle"];
         AutomationProperties.SetName(button, text);
@@ -230,7 +225,6 @@ public static class Ui
         return button;
     }
 
-    /// <summary>An icon-only button in the subtle style of a toolbar or title bar.</summary>
     public static Button IconButton(string glyph, string tip, Action click, double size = 16)
     {
         var button = new Button
@@ -294,16 +288,32 @@ public static class Ui
     public static MenuFlyout Menu(params MenuFlyoutItemBase?[] items)
     {
         var menu = new MenuFlyout();
+        if (UsesTintedOverlays) menu.MenuFlyoutPresenterStyle = OverlayStyle<MenuFlyoutPresenter>();
         foreach (var item in items) if (item is not null) menu.Items.Add(item);
         return menu;
     }
 
+    public static Brush OverlayBackground()
+    {
+        if (!UsesTintedOverlays) return SolidLayer;
+        var neutral = IsDark ? "#232329" : "#FBFAFC";
+        return HexBrush(Hsb.Mix(neutral, OverlayTint!, IsDark ? 0.17 : 0.10));
+    }
+
+    public static Style OverlayStyle<T>() where T : Control
+    {
+        var style = new Style(typeof(T));
+        style.Setters.Add(new Setter(Control.BackgroundProperty, OverlayBackground()));
+        style.Setters.Add(new Setter(Control.BorderBrushProperty, SurfaceStroke));
+        style.Setters.Add(new Setter(Control.CornerRadiusProperty, new CornerRadius(12)));
+        style.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(6)));
+        return style;
+    }
+
     public static MenuFlyoutSeparator Separator() => new();
 
-    /// <summary>The section header of a menu: a disabled, smaller item.</summary>
     public static MenuFlyoutItem Header(string text) => new() { Text = text, IsEnabled = false, FontSize = 12 };
 
-    /// <summary>Windows' empty-state pattern: a large glyph, a title, a line of help, and actions.</summary>
     public static FrameworkElement Unavailable(string glyph, string title, string description, params UIElement[] actions)
     {
         var column = Column(12,
@@ -326,7 +336,6 @@ public static class Ui
         VerticalScrollMode = horizontal ? ScrollMode.Disabled : ScrollMode.Enabled,
     };
 
-    /// <summary>A filled circle of a palette color: label and project dots.</summary>
     public static Microsoft.UI.Xaml.Shapes.Ellipse Dot(Color color, double size = 8) => new()
     {
         Width = size,
@@ -343,9 +352,11 @@ public static class Ui
     }
 }
 
-/// <summary>Settings › Appearance › Accent color: the Windows accent, or a named color for the app's controls.</summary>
 public static class Accent
 {
+    private static readonly Windows.UI.ViewManagement.UISettings SystemSettings = new();
+    public static Color SystemColor => SystemSettings.GetColorValue(Windows.UI.ViewManagement.UIColorType.Accent);
+
     public static void Apply(ResourceDictionary resources, AppSettings settings)
     {
         var choice = settings.Choice(SettingKey.Accent, AccentChoice.System);
@@ -356,8 +367,7 @@ public static class Accent
         }
         else
         {
-            var system = new Windows.UI.ViewManagement.UISettings().GetColorValue(Windows.UI.ViewManagement.UIColorType.Accent);
-            color = system;
+            color = SystemColor;
         }
         Ui.AccentColor = color;
         resources["SystemAccentColor"] = color;

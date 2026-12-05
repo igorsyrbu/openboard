@@ -1,6 +1,4 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- Everything in the app that isn't drawing: the bridge to the Rust core, the app's state and rules,
-       settings, Markdown styling, and search commands. No WinUI here, so it builds and tests anywhere. -->
   <PropertyGroup>
     <TargetFramework>net8.0</TargetFramework>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>

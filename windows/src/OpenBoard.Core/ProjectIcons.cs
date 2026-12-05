@@ -3,15 +3,8 @@ using System.Text;
 
 namespace OpenBoard.Core;
 
-/// <summary>
-/// Project icons. The data stores what the macOS app stores (an SF Symbol name, an emoji, or nothing), so
-/// a store moves between the two apps unchanged. Windows draws a symbol name with the Segoe Fluent Icons
-/// glyph that means the same thing; a name it doesn't know (older outline names) draws as its filled
-/// sibling, else a folder.
-/// </summary>
 public static class ProjectIcons
 {
-    /// <summary>The Icon tab of the icon picker, in the macOS app's order.</summary>
     public static readonly string[] All =
     {
         "star.fill", "bookmark.fill", "heart.fill", "flag.fill", "bolt.fill", "triangle.fill", "asterisk", "bell.fill",
@@ -37,7 +30,6 @@ public static class ProjectIcons
     public const string DefaultIcon = "folder";
     public const string FolderGlyph = "";
 
-    // Segoe Fluent Icons code points (https://learn.microsoft.com/windows/apps/design/style/segoe-fluent-icons-font).
     private static readonly Dictionary<string, string> Glyphs = new()
     {
         ["star"] = "", ["bookmark"] = "", ["heart"] = "", ["flag"] = "", ["bolt"] = "",
@@ -71,7 +63,6 @@ public static class ProjectIcons
         ["face.smiling.inverse"] = "", ["face.smiling"] = "",
     };
 
-    /// <summary>The Segoe Fluent Icons glyph for a stored symbol name.</summary>
     public static string Glyph(string icon)
     {
         if (string.IsNullOrEmpty(icon)) return FolderGlyph;
@@ -84,7 +75,6 @@ public static class ProjectIcons
         return Glyphs.TryGetValue(name, out var found) ? found : FolderGlyph;
     }
 
-    /// <summary>A project icon is a symbol name or a single emoji. Symbol names are plain ASCII.</summary>
     public static bool IsEmoji(string icon)
     {
         if (string.IsNullOrEmpty(icon)) return false;

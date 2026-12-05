@@ -2,10 +2,8 @@ using System.Globalization;
 
 namespace OpenBoard.Core;
 
-/// <summary>Due dates cross into Rust as YYYY-MM-DD strings in the user's time zone.</summary>
 public static class Day
 {
-    /// <summary>Tests pin "now" so dates and greetings are repeatable.</summary>
     public static Func<DateTime> Now { get; set; } = () => DateTime.Now;
 
     public static string Today => String(Now());
@@ -17,7 +15,6 @@ public static class Day
 
     public static string DaysFromToday(int offset) => String(Now().AddDays(offset));
 
-    /// <summary>"Today", "Tomorrow", "Yesterday", "Mar 4", or "Mar 4, 2027" in another year.</summary>
     public static string Label(string day)
     {
         if (day == Today) return "Today";
@@ -32,19 +29,16 @@ public static class Day
 
     public static bool IsOverdue(string day) => string.CompareOrdinal(day, Today) < 0;
 
-    /// <summary>A store timestamp (milliseconds since 1970) as local time.</summary>
     public static DateTime FromMillis(long millis) => DateTimeOffset.FromUnixTimeMilliseconds(millis).LocalDateTime;
 
     public static long NowMillis => new DateTimeOffset(Now()).ToUnixTimeMilliseconds();
 
-    /// <summary>"Dec 4, 2026, 4:39 PM", as the macOS app's abbreviated date and short time.</summary>
     public static string Timestamp(long millis)
     {
         var date = FromMillis(millis);
         return $"{date.ToString("MMM d, yyyy", CultureInfo.CurrentCulture)}, {date.ToString("t", CultureInfo.CurrentCulture)}";
     }
 
-    /// <summary>"5 minutes ago", "yesterday", "3 days ago": the archive sheet's relative times.</summary>
     public static string Relative(long millis)
     {
         var seconds = (Now() - FromMillis(millis)).TotalSeconds;
@@ -61,7 +55,6 @@ public static class Day
 
     public static string Counted(long count, string noun) => $"{count} {noun}{(count == 1 ? "" : "s")}";
 
-    /// <summary>Good morning (5–12), afternoon (12–18), evening.</summary>
     public static string Greeting(DateTime now) => now.Hour switch
     {
         >= 5 and < 12 => "Good morning",
@@ -70,7 +63,6 @@ public static class Day
     };
 }
 
-/// <summary>Display names, as the macOS app shows them.</summary>
 public static class Names
 {
     public static readonly TaskStatus[] BoardKinds = { TaskStatus.Todo, TaskStatus.Doing, TaskStatus.Done };
@@ -102,25 +94,22 @@ public static class Names
         _ => "No priority",
     };
 
-    /// <summary>Segoe Fluent Icons glyph for a lane status.</summary>
     public static string Glyph(this TaskStatus status) => status switch
     {
-        TaskStatus.Backlog => "",  // CircleRingBadge-like dashed ring (ProgressRingDots)
-        TaskStatus.Todo => "",     // CircleRing
-        TaskStatus.Doing => "",    // half-filled circle (StatusCircleBlock2)
-        _ => "",                   // CompletedSolid
+        TaskStatus.Backlog => "",
+        TaskStatus.Todo => "",
+        TaskStatus.Doing => "",
+        _ => "",
     };
 
-    /// <summary>Segoe Fluent Icons glyph for a task type.</summary>
     public static string Glyph(this TaskKind kind) => kind switch
     {
-        TaskKind.Feature => "",     // FavoriteStar
-        TaskKind.Improvement => "", // Switch/arrow up-right
-        TaskKind.Bug => "",         // Bug
-        _ => "",                    // CheckboxComposite
+        TaskKind.Feature => "",
+        TaskKind.Improvement => "",
+        TaskKind.Bug => "",
+        _ => "",
     };
 
-    /// <summary>#RRGGBB accent for a task type.</summary>
     public static string Color(this TaskKind kind) => kind switch
     {
         TaskKind.Feature => Palette.Hex("indigo"),
@@ -129,7 +118,6 @@ public static class Names
         _ => Palette.Hex("blue"),
     };
 
-    /// <summary>#RRGGBB for a status icon; null means the theme's secondary text color.</summary>
     public static string? Color(this TaskStatus status) => status switch
     {
         TaskStatus.Doing => Palette.Hex("orange"),
@@ -146,7 +134,6 @@ public static class Names
         _ => null,
     };
 
-    /// <summary>How many of three signal bars a priority fills (urgent shows a badge instead).</summary>
     public static int Bars(this Priority priority) => priority switch
     {
         Priority.Urgent or Priority.High => 3,
@@ -155,7 +142,6 @@ public static class Names
         _ => 0,
     };
 
-    /// <summary>Segoe Fluent Icons glyph for a history entry's field.</summary>
     public static string HistoryGlyph(string field) => field switch
     {
         "created" => "",
@@ -173,12 +159,10 @@ public static class Names
     };
 }
 
-/// <summary>The color tokens projects and labels store, and the colors they draw with.</summary>
 public static class Palette
 {
     public static readonly string[] Tokens = { "indigo", "blue", "teal", "green", "yellow", "orange", "red", "pink", "purple", "gray" };
 
-    /// <summary>The Fluent palette's equivalents of the macOS system colors the tokens name.</summary>
     public static string Hex(string token) => token switch
     {
         "indigo" => "#5856D6",
@@ -196,7 +180,6 @@ public static class Palette
     public static string Title(string token) => token.Length == 0 ? token : char.ToUpperInvariant(token[0]) + token[1..];
 }
 
-/// <summary>A color as hue, saturation, brightness (each 0–1), stored as #RRGGBB.</summary>
 public readonly record struct Hsb(double Hue, double Saturation, double Brightness)
 {
     public static Hsb? FromHex(string hex)
@@ -253,7 +236,6 @@ public readonly record struct Hsb(double Hue, double Saturation, double Brightne
         }
     }
 
-    /// <summary>Mixes two #RRGGBB colors in RGB, <paramref name="t"/> of the way from a to b.</summary>
     public static string Mix(string a, string b, double t)
     {
         var (ar, ag, ab) = (FromHex(a) ?? default).Rgb();
@@ -263,11 +245,6 @@ public readonly record struct Hsb(double Hue, double Saturation, double Brightne
     }
 }
 
-/// <summary>
-/// A project's window theme: three gradient stops, a light/dark/system look for the sidebar, how
-/// strongly it tints, and grain. Two themes blend by any fraction, so a swipe carries the window from
-/// one project's colors to the next.
-/// </summary>
 public sealed record SpaceTheme(string[] Stops, ThemeMode Mode, string Base, double BaseOpacity, double Intensity, double Grain)
 {
     public static readonly SpaceTheme None = Make(new[] { Palette.Hex("gray") }, ThemeMode.Auto, 0, 0);
@@ -295,14 +272,12 @@ public sealed record SpaceTheme(string[] Stops, ThemeMode Mode, string Base, dou
         : Make(Colors(project), project.ThemeMode, Math.Clamp(project.ThemeIntensity, 0, 100) / 100.0,
             Math.Clamp(project.ThemeGrain, 0, 100) / 100.0);
 
-    /// <summary>The theme colors, or the project color when none are set.</summary>
     public static List<string> Colors(Project project)
     {
         var colors = project.ThemeColors.Where(color => Hsb.FromHex(color) is not null).ToList();
         return colors.Count > 0 ? colors : new List<string> { Palette.Hex(project.Color) };
     }
 
-    /// <summary>This theme moved <paramref name="fraction"/> of the way toward <paramref name="other"/>.</summary>
     public SpaceTheme MixedWith(SpaceTheme other, double fraction)
     {
         var t = Math.Clamp(fraction, 0, 1);
@@ -317,7 +292,6 @@ public sealed record SpaceTheme(string[] Stops, ThemeMode Mode, string Base, dou
             Grain + (other.Grain - Grain) * t);
     }
 
-    /// <summary>How opaque the gradient over the sidebar (or, for the wash, over the page) is.</summary>
     public double Strength(bool isWash, bool isDark) => isWash
         ? Intensity * (isDark ? 0.55 : 0.7) * 0.22
         : (0.25 + 0.55 * Intensity) * (isDark ? 0.8 : 1);

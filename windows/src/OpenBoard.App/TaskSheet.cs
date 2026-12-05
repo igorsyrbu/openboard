@@ -7,11 +7,6 @@ using Windows.System;
 
 namespace OpenBoard.App;
 
-/// <summary>
-/// The work item sheet (820 wide): title, description, and a row of property buttons. It creates a new
-/// work item, or edits one opened from the task panel (Save instead of Create). Enter in the title and
-/// Ctrl+Enter anywhere create or save.
-/// </summary>
 public static class TaskSheet
 {
     public static ContentDialog Build(MainWindow shell, TaskDraft source)
@@ -59,28 +54,28 @@ public static class TaskSheet
         {
             properties.Children.Clear();
             var lane = lanes.FirstOrDefault(item => item.Id == draft.LaneId);
-            var statusMenu = new MenuFlyout();
+            var statusMenu = Ui.Menu();
             foreach (var item in lanes)
             {
                 statusMenu.Items.Add(Ui.Radio(item.Name, "status", item.Id == draft.LaneId, () => { draft.LaneId = item.Id; RenderProperties(); }));
             }
             properties.Children.Add(Property(lane?.Status.Glyph() ?? TaskStatus.Todo.Glyph(), lane?.Name ?? "Status", statusMenu, "sheet-status"));
 
-            var kindMenu = new MenuFlyout();
+            var kindMenu = Ui.Menu();
             foreach (var kind in Names.Kinds)
             {
                 kindMenu.Items.Add(Ui.Radio(kind.Title(), "kind", kind == draft.Kind, () => { draft.Kind = kind; RenderProperties(); }));
             }
             properties.Children.Add(Property(draft.Kind.Glyph(), draft.Kind.Title(), kindMenu, "sheet-type"));
 
-            var priorityMenu = new MenuFlyout();
+            var priorityMenu = Ui.Menu();
             foreach (var priority in Names.Priorities)
             {
                 priorityMenu.Items.Add(Ui.Radio(priority.Title(), "priority", priority == draft.Priority, () => { draft.Priority = priority; RenderProperties(); }));
             }
             properties.Children.Add(Property("", draft.Priority == Priority.None ? "Priority" : draft.Priority.Title(), priorityMenu, "sheet-priority"));
 
-            var labelMenu = new MenuFlyout();
+            var labelMenu = Ui.Menu();
             if (labels.Count == 0) labelMenu.Items.Add(Ui.Header("No labels in this project"));
             foreach (var label in labels)
             {
@@ -94,7 +89,7 @@ public static class TaskSheet
             var labelSummary = chosen.Count switch { 0 => "Labels", 1 => chosen[0].Name, _ => $"{chosen.Count} labels" };
             properties.Children.Add(Property("", labelSummary, labelMenu, "sheet-labels"));
 
-            var dueMenu = new MenuFlyout();
+            var dueMenu = Ui.Menu();
             void Due(string text, string? day) => dueMenu.Items.Add(Ui.Item(text, () => { draft.DueDate = day; RenderProperties(); }));
             Due("Today", Day.Today);
             Due("Tomorrow", Day.DaysFromToday(1));
@@ -109,7 +104,7 @@ public static class TaskSheet
 
             if (modules.Count > 0)
             {
-                var moduleMenu = new MenuFlyout();
+                var moduleMenu = Ui.Menu();
                 moduleMenu.Items.Add(Ui.Radio("No module", "module", draft.ModuleId is null, () => { draft.ModuleId = null; RenderProperties(); }));
                 foreach (var module in modules)
                 {
@@ -179,7 +174,6 @@ public static class TaskSheet
         return dialog;
     }
 
-    /// <summary>A button that opens a menu of one property's values.</summary>
     private static DropDownButton Property(string glyph, string title, MenuFlyout menu, string id) =>
         new DropDownButton
         {

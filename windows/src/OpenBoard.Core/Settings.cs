@@ -3,11 +3,11 @@ using System.Text.Json.Nodes;
 
 namespace OpenBoard.Core;
 
-/// <summary>Setting names: the same keys the macOS app keeps in UserDefaults.</summary>
 public static class SettingKey
 {
     public const string Appearance = "appearance";
     public const string Accent = "accent";
+    public const string TintedOverlays = "tintedOverlays";
     public const string AppIcon = "appIcon";
     public const string AppIconLook = "appIconLook";
     public const string Density = "cardDensity";
@@ -37,7 +37,6 @@ public static class SettingKey
     public const string PageFrameWidth = "pageFrameWidth";
     public const string PageCornerRadius = "pageCornerRadius";
     public const string PageFrameInFullScreen = "pageFrameInFullScreen";
-    /// <summary>Windows only: the main window's last bounds, "x,y,width,height,maximized".</summary>
     public const string WindowBounds = "windowBounds";
 }
 
@@ -56,17 +55,13 @@ public static class PageFrame
     public const double MinCorner = 0, MaxCorner = 20;
 }
 
-/// <summary>
-/// The app's settings, kept as JSON next to the data (<c>%APPDATA%\OpenBoard\settings.json</c>). Values
-/// are the macOS app's raw values ("kanban", "month", true, 250), so the meaning of every setting is the
-/// same on both. Writes go to disk at once; <see cref="Changed"/> tells views to redraw.
-/// </summary>
 public sealed class AppSettings
 {
     private static readonly Dictionary<string, JsonNode> Defaults = new()
     {
         [SettingKey.Appearance] = "system",
         [SettingKey.Accent] = "system",
+        [SettingKey.TintedOverlays] = false,
         [SettingKey.AppIcon] = "columns",
         [SettingKey.AppIconLook] = "light",
         [SettingKey.Density] = "comfortable",
@@ -100,7 +95,6 @@ public sealed class AppSettings
     private readonly JsonObject values;
     private readonly object gate = new();
 
-    /// <summary>Raised with the key after every change.</summary>
     public event Action<string>? Changed;
 
     private AppSettings(string? path, JsonObject values)
@@ -109,7 +103,6 @@ public sealed class AppSettings
         this.values = values;
     }
 
-    /// <summary>Settings kept in a file. A missing or unreadable file starts from the defaults.</summary>
     public static AppSettings Load(string path)
     {
         JsonObject values;
@@ -124,10 +117,6 @@ public sealed class AppSettings
         return new AppSettings(path, values);
     }
 
-    /// <summary>
-    /// A test run's settings: cleared, then <c>APP_SET=key=value,key=value</c> applied (the macOS app's
-    /// test hook), written next to the test store so they never touch the user's.
-    /// </summary>
     public static AppSettings ForTest(string path, string? assignments)
     {
         var settings = new AppSettings(path, new JsonObject());
@@ -176,7 +165,6 @@ public sealed class AppSettings
         return 0;
     }
 
-    /// <summary>A setting that holds one of an enum's raw values; anything else reads as the fallback.</summary>
     public T Choice<T>(string key, T fallback) where T : struct, Enum =>
         Enum.TryParse<T>(String(key), ignoreCase: true, out var value) && Enum.IsDefined(value) ? value : fallback;
 
@@ -190,7 +178,6 @@ public sealed class AppSettings
     public void Set(string key, double value) => Put(key, value);
     public void Set<T>(string key, T value) where T : struct, Enum => Put(key, RawValue(value));
 
-    /// <summary>The macOS raw value of an enum case: lastProject, comfortable.</summary>
     public static string RawValue<T>(T value) where T : struct, Enum
     {
         var name = value.ToString();
@@ -231,7 +218,6 @@ public sealed class AppSettings
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            // Settings are a convenience; failing to save one must never stop the app.
         }
     }
 }
@@ -248,14 +234,12 @@ public enum LaunchPage { Home, LastProject }
 
 public enum WorkLayout { Kanban, List }
 
-/// <summary>"glass" in the data: on Windows the card is translucent Acrylic over the lane.</summary>
 public enum CardStyle { Solid, Glass }
 
 public enum FullScreenFrame { Keep, Hide }
 
 public enum NewTaskPosition { Top, Bottom }
 
-/// <summary>Where the project theme tints the window.</summary>
 public enum ThemeTint { Window, Sidebar, Off }
 
 public enum SettingsTab { General, Appearance, Sidebar, Board, Data, Icon }
@@ -279,7 +263,6 @@ public static class SettingTitles
     public static double Spacing(this CardDensity value) => value == CardDensity.Compact ? 6 : 8;
     public static string Title(this DoneWindow value) => value switch { DoneWindow.Week => "Last 7 days", DoneWindow.Month => "Last 30 days", _ => "All tasks" };
 
-    /// <summary>Done tasks completed before this moment are hidden from Done lanes.</summary>
     public static long? CutoffMillis(this DoneWindow value) => value switch
     {
         DoneWindow.Week => Day.NowMillis - 7L * 86_400_000,

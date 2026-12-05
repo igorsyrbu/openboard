@@ -1,28 +1,24 @@
-using System.Diagnostics;
 using System.Globalization;
 using Microsoft.UI.Input;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation.Peers;
+using Microsoft.UI.Xaml.Automation.Provider;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
 using OpenBoard.Core;
 using Windows.Foundation;
 using Windows.System;
 
 namespace OpenBoard.App;
 
-/// <summary>
-/// The Kanban board: the backlog (if shown) and the board lanes side by side, then Add Lane. Cards are
-/// dragged with the pointer, not system drag and drop: the lifted card is a live copy over the window,
-/// a dashed slot shows where it will land, the board scrolls when the card nears an edge, and on release
-/// the copy glides into the slot (0.17 s) before the move is saved, so the card never jumps.
-/// </summary>
 public sealed class BoardView
 {
     public const double LaneSpacing = 12;
     public const double MinLaneWidth = 240;
-    public const double MaxLaneWidth = 300;
+    public const double MaxLaneWidth = 380;
     private const double AddLaneWidth = 36;
     private const double EdgeZone = 64;
     private const double EdgeStep = 22;
@@ -41,6 +37,7 @@ public sealed class BoardView
     private readonly Dictionary<string, double> laneOffsets = new();
     private bool addingLane;
     private Drag? drag;
+    private readonly FrameAnimation landing = new();
     private bool rendering;
 
     public FrameworkElement Element => root;
@@ -52,8 +49,12 @@ public sealed class BoardView
         this.shell = shell;
         scroll.Content = lanesPanel;
         root.Children.Add(scroll);
-        root.Id("board");
-        root.SizeChanged += (_, _) => shell.Invalidate();
+        root.Id("board", "Kanban board");
+        root.SizeChanged += (_, _) => FitLanes();
+        root.Unloaded += (_, _) => CancelDrag();
+        root.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler((_, e) => MoveDrag(e)), true);
+        root.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler((_, e) => Release(e)), true);
+        root.PointerCaptureLost += (_, e) => CaptureLost(e);
         root.Tapped += (_, e) =>
         {
             if (ReferenceEquals(e.OriginalSource, root) || ReferenceEquals(e.OriginalSource, lanesPanel) || ReferenceEquals(e.OriginalSource, scroll)) Model.SelectedTaskId = null;
@@ -77,14 +78,19 @@ public sealed class BoardView
 
     private List<Lane> Columns => Settings.Bool(SettingKey.ShowBacklogColumn) ? Model.Lanes.ToList() : Model.BoardLanes;
 
-    private double LaneWidth
+    private double LaneWidth(int count)
     {
-        get
-        {
-            var count = Math.Max(1, Columns.Count);
-            var room = root.ActualWidth - 32 - LaneSpacing * count - AddLaneWidth;
-            return Math.Clamp(room / count, MinLaneWidth, MaxLaneWidth);
-        }
+        var room = root.ActualWidth - lanesPanel.Padding.Left - lanesPanel.Padding.Right
+            - LaneSpacing * count - AddLaneWidth;
+        return Math.Clamp(room / Math.Max(1, count), MinLaneWidth, MaxLaneWidth);
+    }
+
+    private void FitLanes()
+    {
+        if (drag is not null) return;
+        var width = LaneWidth(laneViews.Count);
+        foreach (var view in laneViews.Values) view.Column.Width = width;
+        if (lanesPanel.Children.LastOrDefault() is TextBox entry) entry.Width = width;
     }
 
     public void Render()
@@ -97,8 +103,10 @@ public sealed class BoardView
             var horizontal = scroll.HorizontalOffset;
             laneViews.Clear();
             lanesPanel.Children.Clear();
-            foreach (var lane in Columns) lanesPanel.Children.Add(LaneColumn(lane));
-            lanesPanel.Children.Add(AddLaneColumn());
+            var columns = Columns;
+            var width = LaneWidth(columns.Count);
+            foreach (var lane in columns) lanesPanel.Children.Add(LaneColumn(lane, width));
+            lanesPanel.Children.Add(AddLaneColumn(width));
             if (horizontal > 0) scroll.ChangeView(horizontal, null, null, true);
         }
         finally
@@ -107,9 +115,8 @@ public sealed class BoardView
         }
     }
 
-    // MARK: Lanes
 
-    private FrameworkElement LaneColumn(Lane lane)
+    private FrameworkElement LaneColumn(Lane lane, double width)
     {
         var cutoff = Settings.Choice(SettingKey.DoneWindow, DoneWindow.Month).CutoffMillis();
         var tasks = Model.VisibleTasks(lane, cutoff);
@@ -165,7 +172,7 @@ public sealed class BoardView
         if (laneOffsets.TryGetValue(lane.Id, out var offset) && offset > 0) laneScroll.Loaded += (_, _) => laneScroll.ChangeView(null, offset, null, true);
         var column = new Border
         {
-            Width = LaneWidth,
+            Width = width,
             CornerRadius = new CornerRadius(8),
             Background = Ui.SubtleSecondary,
             BorderBrush = Ui.CardStroke,
@@ -202,7 +209,7 @@ public sealed class BoardView
 
     private MenuFlyout LaneMenu(Lane lane)
     {
-        var menu = new MenuFlyout();
+        var menu = Ui.Menu();
         menu.Items.Add(Ui.Item("Rename…", () => Model.LaneBeingRenamed = lane, "", "lane-rename"));
         if (lane.Status == TaskStatus.Backlog) return menu;
         var countsAs = Ui.Submenu("Counts As", "", Names.BoardKinds.Select(status =>
@@ -219,11 +226,11 @@ public sealed class BoardView
         return menu;
     }
 
-    private FrameworkElement AddLaneColumn()
+    private FrameworkElement AddLaneColumn(double width)
     {
         if (addingLane)
         {
-            var box = new TextBox { PlaceholderText = "Lane name", Width = LaneWidth }.Id("add-lane-name");
+            var box = new TextBox { PlaceholderText = "Lane name", Width = width }.Id("add-lane-name");
             var done = false;
             void Finish(bool save)
             {
@@ -278,7 +285,6 @@ public sealed class BoardView
                     return;
                 }
                 finished = true;
-                // The field stays open for the next title.
                 Model.AddTask(title, lane);
             }
             if (e.Key == VirtualKey.Escape)
@@ -300,7 +306,6 @@ public sealed class BoardView
         return box;
     }
 
-    // MARK: Cards
 
     public FrameworkElement Card(TaskItem task, bool isGhost = false)
     {
@@ -367,9 +372,9 @@ public sealed class BoardView
         }
 
         var style = Settings.Choice(SettingKey.CardStyle, CardStyle.Glass);
-        var card = new Border
+        var card = new WorkItemCard
         {
-            Child = column,
+            Children = { column },
             Padding = new Thickness(density.Padding()),
             CornerRadius = new CornerRadius(6),
             Background = style == CardStyle.Solid ? Ui.SolidLayer : Ui.CardBackground,
@@ -379,12 +384,21 @@ public sealed class BoardView
         };
         if (isGhost)
         {
-            card.Background = Ui.SolidLayer;
+            var baseColor = ((SolidColorBrush)Ui.SolidLayer).Color;
+            var theme = shell.Backdrop.CurrentTheme();
+            card.Background = Ui.HexBrush(Hsb.Mix(Ui.ToHex(baseColor), theme.Base, theme.Intensity * 0.25));
+            card.BorderBrush = Ui.SurfaceStroke;
             card.Shadow = new ThemeShadow();
             card.Translation = new System.Numerics.Vector3(0, 0, 24);
             return card;
         }
         card.Id($"card-{Model.Identifier(task)}", task.Title);
+        card.Activate = () =>
+        {
+            if (drag is not null) return;
+            Model.SelectedTaskId = task.Id;
+            root.Focus(FocusState.Programmatic);
+        };
         card.PointerEntered += (_, _) =>
         {
             if (!selected && drag is null) card.BorderBrush = Ui.SurfaceStroke;
@@ -393,19 +407,29 @@ public sealed class BoardView
         {
             if (!selected) card.BorderBrush = Ui.CardStroke;
         };
-        card.Tapped += (_, _) =>
-        {
-            if (drag is not null) return;
-            Model.SelectedTaskId = task.Id;
-            root.Focus(FocusState.Programmatic);
-        };
+        card.Tapped += (_, _) => card.Activate?.Invoke();
         card.DoubleTapped += (_, _) => Model.OpenInSheet(task);
         card.ContextFlyout = Parts.TaskMenu(shell, task);
         card.PointerPressed += (_, e) => Press(card, task, e);
-        card.PointerMoved += (_, e) => MoveDrag(e);
-        card.PointerReleased += (_, e) => Release(e);
-        card.PointerCaptureLost += (_, _) => CaptureLost();
         return card;
+    }
+
+    private sealed class WorkItemCard : Grid
+    {
+        public Action? Activate { get; set; }
+
+        protected override AutomationPeer OnCreateAutomationPeer() =>
+            Activate is null ? base.OnCreateAutomationPeer() : new CardPeer(this);
+
+        private sealed class CardPeer(WorkItemCard card) : FrameworkElementAutomationPeer(card), IInvokeProvider
+        {
+            protected override AutomationControlType GetAutomationControlTypeCore() => AutomationControlType.Button;
+
+            protected override object GetPatternCore(PatternInterface patternInterface) =>
+                patternInterface == PatternInterface.Invoke ? this : base.GetPatternCore(patternInterface);
+
+            public void Invoke() => card.DispatcherQueue.TryEnqueue(() => card.Activate?.Invoke());
+        }
     }
 
     private FrameworkElement TitleField(TaskItem task)
@@ -441,15 +465,15 @@ public sealed class BoardView
         return box;
     }
 
-    // MARK: Dragging
 
     private sealed class Drag
     {
         public required TaskItem Task;
-        public required Border Card;
+        public required WorkItemCard Card;
         public required Point Start;
         public required Point Grab;
         public required Pointer Pointer;
+        public required UIElement CaptureOwner;
         public FrameworkElement? Ghost;
         public Border? Placeholder;
         public string? TargetLane;
@@ -458,7 +482,7 @@ public sealed class BoardView
         public bool Landing;
     }
 
-    private void Press(Border card, TaskItem task, PointerRoutedEventArgs e)
+    private void Press(WorkItemCard card, TaskItem task, PointerRoutedEventArgs e)
     {
         var point = e.GetCurrentPoint(card);
         if (!point.Properties.IsLeftButtonPressed || drag is not null || Model.RenamingTaskId == task.Id) return;
@@ -469,23 +493,31 @@ public sealed class BoardView
             Start = e.GetCurrentPoint(shell.Overlay).Position,
             Grab = point.Position,
             Pointer = e.Pointer,
+            CaptureOwner = card,
         };
-        card.CapturePointer(e.Pointer);
+        if (!card.CapturePointer(e.Pointer)) drag = null;
     }
 
     private void MoveDrag(PointerRoutedEventArgs e)
     {
-        if (drag is null || drag.Landing) return;
+        if (drag is not { Landing: false } current || current.Pointer.PointerId != e.Pointer.PointerId) return;
         var position = e.GetCurrentPoint(shell.Overlay).Position;
-        if (!drag.Lifted)
+        if (!current.Lifted)
         {
-            if (Math.Abs(position.X - drag.Start.X) < 4 && Math.Abs(position.Y - drag.Start.Y) < 4) return;
+            if (Math.Abs(position.X - current.Start.X) < 4 && Math.Abs(position.Y - current.Start.Y) < 4) return;
+            current.CaptureOwner = root;
+            current.Card.ReleasePointerCapture(e.Pointer);
+            if (!root.CapturePointer(e.Pointer))
+            {
+                drag = null;
+                return;
+            }
             Lift();
         }
-        if (drag.Ghost is { } ghost)
+        if (current.Ghost is { } ghost)
         {
-            Canvas.SetLeft(ghost, position.X - drag.Grab.X);
-            Canvas.SetTop(ghost, position.Y - drag.Grab.Y);
+            Canvas.SetLeft(ghost, position.X - current.Grab.X);
+            Canvas.SetTop(ghost, position.Y - current.Grab.Y);
         }
         AutoScroll(position);
         UpdateTarget(position);
@@ -496,41 +528,54 @@ public sealed class BoardView
         if (drag is null) return;
         drag.Lifted = true;
         Model.IsDragging = true;
+        if (Motion.Enabled)
+        {
+            foreach (var lane in laneViews.Values)
+                lane.Items.ChildrenTransitions = new TransitionCollection { new RepositionThemeTransition { IsStaggeringEnabled = false } };
+        }
         var ghost = Card(drag.Task, isGhost: true);
         ghost.Width = drag.Card.ActualWidth;
         ghost.IsHitTestVisible = false;
         ghost.Id("drag-ghost");
         shell.Overlay.Children.Add(ghost);
         drag.Ghost = ghost;
-        // The real card waits in its slot as a dashed outline.
-        drag.Card.Opacity = 0.35;
+        drag.Card.Opacity = 0;
         drag.Placeholder = new Border
         {
             Height = Math.Max(drag.Card.ActualHeight, 44),
             CornerRadius = new CornerRadius(6),
             BorderBrush = Ui.Accent,
             BorderThickness = new Thickness(1.5),
-            Background = Ui.Solid(Ui.Hex(Ui.ToHex(Ui.AccentColor), 0.08)),
+            Background = Ui.Solid(Ui.AccentColor with { A = 0x16 }),
             Tag = "placeholder",
         }.Id("drop-placeholder");
     }
 
-    /// <summary>Which lane is under the pointer, and the slot among its other cards.</summary>
     private void UpdateTarget(Point position)
     {
         if (drag?.Placeholder is not { } placeholder) return;
+        var viewport = scroll.TransformToVisual(shell.Overlay).TransformBounds(new Rect(0, 0, scroll.ActualWidth, scroll.ActualHeight));
+        if (!viewport.Contains(position))
+        {
+            ResetDropSlot(drag);
+            return;
+        }
         string? laneId = null;
         foreach (var (id, view) in laneViews)
         {
             var bounds = view.Column.TransformToVisual(shell.Overlay).TransformBounds(new Rect(0, 0, view.Column.ActualWidth, view.Column.ActualHeight));
-            if (position.X >= bounds.Left && position.X <= bounds.Right) laneId = id;
+            if (bounds.Contains(position)) laneId = id;
         }
-        if (laneId is null) return;
+        if (laneId is null)
+        {
+            ResetDropSlot(drag);
+            return;
+        }
         var items = laneViews[laneId].Items;
         var slot = 0;
-        foreach (var child in items.Children.OfType<Border>())
+        foreach (var child in items.Children.OfType<WorkItemCard>())
         {
-            if (child.Tag is not string id || id == drag.Task.Id || id == "placeholder" || id == "empty") continue;
+            if (child.Tag is not string id || id == drag.Task.Id) continue;
             var bounds = child.TransformToVisual(shell.Overlay).TransformBounds(new Rect(0, 0, child.ActualWidth, child.ActualHeight));
             if (position.Y > bounds.Top + bounds.Height / 2) slot++;
         }
@@ -538,14 +583,13 @@ public sealed class BoardView
         drag.TargetLane = laneId;
         drag.Slot = slot;
         (placeholder.Parent as Panel)?.Children.Remove(placeholder);
-        // Before the slot-th other card, or after the last one.
         var index = items.Children.Count;
         var seen = 0;
         for (var i = 0; i < items.Children.Count; i++)
         {
             var child = items.Children[i];
             if (child is TextBox) continue;
-            if (child is Border { Tag: string id } && id != "empty")
+            if (child is WorkItemCard { Tag: string id })
             {
                 if (id == drag.Task.Id) continue;
                 if (seen == slot)
@@ -560,100 +604,96 @@ public sealed class BoardView
             break;
         }
         items.Children.Insert(Math.Min(index, items.Children.Count), placeholder);
-        // In its own lane the original collapses, so the slot shows where it goes.
-        drag.Card.Visibility = laneId == drag.Task.LaneId ? Visibility.Collapsed : Visibility.Visible;
+        drag.Card.Visibility = Visibility.Collapsed;
+    }
+
+    private static void ResetDropSlot(Drag current)
+    {
+        current.TargetLane = null;
+        if (current.Placeholder?.Parent is Panel panel) panel.Children.Remove(current.Placeholder);
+        current.Card.Visibility = Visibility.Visible;
+    }
+
+    private void CancelDrag()
+    {
+        if (drag is not { } current) return;
+        drag = null;
+        landing.Stop();
+        current.CaptureOwner.ReleasePointerCapture(current.Pointer);
+        ResetDropSlot(current);
+        current.Card.Opacity = 1;
+        if (current.Ghost is { } ghost) shell.Overlay.Children.Remove(ghost);
+        Model.IsDragging = false;
     }
 
     private void AutoScroll(Point position)
     {
         var bounds = scroll.TransformToVisual(shell.Overlay).TransformBounds(new Rect(0, 0, scroll.ActualWidth, scroll.ActualHeight));
+        if (!bounds.Contains(position)) return;
         if (position.X < bounds.Left + EdgeZone) scroll.ChangeView(Math.Max(0, scroll.HorizontalOffset - EdgeStep), null, null, true);
         else if (position.X > bounds.Right - EdgeZone) scroll.ChangeView(scroll.HorizontalOffset + EdgeStep, null, null, true);
     }
 
     private void Release(PointerRoutedEventArgs e)
     {
-        if (drag is null) return;
-        drag.Card.ReleasePointerCapture(e.Pointer);
-        if (!drag.Lifted)
+        if (drag is not { } current || current.Pointer.PointerId != e.Pointer.PointerId) return;
+        if (current.Lifted)
         {
-            drag = null;
-            return;
+            UpdateTarget(e.GetCurrentPoint(shell.Overlay).Position);
+            Land();
         }
-        Land();
+        else drag = null;
+        current.CaptureOwner.ReleasePointerCapture(e.Pointer);
     }
 
-    private void CaptureLost()
+    private void CaptureLost(PointerRoutedEventArgs e)
     {
-        if (drag is null || drag.Landing) return;
-        if (!drag.Lifted)
+        if (drag is not { Landing: false } current || !ReferenceEquals(e.OriginalSource, current.CaptureOwner) ||
+            current.Pointer.PointerId != e.Pointer.PointerId) return;
+        if (!current.Lifted)
         {
             drag = null;
             return;
         }
+        ResetDropSlot(current);
         Land();
     }
 
-    /// <summary>The lifted card glides into its slot, then the move is saved and the board redraws.</summary>
     private void Land()
     {
-        if (drag is not { Ghost: { } ghost } current) return;
+        if (drag is not { Landing: false, Ghost: { } ghost } current) return;
         current.Landing = true;
+        root.UpdateLayout();
         var target = current.Placeholder is { Parent: not null } slot
             ? slot.TransformToVisual(shell.Overlay).TransformPoint(new Point(0, 0))
             : current.Card.TransformToVisual(shell.Overlay).TransformPoint(new Point(0, 0));
         var from = new Point(Canvas.GetLeft(ghost), Canvas.GetTop(ghost));
-        var clock = Stopwatch.StartNew();
-        void Tick(object? sender, object e)
+        landing.Start(185, progress =>
         {
-            var t = Math.Min(1, clock.Elapsed.TotalSeconds / 0.17);
-            var eased = Glide(t);
-            Canvas.SetLeft(ghost, from.X + (target.X - from.X) * eased);
-            Canvas.SetTop(ghost, from.Y + (target.Y - from.Y) * eased);
-            if (t < 1) return;
-            CompositionTarget.Rendering -= Tick;
-            Finish(current);
-        }
-        CompositionTarget.Rendering += Tick;
+            Canvas.SetLeft(ghost, from.X + (target.X - from.X) * progress);
+            Canvas.SetTop(ghost, from.Y + (target.Y - from.Y) * progress);
+        }, () => Finish(current));
     }
 
     private void Finish(Drag finished)
     {
-        if (finished.Ghost is { } ghost) shell.Overlay.Children.Remove(ghost);
         drag = null;
         Model.IsDragging = false;
         if (finished.TargetLane is { } laneId && laneViews.TryGetValue(laneId, out var view))
         {
             var lane = view.Lane;
             var others = Model.TasksIn(lane).Where(task => task.Id != finished.Task.Id).ToList();
-            // The slot counts visible cards; the store's index counts every card in the lane.
             var visible = Model.VisibleTasks(lane, Settings.Choice(SettingKey.DoneWindow, DoneWindow.Month).CutoffMillis())
                 .Where(task => task.Id != finished.Task.Id).ToList();
             var index = finished.Slot >= visible.Count ? others.Count : others.FindIndex(task => task.Id == visible[finished.Slot].Id);
             var unchanged = lane.Id == finished.Task.LaneId && Model.TasksIn(lane).ToList().FindIndex(task => task.Id == finished.Task.Id) == index;
             if (!unchanged) Model.MoveTask(finished.Task.Id, lane, index);
         }
-        Model.SelectedTaskId = finished.Task.Id;
         shell.RenderNow();
-    }
-
-    /// <summary>The landing curve, cubic Bézier (0.2, 0.9, 0.25, 1): it ends on time, without a spring's tail.</summary>
-    private static double Glide(double t)
-    {
-        const double x1 = 0.2, y1 = 0.9, x2 = 0.25, y2 = 1;
-        double X(double s) => 3 * x1 * s * (1 - s) * (1 - s) + 3 * x2 * s * s * (1 - s) + s * s * s;
-        double Y(double s) => 3 * y1 * s * (1 - s) * (1 - s) + 3 * y2 * s * s * (1 - s) + s * s * s;
-        double low = 0, high = 1, mid = t;
-        for (var i = 0; i < 24; i++)
-        {
-            mid = (low + high) / 2;
-            if (X(mid) < t) low = mid; else high = mid;
-        }
-        return Y(mid);
+        if (finished.Ghost is { } ghost) shell.Overlay.Children.Remove(ghost);
     }
 }
 
-/// <summary>Lays children out left to right and wraps to a new line: chips on cards and in the task panel.</summary>
 public sealed class FlowPanel : Panel
 {
     public double Spacing { get; set; } = 4;

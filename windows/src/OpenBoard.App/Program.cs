@@ -4,11 +4,6 @@ using OpenBoard.Core;
 
 namespace OpenBoard.App;
 
-/// <summary>
-/// Starts the app. Test runs (UI tests, snapshots) pass APP_STORE, a store in the temp folder, with
-/// APP_SEED=1 to fill it with sample projects and APP_SET=key=value,… for settings; they never touch the
-/// real data in %APPDATA%\OpenBoard.
-/// </summary>
 public static class Program
 {
     public static Launch Launch { get; private set; } = null!;
@@ -16,12 +11,12 @@ public static class Program
     [STAThread]
     public static int Main(string[] args)
     {
-        WinRT.ComWrappersSupport.InitializeComWrappers();
         Launch = Launch.FromEnvironment();
         AppDomain.CurrentDomain.UnhandledException += (_, e) => Log($"fatal: {e.ExceptionObject}");
         Log("starting");
         try
         {
+            WinRT.ComWrappersSupport.InitializeComWrappers();
             Application.Start(start =>
             {
                 SynchronizationContext.SetSynchronizationContext(new DispatcherQueueSynchronizationContext(DispatcherQueue.GetForCurrentThread()));
@@ -36,7 +31,6 @@ public static class Program
         return 0;
     }
 
-    /// <summary>Test runs log startup and errors to app.log beside their store, for CI to show.</summary>
     public static void Log(string line)
     {
         if (Launch is not { IsTest: true } launch) return;
@@ -51,7 +45,6 @@ public static class Program
     }
 }
 
-/// <summary>Where the data and settings are, and whether this is a test run.</summary>
 public sealed record Launch(string StorePath, string SettingsPath, bool IsTest, bool Seed, string? Assignments)
 {
     public static Launch FromEnvironment()

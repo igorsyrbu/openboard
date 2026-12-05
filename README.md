@@ -72,8 +72,10 @@ where it is.
 
 Download `OpenBoard-windows-x64.zip` (or `-arm64`) from
 [Releases](https://github.com/omar-Suleiman14/openboard/releases), unzip it anywhere, and run
-`OpenBoard.exe`. It needs Windows 10 version 2004 or later (Windows 11 for Mica) and nothing else:
-the .NET and Windows App SDK runtimes are inside. `openboard.exe` beside it is the agent command;
+`OpenBoard.exe`. It needs Windows 10 version 2004 or later (Windows 11 for Mica).
+The archive includes the .NET and Windows App SDK runtimes. The Rust library uses the
+[Microsoft Visual C++ v14 Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist).
+`bin\openboard.exe` is the agent command.
 Settings › General › “Add openboard to PATH” makes it available in every terminal. Data lives in
 `%APPDATA%\OpenBoard\OpenBoard.sqlite`, in the same format as the Mac app's.
 
@@ -93,12 +95,21 @@ This builds the Rust core, generates the Swift bindings, builds the app, install
 `./build.sh --dmg` also writes `dist/OpenBoard-<version>.dmg`; `./build.sh --clean` removes all
 build output.
 
-On Windows, with Rust and the .NET 8 SDK:
+On Windows, install Rust, the .NET 8 SDK, and Visual Studio 2022 Build Tools with the
+Desktop development with C++ workload and the Windows SDK. Run these commands from a
+Developer PowerShell at the repository root.
 
-```bash
-cd core && cargo build --release && cd ..
-dotnet publish windows/src/OpenBoard.App -c Release -r win-x64 -p:Platform=x64 -o dist/OpenBoard
+```powershell
+Push-Location core
+cargo build --release --locked --lib --bin openboard
+Pop-Location
+dotnet publish windows/src/OpenBoard.App -c Release -r win-x64 -p:Platform=x64 `
+  -o dist/OpenBoard-windows-x64
+& .\dist\OpenBoard-windows-x64\OpenBoard.exe
 ```
+
+To connect an MCP client on Windows, use the full path to `bin\openboard.exe` as the
+command and `mcp` as its only argument. It uses the same local database as the app.
 
 ## Agents
 

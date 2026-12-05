@@ -5,16 +5,11 @@ using OpenBoard.Core;
 
 namespace OpenBoard.App;
 
-/// <summary>
-/// The app icon the user picked in Settings › Icon: drawn by <see cref="AppIconArt"/> and set on the
-/// window (title bar, taskbar, Alt+Tab) as soon as it changes. The .exe carries the default icon.
-/// </summary>
 public static class AppIcon
 {
     private static (AppIconStyle, AppIconLook) Choice(AppSettings settings) =>
         (settings.Choice(SettingKey.AppIcon, AppIconStyle.Columns), settings.Choice(SettingKey.AppIconLook, AppIconLook.Light));
 
-    /// <summary>An .ico of the chosen icon in the app's cache folder, written once per style and look.</summary>
     public static string IconFile(AppSettings settings)
     {
         var (style, look) = Choice(settings);
@@ -38,7 +33,6 @@ public static class AppIcon
         }
         catch (IOException)
         {
-            // The cache folder can't be written: the window keeps the .exe's icon.
         }
         catch (UnauthorizedAccessException)
         {

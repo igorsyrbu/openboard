@@ -7,12 +7,6 @@ using Windows.Foundation;
 
 namespace OpenBoard.App;
 
-/// <summary>
-/// The project's theme over the window's Mica: its gradient (up to three colors), a light or dark base
-/// when the project picks one, and film grain. Settings › Appearance › Project theme puts it behind the
-/// whole window, the sidebar only, or nowhere. While the sidebar slides between projects the two themes
-/// blend by how far the slide has gone.
-/// </summary>
 public sealed class ThemeBackdrop
 {
     private readonly MainWindow shell;
@@ -20,17 +14,20 @@ public sealed class ThemeBackdrop
     private readonly Microsoft.UI.Xaml.Shapes.Rectangle baseLayer = new();
     private readonly Microsoft.UI.Xaml.Shapes.Rectangle gradient = new();
     private readonly Canvas grain = new() { IsHitTestVisible = false };
+    private readonly SolidColorBrush wash = new();
+    private readonly LinearGradientBrush colors = new() { StartPoint = new(0, 0), EndPoint = new(1, 1) };
     private static WriteableBitmap? noise;
     private Size grainSize;
 
     public FrameworkElement Element => root;
 
-    /// <summary>The project being slid toward, and how far (0–1). Set by the sidebar's pager.</summary>
     public (Project? Other, double Progress) Blend { get; set; }
 
     public ThemeBackdrop(MainWindow shell)
     {
         this.shell = shell;
+        baseLayer.Fill = wash;
+        gradient.Fill = colors;
         root.Children.Add(baseLayer);
         root.Children.Add(gradient);
         root.Children.Add(grain);
@@ -57,26 +54,23 @@ public sealed class ThemeBackdrop
         root.Visibility = Visibility.Visible;
         var theme = CurrentTheme();
         var dark = theme.Mode switch { ThemeMode.Dark => true, ThemeMode.Light => false, _ => Ui.IsDark };
-        var width = tint == ThemeTint.Sidebar && shell.Model.IsSidebarVisible ? shell.Sidebar.Element.ActualWidth : double.NaN;
-        foreach (var layer in new FrameworkElement[] { baseLayer, gradient, grain })
-        {
-            layer.Width = width;
-            layer.HorizontalAlignment = HorizontalAlignment.Left;
-            if (double.IsNaN(width)) layer.HorizontalAlignment = HorizontalAlignment.Stretch;
-        }
-        baseLayer.Fill = Ui.HexBrush(theme.Base, theme.BaseOpacity * (tint == ThemeTint.Sidebar ? 1 : 0.85));
-        var brush = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
+        root.Width = tint == ThemeTint.Sidebar ? shell.SidebarVisibleWidth : double.NaN;
+        root.HorizontalAlignment = tint == ThemeTint.Sidebar ? HorizontalAlignment.Left : HorizontalAlignment.Stretch;
+        wash.Color = Ui.Hex(theme.Base, theme.BaseOpacity * (tint == ThemeTint.Sidebar ? 1 : 0.85));
+        while (colors.GradientStops.Count > theme.Stops.Length)
+            colors.GradientStops.RemoveAt(colors.GradientStops.Count - 1);
         for (var index = 0; index < theme.Stops.Length; index++)
         {
-            brush.GradientStops.Add(new GradientStop { Color = Ui.Hex(theme.Stops[index]), Offset = index / (double)Math.Max(1, theme.Stops.Length - 1) });
+            if (index == colors.GradientStops.Count) colors.GradientStops.Add(new GradientStop());
+            var stop = colors.GradientStops[index];
+            stop.Color = Ui.Hex(theme.Stops[index]);
+            stop.Offset = index / (double)Math.Max(1, theme.Stops.Length - 1);
         }
-        gradient.Fill = brush;
         gradient.Opacity = theme.Strength(isWash: false, isDark: dark) * 0.75;
         grain.Opacity = theme.Grain * (dark ? 0.22 : 0.3);
         grain.Visibility = theme.Grain > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    /// <summary>Whether the sidebar should draw in dark: the project's own look, else the app's.</summary>
     public bool SidebarIsDark()
     {
         var tint = shell.Settings.Choice(SettingKey.ThemeTint, ThemeTint.Window);
@@ -84,7 +78,6 @@ public sealed class ThemeBackdrop
         return CurrentTheme().Mode switch { ThemeMode.Dark => true, ThemeMode.Light => false, _ => Ui.IsDark };
     }
 
-    /// <summary>Grain: one 256-pixel tile of noise, repeated over the window.</summary>
     private void LayoutGrain(Size size)
     {
         var columns = (int)Math.Ceiling(size.Width / 256);
@@ -115,7 +108,6 @@ public sealed class ThemeBackdrop
         {
             var value = (byte)random.Next(0, 256);
             var alpha = (byte)random.Next(0, 90);
-            // Premultiplied BGRA.
             var premultiplied = (byte)(value * alpha / 255);
             pixels[index * 4] = premultiplied;
             pixels[index * 4 + 1] = premultiplied;

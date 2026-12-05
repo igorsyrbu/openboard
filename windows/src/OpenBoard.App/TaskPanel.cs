@@ -8,12 +8,6 @@ using Windows.System;
 
 namespace OpenBoard.App;
 
-/// <summary>
-/// The task panel beside the board, with Details and History. Its controls are built once and kept, and
-/// a redraw only sets their values, so typing is never interrupted. Title and notes save after a 2 s
-/// pause, on Enter (title), on leaving the field, or with the ✓ that shows while they're unsaved;
-/// everything else saves at once.
-/// </summary>
 public sealed class TaskPanel
 {
     private static readonly TimeSpan TypingPause = TimeSpan.FromSeconds(2);
@@ -26,8 +20,8 @@ public sealed class TaskPanel
     private readonly ScrollViewer detailsScroll = new() { HorizontalScrollMode = ScrollMode.Disabled };
     private readonly ScrollViewer historyScroll = new() { HorizontalScrollMode = ScrollMode.Disabled };
     private readonly TextBlock breadcrumb = Ui.Caption("");
-    private readonly TextBlock identifier = Ui.Text("", 12, FontWeights.SemiBold, null);
-    private readonly TextBox title = new() { TextWrapping = TextWrapping.Wrap, FontSize = 20, FontWeight = FontWeights.SemiBold, PlaceholderText = "Title", AcceptsReturn = false };
+    private readonly TextBlock identifier = Ui.Text("", 12, FontWeights.SemiBold, null).Id("panel-id");
+    private readonly TextBox title = new() { TextWrapping = TextWrapping.Wrap, FontSize = 17, FontWeight = FontWeights.SemiBold, PlaceholderText = "Title", AcceptsReturn = false };
     private readonly Button saveTitle;
     private readonly ComboBox status = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly ComboBox kind = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
@@ -51,7 +45,7 @@ public sealed class TaskPanel
     {
         this.shell = shell;
         notes = new MarkdownEditor(shell) { Placeholder = "Add notes…" };
-        root.Id("task-panel");
+        root.Id("task-panel", "Work item panel");
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
@@ -77,7 +71,6 @@ public sealed class TaskPanel
         };
         root.Children.Add(Ui.Columns("*,auto,auto,auto", tabs, expand, more, close));
 
-        // Details.
         saveTitle = SaveButton(SaveText).Id("panel-save-title");
         saveNotes = SaveButton(SaveText).Id("panel-save-notes");
         title.Id("panel-title");
@@ -93,7 +86,7 @@ public sealed class TaskPanel
         title.LostFocus += (_, _) => SaveText();
         notes.Changed += TextEdited;
         notes.FocusLost += SaveText;
-        notes.Element.Id("panel-notes");
+        notes.Element.Id("panel-notes", "Notes");
         pause.Tick += (_, _) =>
         {
             pause.Stop();
@@ -162,7 +155,7 @@ public sealed class TaskPanel
         Grid.SetRow(historyScroll, 1);
         root.Children.Add(detailsScroll);
         root.Children.Add(historyScroll);
-        historyScroll.Id("panel-history");
+        historyScroll.Id("panel-history", "Work item history");
         ShowTab();
     }
 
@@ -201,7 +194,6 @@ public sealed class TaskPanel
         if (showsHistory && Model.SelectedTask is { } task) RenderHistory(task);
     }
 
-    // MARK: Rendering
 
     public void Render()
     {
@@ -271,7 +263,7 @@ public sealed class TaskPanel
         if (taskLabels.Count == 0) labels.Children.Add(Ui.Text("None", 13, null, Ui.TextTertiary));
         foreach (var label in taskLabels) labels.Children.Add(Parts.LabelChip(label));
         var add = new Button { Content = Ui.Icon("", 10), Padding = new Thickness(6, 3, 6, 3) }.Tip("Add or remove labels").Id("panel-labels");
-        var menu = new MenuFlyout();
+        var menu = Ui.Menu();
         foreach (var label in Model.LabelsFor(task.ProjectId))
         {
             menu.Items.Add(Ui.Toggle(label.Name, task.LabelIds.Contains(label.Id), _ =>
@@ -332,7 +324,6 @@ public sealed class TaskPanel
         return block;
     }
 
-    // MARK: Saving text
 
     private bool TitleUnsaved(TaskItem task) => title.Text != task.Title;
     private bool NotesUnsaved(TaskItem task) => notes.Text != task.Notes;

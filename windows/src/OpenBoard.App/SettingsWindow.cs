@@ -9,11 +9,6 @@ using OpenBoard.Core;
 
 namespace OpenBoard.App;
 
-/// <summary>
-/// Settings, laid out like Windows Settings: a navigation pane (General, Appearance, Sidebar, Board,
-/// Data, Icon) and pages of setting cards, each a title, a description, and its control on the right.
-/// Every change applies at once.
-/// </summary>
 public sealed class SettingsWindow : Window
 {
     private readonly MainWindow shell;
@@ -27,6 +22,8 @@ public sealed class SettingsWindow : Window
         OpenPaneLength = 220,
     };
     private readonly ScrollViewer page = new() { Padding = new Thickness(36, 8, 36, 36) };
+    private readonly TextBlock caption = Ui.Caption("Settings");
+    private SettingsTab? renderedTab;
 
     private AppSettings Settings => shell.Settings;
     private AppModel Model => shell.Model;
@@ -42,7 +39,7 @@ public sealed class SettingsWindow : Window
 
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(48) });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        var titleBar = Ui.Row(12, new Image { Width = 16, Height = 16, Source = AppIcon.Source(Settings) }, Ui.Caption("Settings", Ui.TextPrimary));
+        var titleBar = Ui.Row(12, new Image { Width = 16, Height = 16, Source = AppIcon.Source(Settings) }, caption);
         titleBar.Margin = new Thickness(16, 0, 0, 0);
         titleBar.VerticalAlignment = VerticalAlignment.Center;
         var drag = new Grid { Background = Ui.Transparent };
@@ -70,13 +67,14 @@ public sealed class SettingsWindow : Window
         };
         Grid.SetRow(navigation, 1);
         root.Children.Add(navigation);
-        root.Id("settings-window");
+        root.Id("settings-window", "OpenBoard Settings");
         root.RequestedTheme = shell.Root.RequestedTheme;
         Content = root;
         var current = Settings.Choice(SettingKey.SettingsTab, SettingsTab.General);
         navigation.SelectedItem = navigation.MenuItems.OfType<NavigationViewItem>().First(item => (SettingsTab)item.Tag == current);
         Settings.Changed += OnSettingChanged;
         root.ActualThemeChanged += (_, _) => Render();
+        root.Loaded += (_, _) => Render();
         Closed += (_, _) => Settings.Changed -= OnSettingChanged;
     }
 
@@ -88,6 +86,24 @@ public sealed class SettingsWindow : Window
     }
 
     private void Render()
+    {
+        var previous = Ui.IsDark;
+        Ui.IsDark = root.ActualTheme == ElementTheme.Dark;
+        try
+        {
+            caption.Foreground = Ui.TextPrimary;
+            AppWindow.TitleBar.ButtonForegroundColor = Ui.TextPrimaryColor;
+            AppWindow.TitleBar.ButtonHoverForegroundColor = Ui.TextPrimaryColor;
+            AppWindow.TitleBar.ButtonInactiveForegroundColor = Ui.TextPrimaryColor;
+            RenderPage();
+        }
+        finally
+        {
+            Ui.IsDark = previous;
+        }
+    }
+
+    private void RenderPage()
     {
         var tab = Settings.Choice(SettingKey.SettingsTab, SettingsTab.General);
         var column = Ui.Column(4, Ui.Title(tab.ToString()).Margin(0, 0, 0, 20));
@@ -105,19 +121,27 @@ public sealed class SettingsWindow : Window
             column.Children.Add(element);
         }
         page.Content = column;
+        if (renderedTab is { } previous && previous != tab)
+        {
+            page.ChangeView(null, 0, null);
+            Motion.Reveal(column, y: 6);
+        }
+        renderedTab = tab;
     }
 
-    // MARK: Building blocks
 
-    private static FrameworkElement Card(string title, string? description, UIElement? control, string? glyph = null, bool enabled = true)
+    private static FrameworkElement Card(string title, string? description, UIElement? control, string? glyph = null,
+        bool enabled = true, bool stacked = false)
     {
-        var text = Ui.Column(2, Ui.Text(title, 14), description is null ? null : Ui.Text(description, 12, null, Ui.TextSecondary, wrap: true));
+        var text = Ui.Column(4, Ui.Text(title, 14, FontWeights.SemiBold, wrap: true),
+            description is null ? null : Ui.Text(description, 13, null, Ui.TextSecondary, wrap: true));
         text.VerticalAlignment = VerticalAlignment.Center;
-        var grid = Ui.Columns("auto,*,auto", glyph is null ? null : Ui.Icon(glyph, 18).Margin(0, 0, 16, 0), text, control);
+        var icon = glyph is null ? null : Ui.Icon(glyph, 18, Ui.TextSecondary).Margin(0, 0, 16, 0);
+        var grid = stacked ? Ui.Columns("auto,*", icon, Ui.Column(12, text, control)) : Ui.Columns("auto,*,auto", icon, text, control);
         if (control is FrameworkElement element)
         {
             element.VerticalAlignment = VerticalAlignment.Center;
-            element.Margin = new Thickness(16, 0, 0, 0);
+            if (!stacked) element.Margin = new Thickness(16, 0, 0, 0);
         }
         var card = new Border
         {
@@ -147,7 +171,7 @@ public sealed class SettingsWindow : Window
 
     private ComboBox Choice<T>(string key, T fallback, Func<T, string> title, string id) where T : struct, Enum
     {
-        var box = new ComboBox { MinWidth = 200 }.Id(id);
+        var box = new ComboBox { MinWidth = 152, MaxWidth = 224 }.Id(id);
         var current = Settings.Choice(key, fallback);
         foreach (var value in Enum.GetValues<T>())
         {
@@ -177,7 +201,6 @@ public sealed class SettingsWindow : Window
 
     private static string Pixels(double value) => string.Create(CultureInfo.CurrentCulture, $"{Math.Round(value)} px");
 
-    // MARK: Pages
 
     private IEnumerable<FrameworkElement> General()
     {
@@ -200,11 +223,11 @@ public sealed class SettingsWindow : Window
     private IEnumerable<FrameworkElement> Appearance()
     {
         yield return Card("App theme", "Light, dark, or the same as Windows.", Choice(SettingKey.Appearance, AppAppearance.System, value => value.Title(), "setting-appearance"), "");
-        var accents = Ui.Row(6);
+        var accents = new FlowPanel { Spacing = 6 };
         var current = Settings.Choice(SettingKey.Accent, AccentChoice.System);
         foreach (var choice in Enum.GetValues<AccentChoice>())
         {
-            var color = choice.Hex() is { } hex ? Ui.Hex(hex) : Ui.AccentColor;
+            var color = choice.Hex() is { } hex ? Ui.Hex(hex) : Accent.SystemColor;
             var dot = new Border
             {
                 Width = 24,
@@ -214,7 +237,7 @@ public sealed class SettingsWindow : Window
                 BorderBrush = choice == current ? Ui.TextPrimary : (choice == AccentChoice.System ? Ui.Solid(Microsoft.UI.Colors.White) : Ui.Transparent),
                 BorderThickness = new Thickness(choice == current ? 2.5 : 1),
             };
-            var button = new Button { Content = dot, Padding = new Thickness(2), MinWidth = 0, Background = Ui.Transparent, BorderThickness = new Thickness(0) }
+            var button = new Button { Content = dot, Padding = new Thickness(4), MinWidth = 32, Background = Ui.Transparent, BorderThickness = new Thickness(0) }
                 .Tip(choice.Title()).Id($"setting-accent-{choice.ToString().ToLowerInvariant()}");
             button.Click += (_, _) =>
             {
@@ -223,8 +246,9 @@ public sealed class SettingsWindow : Window
             };
             accents.Children.Add(button);
         }
-        yield return Card("Accent color", "The first circle follows the Windows accent color.", accents, "");
+        yield return Card("Accent color", "Choose a color for buttons and selection highlights. The first swatch follows Windows.", accents, "", stacked: true);
         yield return Card("Card density", null, Choice(SettingKey.Density, CardDensity.Comfortable, value => value.Title(), "setting-density"), "");
+        yield return Card("Tinted search and menus", "Experimental appearance for the search palette and menus.", Switch(SettingKey.TintedOverlays, "setting-tinted-overlays"), "");
         yield return Heading("Page frame");
         var frame = Settings.Bool(SettingKey.PageFrame);
         var toggle = Switch(SettingKey.PageFrame, "setting-page-frame");
@@ -239,7 +263,7 @@ public sealed class SettingsWindow : Window
     {
         yield return Card("Show the hidden sidebar when pointing at the left edge", null, Switch(SettingKey.SidebarAutoHides, "setting-sidebar-auto-hides"), "");
         yield return Card("Project theme", "Where a project's colors show.", Choice(SettingKey.ThemeTint, ThemeTint.Window, value => value.Title(), "setting-theme-tint"), "");
-        yield return Card("Switch projects with a two-finger swipe", "On a precision touchpad, over the sidebar.", Switch(SettingKey.SwipeBetweenProjects, "setting-swipe"), "");
+        yield return Card("Switch projects with scrolling", "Hold Shift while scrolling, or swipe sideways over the sidebar on a precision touchpad.", Switch(SettingKey.SwipeBetweenProjects, "setting-swipe"), "");
         yield return Card("Show modules and labels", null, Switch(SettingKey.SidebarShowsPlanning, "setting-sidebar-planning"), "");
         yield return Footnote("Each project has its own color, gradient, intensity, and grain in Project Settings. Pin tasks and modules to a project's page from their menus, and click a section title to fold it. Click a project's dot at the bottom of the sidebar, press Ctrl+Alt+← or Ctrl+Alt+→, or Alt+1 to Alt+9 to switch.");
     }
@@ -325,7 +349,6 @@ public sealed class SettingsWindow : Window
     }
 }
 
-/// <summary>Opens File Explorer at a folder, or with a file selected.</summary>
 public static class Explorer
 {
     public static void Open(string folder) =>
@@ -335,13 +358,9 @@ public static class Explorer
         System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe") { Arguments = $"/select,\"{file}\"", UseShellExecute = false });
 }
 
-/// <summary>
-/// The openboard command sits next to the app (openboard.exe). Adding its folder to the user's PATH
-/// (HKCU\Environment) lets terminals and agents run it; Windows tells running programs at once.
-/// </summary>
 public static partial class CommandPath
 {
-    public static string Folder => AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
+    public static string Folder => Path.Combine(AppContext.BaseDirectory, "bin");
 
     private static List<string> Entries()
     {
@@ -355,7 +374,8 @@ public static partial class CommandPath
 
     public static bool IsInstalled() => Entries().Any(Same);
 
-    public static bool Install() => IsInstalled() || Write(Entries().Append(Folder));
+    public static bool Install() => File.Exists(Path.Combine(Folder, "openboard.exe")) &&
+        (IsInstalled() || Write(Entries().Append(Folder)));
 
     public static bool Uninstall() => Write(Entries().Where(entry => !Same(entry)));
 

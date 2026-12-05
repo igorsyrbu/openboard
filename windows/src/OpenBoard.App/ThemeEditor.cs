@@ -5,24 +5,10 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Shapes;
 using OpenBoard.Core;
-
-// The editor's state lives in locals its local functions share; the compiler can't follow their
-// order of calls through the event handlers and reports them as maybe null. They never are.
-#pragma warning disable CS8602
+using Windows.System;
 
 namespace OpenBoard.App;
 
-/// <summary>
-/// The theme editor in a flyout beside the sidebar. Every change shows on the sidebar and window at
-/// once; closing the flyout saves.
-/// - Top: Auto, Light, or Dark sidebar.
-/// - Field: drag up to three color handles. The angle around the center picks the hue, the distance
-///   from it the saturation. The big handle turns the whole set; the small ones move alone. Plus adds a
-///   matching color, minus removes the selected one.
-/// - Swatches: Vivid, Pastel, and Neutral. A swatch recolors every handle and keeps their spacing; the
-///   empty ring turns the tint off.
-/// - Sliders: how solid the tint is, and grain.
-/// </summary>
 public static class ThemeEditor
 {
     private const double FieldWidth = 312;
@@ -43,14 +29,18 @@ public static class ThemeEditor
         var handles = SpaceTheme.Colors(project).Select(hex => Hsb.FromHex(hex) ?? new Hsb(0.6, 0.5, 0.9)).ToList();
         var selected = 0;
         var page = 0;
-        StackPanel root = new StackPanel { Spacing = 14, Padding = new Thickness(14), Width = 340 }.Id("theme-editor");
+        StackPanel root = new StackPanel { Spacing = 14, Padding = new Thickness(14), Width = 340 }.Id("theme-editor", "Project theme");
 
         var modes = Ui.Row(14);
         modes.HorizontalAlignment = HorizontalAlignment.Center;
-        modes.Margin = new Thickness(0, 12, 0, 0);
-        var field = new Canvas { Width = FieldWidth, Height = FieldHeight, Background = Ui.Transparent }.Id("theme-field");
-        var dots = new Image { Width = FieldWidth, Height = FieldHeight, IsHitTestVisible = false };
-        field.Children.Add(dots);
+        var modeButtons = new Dictionary<ThemeMode, Microsoft.UI.Xaml.Controls.Primitives.ToggleButton>();
+        var field = new Canvas
+        {
+            Width = FieldWidth, Height = FieldHeight, Background = Ui.Transparent,
+            IsTabStop = true, UseSystemFocusVisuals = true,
+        }.Id("theme-field", "Color field. Left and right change hue. Up and down change saturation.");
+        var spectrum = new Image { Width = FieldWidth, Height = FieldHeight, IsHitTestVisible = false };
+        field.Children.Add(spectrum);
         var handleLayer = new Canvas { IsHitTestVisible = false };
         field.Children.Add(handleLayer);
         var addButton = Ui.IconButton("", "Add a color", () => { }, 12).Id("theme-add");
@@ -62,13 +52,10 @@ public static class ThemeEditor
 
         var center = new Windows.Foundation.Point(FieldWidth / 2, FieldHeight / 2);
         var radius = Math.Min(FieldWidth, FieldHeight) / 2 - 18;
-        dots.Source = DotField(radius);
+        spectrum.Source = ColorField(radius);
 
-        void Publish()
+        void ApplyMode()
         {
-            draft.ThemeColors = handles.Select(handle => handle.Hex).ToList();
-            draft.Color = draft.ThemeColors.FirstOrDefault() ?? draft.Color;
-            model.PreviewTheme(draft);
             root.RequestedTheme = draft.ThemeMode switch
             {
                 ThemeMode.Light => ElementTheme.Light,
@@ -77,30 +64,97 @@ public static class ThemeEditor
             };
         }
 
+        void Publish()
+        {
+            draft.ThemeColors = handles.Select(handle => handle.Hex).ToList();
+            draft.Color = draft.ThemeColors[0];
+            model.PreviewTheme(draft with { });
+        }
+
+        var preview = new LinearGradientBrush
+        {
+            StartPoint = new(0, 0), EndPoint = new(1, 0.7),
+        };
+        var stopRow = Ui.Row(5);
+        var stopButtons = new Button[3];
+        var markers = new Ellipse[3];
+        var hexEntry = new TextBox { MaxLength = 7, Width = 108 }.Id("theme-hex", "Selected color hex");
+        var dragging = (int?)null;
+        for (var i = 0; i < markers.Length; i++)
+        {
+            var index = i;
+            var fill = new SolidColorBrush();
+            var marker = new Ellipse
+            {
+                Width = 26, Height = 26, Fill = fill, Stroke = Ui.Solid(Microsoft.UI.Colors.White),
+            };
+            markers[i] = marker;
+            handleLayer.Children.Add(marker);
+            preview.GradientStops.Add(new GradientStop());
+            var swatch = new Border
+            {
+                Width = 16, Height = 16, CornerRadius = new CornerRadius(8),
+                Background = fill, BorderBrush = Ui.ControlStrong, BorderThickness = new Thickness(1),
+            };
+            var stop = new Button { Content = swatch, Padding = new Thickness(8) }
+                .Id($"theme-stop-{i + 1}", $"Select color {i + 1}");
+            stop.Click += (_, _) => Select(index);
+            stopButtons[i] = stop;
+            stopRow.Children.Add(stop);
+        }
+
+        void Select(int index)
+        {
+            ApplyHex();
+            Motion.Scale(markers[selected], 1);
+            selected = index;
+            RenderHandles();
+            Motion.Scale(markers[index], dragging is null ? 1.1f : 1.2f);
+        }
+
         void RenderHandles()
         {
-            handleLayer.Children.Clear();
-            for (var index = handles.Count - 1; index >= 0; index--)
+            for (var index = 0; index < markers.Length; index++)
             {
-                var handle = handles[index];
-                var size = index == 0 ? 42.0 : 30.0;
-                var (r, g, b) = handle.Rgb();
-                var dot = new Ellipse
-                {
-                    Width = size,
-                    Height = size,
-                    Fill = Ui.Solid(Ui.Argb(0xFF, (byte)(r * 255), (byte)(g * 255), (byte)(b * 255))),
-                    Stroke = Ui.Solid(Microsoft.UI.Colors.White),
-                    StrokeThickness = index == selected ? 5 : 3,
-                };
-                var spot = Point(handle);
-                Canvas.SetLeft(dot, spot.X - size / 2);
-                Canvas.SetTop(dot, spot.Y - size / 2);
-                handleLayer.Children.Add(dot);
+                var active = index < handles.Count;
+                var marker = markers[index];
+                marker.Visibility = stopButtons[index].Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+                var color = Ui.Hex(handles[Math.Min(index, handles.Count - 1)].Hex);
+                preview.GradientStops[index].Color = color;
+                preview.GradientStops[index].Offset = Math.Min(1, index / (double)Math.Max(1, handles.Count - 1));
+                if (!active) continue;
+                ((SolidColorBrush)marker.Fill).Color = color;
+                marker.StrokeThickness = index == selected ? 4 : 2;
+                stopButtons[index].BorderBrush = index == selected ? Ui.Accent : Ui.ControlStrong;
+                Canvas.SetZIndex(marker, index == selected ? 1 : 0);
+                var spot = Point(handles[index]);
+                Canvas.SetLeft(marker, spot.X - marker.Width / 2);
+                Canvas.SetTop(marker, spot.Y - marker.Height / 2);
             }
-            addButton.IsEnabled = handles.Count < 3;
+            hexEntry.Text = handles[selected].Hex;
+            addButton.IsEnabled = handles.Count < markers.Length;
             removeButton.IsEnabled = handles.Count > 1;
         }
+
+        void ApplyHex()
+        {
+            if (!hexEntry.Text.Equals(handles[selected].Hex, StringComparison.OrdinalIgnoreCase) &&
+                Hsb.FromHex(hexEntry.Text) is { } color)
+            {
+                handles[selected] = color;
+                if (intensity.Value == 0) intensity.Value = 50;
+                Publish();
+            }
+            RenderHandles();
+        }
+
+        hexEntry.LostFocus += (_, _) => ApplyHex();
+        hexEntry.KeyDown += (_, e) =>
+        {
+            if (e.Key != VirtualKey.Enter) return;
+            ApplyHex();
+            e.Handled = true;
+        };
 
         Windows.Foundation.Point Point(Hsb handle)
         {
@@ -118,7 +172,6 @@ public static class ThemeEditor
             return (hue, Math.Min(1, Math.Sqrt(dx * dx + dy * dy) / radius));
         }
 
-        int? dragging = null;
         field.PointerPressed += (_, e) =>
         {
             var point = e.GetCurrentPoint(field).Position;
@@ -128,9 +181,9 @@ public static class ThemeEditor
                 return (index, distance: Math.Sqrt(Math.Pow(spot.X - point.X, 2) + Math.Pow(spot.Y - point.Y, 2)));
             }).Where(item => item.distance < 28).OrderBy(item => item.distance).Select(item => (int?)item.index).FirstOrDefault();
             dragging = nearest ?? selected;
-            selected = dragging.Value;
+            Select(dragging.Value);
             field.CapturePointer(e.Pointer);
-            Drag(point);
+            if (nearest is null) Drag(point);
             e.Handled = true;
         };
         field.PointerMoved += (_, e) =>
@@ -139,18 +192,47 @@ public static class ThemeEditor
         };
         field.PointerReleased += (_, e) =>
         {
-            dragging = null;
+            EndDrag();
             field.ReleasePointerCapture(e.Pointer);
         };
+
+        field.PointerCaptureLost += (_, _) => EndDrag();
+        field.KeyDown += (_, e) =>
+        {
+            var color = handles[selected];
+            var (turn, reach) = e.Key switch
+            {
+                VirtualKey.Left => (-0.025, 0.0),
+                VirtualKey.Right => (0.025, 0.0),
+                VirtualKey.Up => (0.0, 0.05),
+                VirtualKey.Down => (0.0, -0.05),
+                _ => (0.0, 0.0),
+            };
+            if (turn == 0 && reach == 0) return;
+            AdjustColor(selected, (color.Hue + turn + 1) % 1, Math.Clamp(color.Saturation + reach, 0, 1));
+            e.Handled = true;
+        };
+
+        void EndDrag()
+        {
+            if (dragging is not { } index) return;
+            dragging = null;
+            Motion.Scale(markers[index], 1);
+            RenderSwatches();
+        }
 
         void Drag(Windows.Foundation.Point point)
         {
             if (dragging is not { } index || index >= handles.Count) return;
             var (hue, saturation) = At(point);
+            AdjustColor(index, hue, saturation);
+        }
+
+        void AdjustColor(int index, double hue, double saturation)
+        {
             if (draft.ThemeIntensity == 0) intensity.Value = 50;
             if (index == 0)
             {
-                // The big handle turns the whole set: every color moves by the same hue and saturation.
                 var old = handles[0];
                 var turn = hue - old.Hue;
                 var reach = saturation - old.Saturation;
@@ -167,13 +249,13 @@ public static class ThemeEditor
                 handles[index] = handles[index] with { Hue = hue, Saturation = saturation };
             }
             RenderHandles();
-            RenderSwatches();
             Publish();
         }
 
         addButton.Click += (_, _) =>
         {
             if (handles.Count >= 3) return;
+            ApplyHex();
             var last = handles[^1];
             handles.Add(new Hsb((last.Hue + 0.18) % 1, Math.Max(0.35, last.Saturation), last.Brightness));
             selected = handles.Count - 1;
@@ -183,6 +265,7 @@ public static class ThemeEditor
         removeButton.Click += (_, _) =>
         {
             if (handles.Count <= 1) return;
+            ApplyHex();
             handles.RemoveAt(selected < handles.Count ? selected : handles.Count - 1);
             selected = Math.Min(selected, handles.Count - 1);
             RenderHandles();
@@ -191,9 +274,13 @@ public static class ThemeEditor
 
         void RenderModes()
         {
-            modes.Children.Clear();
             foreach (var (mode, glyph, tip) in new[] { (ThemeMode.Auto, "", "Follow the system"), (ThemeMode.Light, "", "Light sidebar"), (ThemeMode.Dark, "", "Dark sidebar") })
             {
+                if (modeButtons.TryGetValue(mode, out var existing))
+                {
+                    existing.IsChecked = draft.ThemeMode == mode;
+                    continue;
+                }
                 var button = new Microsoft.UI.Xaml.Controls.Primitives.ToggleButton
                 {
                     Content = Ui.Icon(glyph, 15),
@@ -206,8 +293,10 @@ public static class ThemeEditor
                 {
                     draft.ThemeMode = mode;
                     RenderModes();
+                    ApplyMode();
                     Publish();
                 };
+                modeButtons.Add(mode, button);
                 modes.Children.Add(button);
             }
         }
@@ -277,7 +366,9 @@ public static class ThemeEditor
                 var target = index;
                 var name = new Button
                 {
-                    Content = Ui.Text(PageNames[index], 12, null, index == page ? Ui.TextPrimary : Ui.TextTertiary),
+                    Content = PageNames[index],
+                    FontSize = 12,
+                    FontWeight = index == page ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal,
                     Padding = new Thickness(8, 2, 8, 2),
                     Background = Ui.Transparent,
                     BorderThickness = new Thickness(0),
@@ -310,65 +401,64 @@ public static class ThemeEditor
         RenderModes();
         RenderHandles();
         RenderSwatches();
-        var buttons = Ui.Row(36, removeButton, addButton);
+        var buttons = Ui.Row(8, stopRow, addButton, removeButton, hexEntry);
         buttons.HorizontalAlignment = HorizontalAlignment.Center;
         buttons.Margin = new Thickness(0, 0, 0, 10);
         var top = new Border
         {
             CornerRadius = new CornerRadius(8),
             Background = Ui.SubtleSecondary,
-            Child = Ui.Column(0, modes, field.Center(), buttons),
+            Child = Ui.Column(0, field.Center(), buttons),
         };
+        var banner = new Border
+        {
+            Background = preview, CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 9, 12, 9),
+            Child = new Border
+            {
+                Child = Ui.Text("Project theme", 14, null, Ui.Solid(Microsoft.UI.Colors.White)),
+                Padding = new Thickness(9, 5, 9, 5), CornerRadius = new CornerRadius(5),
+                Background = Ui.Solid(Ui.Argb(0xC8, 0x13, 0x15, 0x1A)),
+                HorizontalAlignment = HorizontalAlignment.Left,
+            },
+        };
+        root.Children.Add(banner);
         root.Children.Add(top);
         root.Children.Add(swatches);
+        root.Children.Add(modes);
         root.Children.Add(Ui.Columns("*,16,*", intensity, null, grain));
-        root.RequestedTheme = draft.ThemeMode switch
-        {
-            ThemeMode.Light => ElementTheme.Light,
-            ThemeMode.Dark => ElementTheme.Dark,
-            _ => ElementTheme.Default,
-        };
+        ApplyMode();
         return root;
     }
 
-    /// <summary>The dotted field: a faint dot every 11 px in the color under it.</summary>
-    private static WriteableBitmap DotField(double radius)
+    private static WriteableBitmap? spectrum;
+
+    private static WriteableBitmap ColorField(double radius)
     {
-        const int step = 11;
+        if (spectrum is not null) return spectrum;
         var width = (int)FieldWidth;
         var height = (int)FieldHeight;
         var pixels = new byte[width * height * 4];
-        var cx = FieldWidth / 2;
-        var cy = FieldHeight / 2;
-        for (var y = step / 2; y < height; y += step)
+        for (var y = 0; y < height; y++)
         {
-            for (var x = step / 2; x < width; x += step)
+            for (var x = 0; x < width; x++)
             {
-                var dx = x - cx;
-                var dy = cy - y;
-                var hue = Math.Atan2(dy, dx) / (2 * Math.PI);
-                if (hue < 0) hue += 1;
-                var (r, g, b) = new Hsb(hue, Math.Min(1, Math.Sqrt(dx * dx + dy * dy) / radius), 0.9).Rgb();
-                for (var oy = -1; oy <= 0; oy++)
-                {
-                    for (var ox = -1; ox <= 0; ox++)
-                    {
-                        var px = x + ox;
-                        var py = y + oy;
-                        if (px < 0 || py < 0 || px >= width || py >= height) continue;
-                        var i = (py * width + px) * 4;
-                        const double alpha = 0.7;
-                        pixels[i] = (byte)(b * 255 * alpha);
-                        pixels[i + 1] = (byte)(g * 255 * alpha);
-                        pixels[i + 2] = (byte)(r * 255 * alpha);
-                        pixels[i + 3] = (byte)(255 * alpha);
-                    }
-                }
+                var dx = x + 0.5 - FieldWidth / 2;
+                var dy = FieldHeight / 2 - y - 0.5;
+                var distance = Math.Sqrt(dx * dx + dy * dy);
+                var alpha = Math.Clamp(radius + 0.5 - distance, 0, 1);
+                if (alpha == 0) continue;
+                var hue = (Math.Atan2(dy, dx) / (2 * Math.PI) + 1) % 1;
+                var (r, g, b) = new Hsb(hue, Math.Min(1, distance / radius), 0.96).Rgb();
+                var index = (y * width + x) * 4;
+                pixels[index] = (byte)(b * 255 * alpha);
+                pixels[index + 1] = (byte)(g * 255 * alpha);
+                pixels[index + 2] = (byte)(r * 255 * alpha);
+                pixels[index + 3] = (byte)(255 * alpha);
             }
         }
-        var bitmap = new WriteableBitmap(width, height);
-        using (var stream = bitmap.PixelBuffer.AsStream()) stream.Write(pixels, 0, pixels.Length);
-        bitmap.Invalidate();
-        return bitmap;
+        spectrum = new WriteableBitmap(width, height);
+        using (var stream = spectrum.PixelBuffer.AsStream()) stream.Write(pixels, 0, pixels.Length);
+        spectrum.Invalidate();
+        return spectrum;
     }
 }

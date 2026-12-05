@@ -3,13 +3,9 @@ using System.Text.Json.Serialization;
 
 namespace OpenBoard.Core;
 
-// The core's models (core/src/model.rs) as they cross the bridge: snake_case JSON, enums as lowercase
-// words. Records, so `with` makes an edited copy the way Swift's `var copy = task` did. Lists are never
-// mutated in place: an edit assigns a new list, so a copy never shares changes with the original.
 
 public enum TaskStatus { Backlog, Todo, Doing, Done }
 
-/// <summary>"none" in the data; files from before version 3 say "normal", which the core reads as none.</summary>
 public enum Priority { None, Low, Medium, High, Urgent }
 
 public enum TaskKind { Task, Bug, Feature, Improvement }
@@ -28,9 +24,7 @@ public sealed record Project
     public bool Archived { get; set; }
     public long SortOrder { get; set; }
     public long CreatedAt { get; set; }
-    /// <summary>Short uppercase prefix for task ids, like WEB in WEB-12.</summary>
     public string Key { get; set; } = "";
-    /// <summary>An SF Symbol name (drawn with Segoe Fluent Icons, see <see cref="ProjectIcons"/>), an emoji, or empty.</summary>
     public string Icon { get; set; } = "";
     public string Color { get; set; } = "";
     public List<string> ThemeColors { get; set; } = new();
@@ -97,7 +91,6 @@ public sealed record TaskItem
     public string Notes { get; set; } = "";
     public TaskStatus Status { get; set; }
     public Priority Priority { get; set; }
-    /// <summary>Calendar date as YYYY-MM-DD, no time zone.</summary>
     public string? DueDate { get; set; }
     public long SortOrder { get; set; }
     public long CreatedAt { get; set; }
@@ -115,7 +108,6 @@ public sealed record TaskChange
 {
     public string TaskId { get; set; } = "";
     public long At { get; set; }
-    /// <summary>created, title, notes, status, type, priority, due date, module, labels, cycle, archived, restored.</summary>
     public string Field { get; set; } = "";
     public string OldValue { get; set; } = "";
     public string NewValue { get; set; } = "";
@@ -146,7 +138,6 @@ public sealed record ImportSummary
     public uint Tasks { get; set; }
 }
 
-/// <summary>The JSON shape the bridge speaks.</summary>
 public static class Json
 {
     public static readonly JsonSerializerOptions Options = new()
@@ -161,7 +152,6 @@ public static class Json
     public static T Read<T>(string json) => JsonSerializer.Deserialize<T>(json, Options)
         ?? throw new CoreException(CoreErrorKind.Storage, "The store answered with nothing.");
 
-    /// <summary>Value equality, lists included (records compare lists by reference).</summary>
     public static bool Same<T>(T a, T b) => Write(a) == Write(b);
 
     public static T Copy<T>(T value) => Read<T>(Write(value));

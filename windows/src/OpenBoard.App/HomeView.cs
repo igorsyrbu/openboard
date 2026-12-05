@@ -6,7 +6,6 @@ using OpenBoard.Core;
 
 namespace OpenBoard.App;
 
-/// <summary>Home: a greeting, what's overdue, due this week, and in progress across projects, and every project's progress.</summary>
 public sealed class HomeView
 {
     private readonly MainWindow shell;
@@ -77,7 +76,6 @@ public sealed class HomeView
         return Ui.Card(column, 16);
     }
 
-    /// <summary>A compact work item row: type, id, title, priority, due date, and its project.</summary>
     private FrameworkElement Row(TaskItem task)
     {
         var project = Model.ProjectOf(task);

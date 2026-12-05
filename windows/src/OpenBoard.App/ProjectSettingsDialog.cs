@@ -6,7 +6,6 @@ using Windows.System;
 
 namespace OpenBoard.App;
 
-/// <summary>Project name, key, description, icon, theme, and labels.</summary>
 public static class ProjectSettingsDialog
 {
     public static ContentDialog Build(MainWindow shell, Project project)
@@ -130,7 +129,6 @@ public static class ProjectSettingsDialog
     private static FrameworkElement Section(string title, UIElement content) =>
         Ui.Column(8, Ui.Text(title, 14, FontWeights.SemiBold), content);
 
-    /// <summary>A color dot that opens the palette's swatches.</summary>
     public static Button ColorButton(Func<string> color, Action<string> pick)
     {
         var button = new Button

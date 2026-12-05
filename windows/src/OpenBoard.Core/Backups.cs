@@ -2,10 +2,6 @@ using System.Globalization;
 
 namespace OpenBoard.Core;
 
-/// <summary>
-/// Daily JSON exports in a Backups folder next to the data file, so a bad import or a slip of the mouse
-/// can be undone. The 14 newest are kept.
-/// </summary>
 public static class Backups
 {
     public const int Kept = 14;
@@ -19,7 +15,6 @@ public static class Backups
         return seconds > 0 ? DateTimeOffset.FromUnixTimeMilliseconds((long)(seconds * 1000)).LocalDateTime : null;
     }
 
-    /// <summary>Backs up when automatic backups are on and the last one is a day old or more.</summary>
     public static bool RunIfDue(AppModel model)
     {
         if (!model.Settings.Bool(SettingKey.AutomaticBackups)) return false;

@@ -2,7 +2,6 @@
   <PropertyGroup>
     <TargetFramework>net8.0</TargetFramework>
     <IsPackable>false</IsPackable>
-    <!-- The Rust core library (openboard_core.dll / libopenboard_core.so) is copied next to the tests. -->
     <CoreLibraryDir Condition="'$(CoreLibraryDir)' == ''">$(MSBuildThisFileDirectory)../../../core/target/release/</CoreLibraryDir>
   </PropertyGroup>
   <ItemGroup>

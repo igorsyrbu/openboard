@@ -154,7 +154,6 @@ public class AppIconTests
         return folder?.FullName ?? throw new DirectoryNotFoundException("repository root");
     }
 
-    /// <summary>The RGBA pixels of each image in an .ico of unfiltered PNGs, by size.</summary>
     private static Dictionary<int, byte[]> Images(byte[] ico)
     {
         var images = new Dictionary<int, byte[]>();
@@ -196,7 +195,6 @@ public class AppIconTests
         Assert.Equal(drawn.Keys.Order(), committed.Keys.Order());
         foreach (var (size, pixels) in drawn)
         {
-            // Compression differs between platforms' zlib builds; the pixels may differ by rounding only.
             var differences = pixels.Zip(committed[size]).Count(pair => Math.Abs(pair.First - pair.Second) > 2);
             Assert.True(differences == 0, $"{differences} channel values differ at {size} px");
         }
@@ -211,7 +209,6 @@ public class AppIconTests
             var dark = AppIconArt.Render(style, AppIconLook.Dark, 64);
             Assert.Equal(64 * 64 * 4, light.Length);
             Assert.NotEqual(light, dark);
-            // Some pixels are opaque, and the corners stay clear for the rounded tile.
             Assert.Contains(light.Where((_, index) => index % 4 == 3), alpha => alpha == 255);
             Assert.Equal(0, light[3]);
         }

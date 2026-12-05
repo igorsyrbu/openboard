@@ -1,9 +1,5 @@
 namespace OpenBoard.Core;
 
-/// <summary>
-/// Test data for snapshot and UI test runs (APP_SEED=1 with APP_STORE in the temp folder): the same
-/// three projects the macOS app seeds. Never runs against the real store.
-/// </summary>
 public static class SeedData
 {
     private sealed record Seed(string Title)

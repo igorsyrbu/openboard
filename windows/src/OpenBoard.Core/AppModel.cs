@@ -3,12 +3,7 @@ using System.Runtime.CompilerServices;
 
 namespace OpenBoard.Core;
 
-// The app's state and actions, free of any UI so it can be tested anywhere. A port of the macOS app's
-// AppModel (AppModel.swift, AppModel+Projects.swift, AppModel+Tasks.swift, Pins.swift). Views read the
-// properties and call the methods; property changes are announced through INotifyPropertyChanged, and
-// `Reloaded` fires after the loaded data changes.
 
-/// Where the content area is: Home, or a project's page.
 public sealed record Destination(string? ProjectId)
 {
     public static readonly Destination Home = new((string?)null);
@@ -30,7 +25,6 @@ public static class ProjectTabs
         _ => "Labels",
     };
 
-    /// <summary>Segoe Fluent Icons glyph.</summary>
     public static string Glyph(this ProjectTab tab) => tab switch
     {
         ProjectTab.Overview => "",
@@ -40,10 +34,6 @@ public static class ProjectTabs
     };
 }
 
-/// <summary>
-/// What the work item sheet edits: a new work item before it exists, or an existing one opened from the
-/// task panel (<see cref="EditingTaskId"/>).
-/// </summary>
 public sealed record TaskDraft
 {
     public Guid Id { get; init; } = Guid.NewGuid();
@@ -56,7 +46,6 @@ public sealed record TaskDraft
     public HashSet<string> LabelIds { get; set; } = new();
     public string? DueDate { get; set; }
     public string? ModuleId { get; set; }
-    /// <summary>The work item being edited; null for a new one.</summary>
     public string? EditingTaskId { get; set; }
 
     public static TaskDraft Editing(TaskItem task) => new()
@@ -67,27 +56,18 @@ public sealed record TaskDraft
     };
 }
 
-/// <summary>A pin with the item it points at, for the sidebar's Pinned section.</summary>
 public sealed record PinnedItem(Pin Pin, TaskItem? Task, Module? Module);
 
-/// <summary>Things that open over the window. Only one is open at a time.</summary>
 public enum Presentation
 {
     Search, NewTask, ThemeEditor, IconEditor, ManageProjects, Archive, ProjectSettings,
     ProjectDeletion, LaneRename, LaneDeletion, TaskDeletion, ModuleEditor, NewModule, ProjectList,
 }
 
-/// <summary>
-/// The sidebar's pager, which slides from one project's page to another. The app's is animated; tests
-/// and the default use <see cref="InstantPager"/>, which lands at once.
-/// </summary>
 public interface IPager
 {
-    /// <summary>Slides to a project's page (or <see cref="AppModel.DraftId"/>) and lands on it.</summary>
     void Show(string id, AppModel model);
-    /// <summary>Lands a slide that's under way at once.</summary>
     void FinishPending(AppModel model);
-    /// <summary>Keeps the pages on <paramref name="id"/> while the model changes under them.</summary>
     void Hold(string? id);
     string? CurrentId(AppModel model);
 }
@@ -107,7 +87,6 @@ public sealed class InstantPager : IPager
 
 public sealed class AppModel : INotifyPropertyChanged
 {
-    /// <summary>The page after the last project: the New Project form.</summary>
     public const string DraftId = "new-project";
 
     public ProjectStore Store { get; }
@@ -116,19 +95,15 @@ public sealed class AppModel : INotifyPropertyChanged
     public IPager Pager { get; set; } = new InstantPager();
 
     public event PropertyChangedEventHandler? PropertyChanged;
-    /// <summary>After projects, lanes, labels, modules, tasks, or pins were loaded again.</summary>
     public event Action? Reloaded;
 
     public IReadOnlyList<Project> Projects { get; private set; } = Array.Empty<Project>();
-    /// <summary>Lanes of the selected project, backlog first.</summary>
     public IReadOnlyList<Lane> Lanes { get; private set; } = Array.Empty<Lane>();
     public IReadOnlyList<TaskLabel> Labels { get; private set; } = Array.Empty<TaskLabel>();
     public IReadOnlyList<Module> Modules { get; private set; } = Array.Empty<Module>();
-    /// <summary>Tasks of the selected project, or of every active project on Home.</summary>
     public IReadOnlyList<TaskItem> Tasks { get; private set; } = Array.Empty<TaskItem>();
     private Dictionary<string, List<TaskItem>> tasksByLane = new();
     private Dictionary<string, List<Pin>> pinsByProject = new();
-    /// <summary>The project the sidebar showed last, kept while Home is open.</summary>
     private string? lastSpaceId;
     private long seenDataVersion;
 
@@ -159,7 +134,6 @@ public sealed class AppModel : INotifyPropertyChanged
 
     private void Changed(string name) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
 
-    // MARK: Navigation
 
     private Destination destination = Destination.Home;
     public Destination Destination
@@ -206,14 +180,12 @@ public sealed class AppModel : INotifyPropertyChanged
     }
 
     private string? renamingTaskId;
-    /// <summary>The task whose title is being edited in place on its card or row.</summary>
     public string? RenamingTaskId { get => renamingTaskId; set => Set(ref renamingTaskId, value); }
 
     private string? addingTaskInLaneId;
     public string? AddingTaskInLaneId { get => addingTaskInLaneId; set => Set(ref addingTaskInLaneId, value); }
 
     private bool isDragging;
-    /// <summary>A card is being dragged; outside changes wait until it lands.</summary>
     public bool IsDragging { get => isDragging; set => Set(ref isDragging, value); }
 
     private bool isSidebarVisible = true;
@@ -221,7 +193,6 @@ public sealed class AppModel : INotifyPropertyChanged
 
     public void ToggleSidebar() => IsSidebarVisible = !IsSidebarVisible;
 
-    /// <summary>The page frame setting (Ctrl+Alt+F).</summary>
     public bool ShowsPageFrame
     {
         get => Settings.Bool(SettingKey.PageFrame);
@@ -234,7 +205,6 @@ public sealed class AppModel : INotifyPropertyChanged
 
     public Project? SelectedProject => destination.ProjectId is { } id ? Projects.FirstOrDefault(project => project.Id == id) : null;
 
-    /// <summary>The project whose page the sidebar shows. Home keeps the last one.</summary>
     public string? SpaceId
     {
         get
@@ -247,7 +217,6 @@ public sealed class AppModel : INotifyPropertyChanged
 
     public Project? SpaceProject => SpaceId is { } id ? ProjectWithId(id) : null;
 
-    /// <summary>The task panel shows beside the page while a work item is selected on the Board tab.</summary>
     public bool ShowsInspector => !destination.IsHome && projectTab == ProjectTab.WorkItems && SelectedTask is not null;
 
     public TaskItem? SelectedTask => selectedTaskId is null ? null : Tasks.FirstOrDefault(task => task.Id == selectedTaskId);
@@ -259,7 +228,6 @@ public sealed class AppModel : INotifyPropertyChanged
     public IReadOnlyList<TaskItem> TasksIn(Lane lane) =>
         tasksByLane.TryGetValue(lane.Id, out var tasks) ? tasks : Array.Empty<TaskItem>();
 
-    /// <summary>The lane's tasks that pass the filters; Done lanes also hide tasks finished before the cutoff.</summary>
     public List<TaskItem> VisibleTasks(Lane lane, long? doneCutoff = null) =>
         TasksIn(lane).Where(task =>
         {
@@ -305,7 +273,6 @@ public sealed class AppModel : INotifyPropertyChanged
         catch (CoreException) { return new List<TaskChange>(); }
     }
 
-    // MARK: Pins
 
     public IReadOnlyList<Pin> PinsFor(string projectId) =>
         pinsByProject.TryGetValue(projectId, out var pins) ? pins : Array.Empty<Pin>();
@@ -331,7 +298,6 @@ public sealed class AppModel : INotifyPropertyChanged
     public bool IsPinned(PinKind kind, string itemId, string projectId) =>
         PinsFor(projectId).Any(pin => pin.Kind == kind && pin.ItemId == itemId);
 
-    /// <summary>The project's pins with their items, in sidebar order. Pins whose item is gone are skipped.</summary>
     public List<PinnedItem> PinnedItems(string projectId)
     {
         var pins = PinsFor(projectId);
@@ -347,7 +313,6 @@ public sealed class AppModel : INotifyPropertyChanged
         return items;
     }
 
-    /// <summary>Deleting a task or module drops its pin in the store, so this runs after every reload.</summary>
     public void ReloadPins()
     {
         var loaded = new Dictionary<string, List<Pin>>();
@@ -362,7 +327,6 @@ public sealed class AppModel : INotifyPropertyChanged
         Reloaded?.Invoke();
     }
 
-    // MARK: Loading
 
     public void Reload()
     {
@@ -402,12 +366,6 @@ public sealed class AppModel : INotifyPropertyChanged
         Reloaded?.Invoke();
     }
 
-    /// <summary>
-    /// The <c>openboard</c> command and agents write to the same store. The app calls this once a second:
-    /// if another connection committed since the last look, reload, unless a card is being dragged, a
-    /// title edited, or a project being set up; those pick the change up on the next tick.
-    /// Returns whether it reloaded.
-    /// </summary>
     public bool PollOutsideChanges()
     {
         long version;
@@ -420,7 +378,6 @@ public sealed class AppModel : INotifyPropertyChanged
         return true;
     }
 
-    /// <summary>Opens a task from anywhere (Home, search): its project's board, with the task in the panel.</summary>
     public void Open(TaskItem task)
     {
         Destination = Destination.Project(task.ProjectId);
@@ -429,7 +386,6 @@ public sealed class AppModel : INotifyPropertyChanged
         SelectedTaskId = task.Id;
     }
 
-    // MARK: Filters
 
     private HashSet<Priority> priorityFilter = new();
     public HashSet<Priority> PriorityFilter { get => priorityFilter; set { priorityFilter = value; FiltersChanged(); } }
@@ -466,7 +422,6 @@ public sealed class AppModel : INotifyPropertyChanged
         return true;
     }
 
-    /// <summary>Shows the work items of one module or label.</summary>
     public void ShowWorkItems(Module? module = null, TaskLabel? label = null)
     {
         ClearFilters();
@@ -475,23 +430,9 @@ public sealed class AppModel : INotifyPropertyChanged
         ProjectTab = ProjectTab.WorkItems;
     }
 
-    // MARK: Search
 
-    /// <summary>Projects, work items, and modules across every active project. See search.rs.</summary>
     public SearchResults SearchAll(string query) => Attempt(() => Store.Search(query, 40)) ?? new SearchResults();
 
-    // MARK: Local updates
-
-    /// <summary>Shows a changed project (a theme preview) without saving it.</summary>
-    public void ReplaceLocally(Project project)
-    {
-        var list = Projects.ToList();
-        var index = list.FindIndex(item => item.Id == project.Id);
-        if (index < 0) return;
-        list[index] = project;
-        Projects = list;
-        Changed(nameof(Projects));
-    }
 
     private void ReplaceLocally(TaskItem task, int index)
     {
@@ -504,7 +445,6 @@ public sealed class AppModel : INotifyPropertyChanged
         Reloaded?.Invoke();
     }
 
-    // MARK: One thing open at a time
 
     private bool isSearching;
     public bool IsSearching
@@ -528,10 +468,8 @@ public sealed class AppModel : INotifyPropertyChanged
     }
 
     private Project? projectDraft;
-    /// <summary>The project being set up on the sidebar's New Project page. Saved only by Create.</summary>
     public Project? ProjectDraft { get => projectDraft; set => Set(ref projectDraft, value); }
 
-    /// <summary>Whether the key on the New Project page was typed rather than suggested from the name.</summary>
     public bool DraftKeyEdited { get; set; }
 
     private string? themeEditorProjectId;
@@ -624,7 +562,6 @@ public sealed class AppModel : INotifyPropertyChanged
     private string? errorMessage;
     public string? ErrorMessage { get => errorMessage; set => Set(ref errorMessage, value); }
 
-    /// <summary>What is open over the window, if anything.</summary>
     public Presentation? OpenPresentation =>
         IsSearching ? Presentation.Search
         : TaskDraft is not null ? Presentation.NewTask
@@ -644,10 +581,6 @@ public sealed class AppModel : INotifyPropertyChanged
 
     private bool isClosingPresentations;
 
-    /// <summary>
-    /// Closes everything open over the window except <paramref name="kept"/>, which just opened. (An
-    /// error isn't closed: it reports something that already happened.)
-    /// </summary>
     private void Opened(Presentation kept)
     {
         if (isClosingPresentations) return;
@@ -676,7 +609,6 @@ public sealed class AppModel : INotifyPropertyChanged
         Changed(nameof(OpenPresentation));
     }
 
-    /// <summary>Closes whatever is open over the window (Escape).</summary>
     public void CloseAll()
     {
         IsSearching = false;
@@ -696,10 +628,6 @@ public sealed class AppModel : INotifyPropertyChanged
         Changed(nameof(OpenPresentation));
     }
 
-    /// <summary>
-    /// Runs a store call. A failure is shown to the user (<see cref="ErrorMessage"/>) and returns
-    /// default, so callers only handle success.
-    /// </summary>
     public T? Attempt<T>(Func<T> operation)
     {
         try
@@ -727,9 +655,7 @@ public sealed class AppModel : INotifyPropertyChanged
         }
     }
 
-    // MARK: Projects
 
-    /// <summary>Slides the sidebar to the New Project page (Ctrl+Shift+N, the + button).</summary>
     public void BeginNewProject()
     {
         IsSidebarVisible = true;
@@ -754,7 +680,6 @@ public sealed class AppModel : INotifyPropertyChanged
         DraftKeyEdited = false;
     }
 
-    /// <summary>Called when a slide comes to rest on a page: opens that project, or the New Project form.</summary>
     public void LandPager(string id)
     {
         if (id == DraftId)
@@ -770,13 +695,11 @@ public sealed class AppModel : INotifyPropertyChanged
         if (destination.ProjectId != id) Destination = Destination.Project(id);
     }
 
-    /// <summary>Changes the draft (name, key, icon, theme) from the New Project form.</summary>
     public void EditDraft(Func<Project, Project> change)
     {
         if (ProjectDraft is { } draft) ProjectDraft = change(draft);
     }
 
-    /// <summary>The key the New Project page will use: the typed one, or a free one made from the name.</summary>
     public string DraftKey
     {
         get
@@ -808,7 +731,6 @@ public sealed class AppModel : INotifyPropertyChanged
         return true;
     }
 
-    /// <summary>Slides back to the project the sidebar showed before; the form closes without saving.</summary>
     public void CancelNewProject()
     {
         if (ProjectDraft is null) return;
@@ -824,7 +746,6 @@ public sealed class AppModel : INotifyPropertyChanged
         Reload();
     }
 
-    /// <summary>Returns false and shows the error when the store refuses, for example a key in use.</summary>
     public bool UpdateProject(Project project)
     {
         var saved = Attempt(() => Store.UpdateProject(project)) is not null;
@@ -832,14 +753,12 @@ public sealed class AppModel : INotifyPropertyChanged
         return saved;
     }
 
-    /// <summary>Opens the theme editor, sliding to the project first if it isn't showing.</summary>
     public void EditTheme(Project project)
     {
         BringForward(project);
         ThemeEditorProjectId = project.Id;
     }
 
-    /// <summary>Shows theme edits right away without saving them.</summary>
     public void PreviewTheme(Project project)
     {
         if (project.Id == DraftId && ProjectDraft is { } draft)
@@ -852,10 +771,14 @@ public sealed class AppModel : INotifyPropertyChanged
             if (!themed.Same(draft)) ProjectDraft = themed;
             return;
         }
-        ReplaceLocally(project);
+        var updated = Projects.ToList();
+        var index = updated.FindIndex(item => item.Id == project.Id);
+        if (index < 0) return;
+        updated[index] = project;
+        Projects = updated;
+        Changed(nameof(PreviewTheme));
     }
 
-    /// <summary>Saves the previewed theme of a project.</summary>
     public void SaveTheme(string projectId)
     {
         if (projectId == DraftId || ProjectWithId(projectId) is not { } project) return;
@@ -870,7 +793,6 @@ public sealed class AppModel : INotifyPropertyChanged
         Reloaded?.Invoke();
     }
 
-    /// <summary>Every project, archived ones last, for Manage Projects.</summary>
     public List<Project> AllProjects() => Attempt(() => Store.Projects(true)) ?? new List<Project>();
 
     public void RestoreProject(Project project)
@@ -879,7 +801,6 @@ public sealed class AppModel : INotifyPropertyChanged
         Reload();
     }
 
-    /// <summary>Slides the sidebar to the project if it isn't showing, for actions that open beside its page.</summary>
     public void BringForward(Project project)
     {
         IsSidebarVisible = true;
@@ -928,7 +849,6 @@ public sealed class AppModel : INotifyPropertyChanged
         Reload();
     }
 
-    // MARK: Labels
 
     public void CreateLabel(string name, string color, Project project)
     {
@@ -956,7 +876,6 @@ public sealed class AppModel : INotifyPropertyChanged
         ReloadTasks();
     }
 
-    // MARK: Modules
 
     public bool SaveModule(Module module, bool isNew)
     {
@@ -974,7 +893,6 @@ public sealed class AppModel : INotifyPropertyChanged
         ReloadPins();
     }
 
-    // MARK: Lanes
 
     public void CreateLane(string name)
     {
@@ -1010,7 +928,6 @@ public sealed class AppModel : INotifyPropertyChanged
         ReloadTasks();
     }
 
-    /// <summary>Where a deleted lane's tasks go: the lane to its left, else its right, else the backlog.</summary>
     public Lane? LaneReceivingTasks(Lane lane)
     {
         var board = BoardLanes;
@@ -1028,14 +945,9 @@ public sealed class AppModel : INotifyPropertyChanged
         ReloadTasks();
     }
 
-    // MARK: Tasks
 
     public bool NewTasksGoOnTop => Settings.Choice(SettingKey.NewTaskPosition, NewTaskPosition.Bottom) == NewTaskPosition.Top;
 
-    /// <summary>
-    /// Opens the New work item sheet for <paramref name="lane"/>, or the first To Do lane of the project
-    /// on screen (from Home, the one whose page the sidebar shows).
-    /// </summary>
     public void BeginNewTask(Lane? lane = null)
     {
         var projectId = lane?.ProjectId ?? SelectedProject?.Id ?? SpaceProject?.Id ?? Projects.FirstOrDefault()?.Id;
@@ -1052,7 +964,6 @@ public sealed class AppModel : INotifyPropertyChanged
         TaskDraft = draft;
     }
 
-    /// <summary>Creates the task described by the draft. Returns false and shows the error when refused.</summary>
     public bool Create(TaskDraft draft)
     {
         if (Attempt(() => Store.CreateTask(draft.LaneId, draft.Title, NewTasksGoOnTop)) is not { } task) return false;
@@ -1066,10 +977,8 @@ public sealed class AppModel : INotifyPropertyChanged
         return true;
     }
 
-    /// <summary>Opens a work item in the large sheet, the one New work item uses.</summary>
     public void OpenInSheet(TaskItem task) => TaskDraft = TaskDraft.Editing(task);
 
-    /// <summary>Saves the sheet's edits to the work item it opened. Returns false for an empty title.</summary>
     public bool Apply(TaskDraft draft)
     {
         if (draft.EditingTaskId is not { } id || Tasks.FirstOrDefault(item => item.Id == id) is not { } task) return false;
@@ -1097,7 +1006,6 @@ public sealed class AppModel : INotifyPropertyChanged
         return true;
     }
 
-    /// <summary><paramref name="index"/> counts the lane's tasks without the moved one.</summary>
     public void MoveTask(string taskId, Lane lane, int index)
     {
         Attempt(() => Store.MoveTask(taskId, lane.Id, Math.Max(index, 0)));
@@ -1127,7 +1035,6 @@ public sealed class AppModel : INotifyPropertyChanged
 
     public void SetPriority(Priority priority, TaskItem task) => Save(task with { Priority = priority });
 
-    /// <summary>Saves a title edited in place. An empty title keeps the old one.</summary>
     public void RenameTask(TaskItem task, string title)
     {
         RenamingTaskId = null;
@@ -1136,14 +1043,12 @@ public sealed class AppModel : INotifyPropertyChanged
         Save(task with { Title = trimmed });
     }
 
-    /// <summary>Selects the task, or starts renaming it when it is already selected (like a file name).</summary>
     public void ClickTitle(TaskItem task)
     {
         if (SelectedTaskId == task.Id) RenamingTaskId = task.Id;
         else SelectedTaskId = task.Id;
     }
 
-    /// <summary>Saves edits from the task panel without reloading, so nothing reorders while someone types.</summary>
     public void Save(TaskItem task)
     {
         var list = Tasks.ToList();
@@ -1153,14 +1058,12 @@ public sealed class AppModel : INotifyPropertyChanged
         ReplaceLocally(saved, index);
     }
 
-    /// <summary>Deletes at once, or asks first when "Ask before deleting work items" is on.</summary>
     public void RequestDelete(TaskItem task)
     {
         if (Settings.Bool(SettingKey.ConfirmDeletes)) TaskPendingDeletion = task;
         else DeleteTask(task);
     }
 
-    /// <summary>Hides the task from the board; it waits in the project's archive until restored.</summary>
     public void ArchiveTask(TaskItem task)
     {
         if (SelectedTaskId == task.Id) SelectedTaskId = null;
@@ -1185,7 +1088,6 @@ public sealed class AppModel : INotifyPropertyChanged
         ReloadPins();
     }
 
-    // MARK: Export and import
 
     public string? ExportJson() => Attempt(() => Store.ExportJson());
 

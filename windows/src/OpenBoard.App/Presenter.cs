@@ -4,18 +4,13 @@ using OpenBoard.Core;
 
 namespace OpenBoard.App;
 
-/// <summary>
-/// Shows what the model says is open over the window as a dialog: the work item sheet, project settings,
-/// confirmations. WinUI shows one ContentDialog at a time, as the model allows one thing open at a time:
-/// when the model swaps one for another, the open dialog closes first. Closing a dialog (Cancel, Escape)
-/// clears the model's state for it. Errors show in an InfoBar over the page, which never blocks.
-/// </summary>
 public sealed class Presenter
 {
     private readonly MainWindow shell;
     private ContentDialog? current;
     private string? shownKey;
     private bool isPlainDialogOpen;
+    public bool IsOpen => current is not null || isPlainDialogOpen;
     private readonly InfoBar errorBar = new() { Severity = InfoBarSeverity.Error, IsClosable = true, MaxWidth = 560 };
 
     public Presenter(MainWindow shell)
@@ -38,7 +33,6 @@ public sealed class Presenter
 
     private AppModel Model => shell.Model;
 
-    /// <summary>The dialog the model wants open, as a key that changes when it should change.</summary>
     private string? WantedKey() => Model.OpenPresentation switch
     {
         Presentation.NewTask => $"task:{Model.TaskDraft?.Id}",
@@ -97,7 +91,6 @@ public sealed class Presenter
         }
         catch (Exception error) when (error is InvalidOperationException or System.Runtime.InteropServices.COMException)
         {
-            // Another dialog was already open (a system one); try again on the next render.
         }
         current = null;
         if (WantedKey() == key) ClearModel(key);
@@ -129,7 +122,6 @@ public sealed class Presenter
         dialog.Style ??= (Style)Application.Current.Resources["DefaultContentDialogStyle"];
     }
 
-    /// <summary>A dialog that isn't model state (an alert, an import question): closes the model's first.</summary>
     public async Task<ContentDialogResult> ShowDialog(ContentDialog dialog)
     {
         if (current is not null)

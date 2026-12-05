@@ -12,14 +12,6 @@ using Windows.UI.Core;
 
 namespace OpenBoard.App;
 
-/// <summary>
-/// Notes in Markdown, edited like Obsidian's Live Preview. While the editor has focus, the lines with the
-/// caret show their Markdown and the other lines show formatted with their markers hidden
-/// (<see cref="MarkdownStyler"/> decides what each character looks like). Once focus leaves, the notes
-/// show fully formatted: bullets, checkboxes that toggle with a click, and fenced code as a rounded panel
-/// with syntax colors, its language, and a copy button. Ctrl+B and Ctrl+I wrap the selection; pasting
-/// takes plain text only. Formatting never enters the undo history: Ctrl+Z undoes text.
-/// </summary>
 public sealed class MarkdownEditor
 {
     private const string BodyFont = "Segoe UI Variable Text, Segoe UI";
@@ -85,7 +77,6 @@ public sealed class MarkdownEditor
         };
         box.LostFocus += (_, _) =>
         {
-            // A context menu or the spelling flyout takes focus without leaving the editor.
             if (box.FocusState != FocusState.Unfocused) return;
             editing = false;
             ShowMode();
@@ -118,9 +109,7 @@ public sealed class MarkdownEditor
         }
     }
 
-    // MARK: Modes
 
-    /// <summary>The editor while editing or empty (its placeholder shows), the formatted notes otherwise.</summary>
     private void ShowMode()
     {
         var showsEditor = editing || text.Length == 0;
@@ -150,7 +139,6 @@ public sealed class MarkdownEditor
         return false;
     }
 
-    // MARK: Text
 
     private string BoxText()
     {
@@ -181,7 +169,6 @@ public sealed class MarkdownEditor
         var current = BoxText();
         if (current == text) return;
         var now = DateTime.UtcNow;
-        // Typing in a burst is one undo step.
         if (undo.Count == 0 || now - lastTyping > TimeSpan.FromSeconds(1)) Remember(undo, text);
         lastTyping = now;
         redo.Clear();
@@ -266,7 +253,6 @@ public sealed class MarkdownEditor
         }
     }
 
-    // MARK: Styling while editing
 
     private (int From, int To) ActiveLines()
     {
@@ -377,7 +363,6 @@ public sealed class MarkdownEditor
         }
     }
 
-    // MARK: The formatted notes
 
     private void RenderPreview()
     {
@@ -472,7 +457,6 @@ public sealed class MarkdownEditor
         return content;
     }
 
-    /// <summary>Runs for the characters in [from, to), with every span that covers them, hidden ones left out.</summary>
     private void AddRuns(InlineCollection inlines, MdResult result, int from, int to)
     {
         if (to <= from) return;

@@ -7,7 +7,6 @@ using Windows.System;
 
 namespace OpenBoard.App;
 
-/// <summary>The smaller dialogs: confirmations, Manage Projects, archived items, lane rename, the module editor.</summary>
 public static class Dialogs
 {
     public static ContentDialog Confirmation(string title, string message, string confirm, bool destructive)
@@ -24,7 +23,6 @@ public static class Dialogs
         return dialog;
     }
 
-    /// <summary>A red button for actions that can't be undone, as Windows draws them.</summary>
     public static Style DangerButtonStyle()
     {
         var style = new Style(typeof(Button)) { BasedOn = (Style)Application.Current.Resources["AccentButtonStyle"] };
@@ -35,7 +33,6 @@ public static class Dialogs
         return style;
     }
 
-    /// <summary>An "are you sure" that opens from a button inside a dialog, where a second dialog can't.</summary>
     private static void ConfirmInline(Button anchor, string title, string message, string confirm, Action action)
     {
         var flyout = new Flyout();
@@ -52,7 +49,6 @@ public static class Dialogs
         flyout.ShowAt(anchor);
     }
 
-    // MARK: Projects
 
     public static ContentDialog ManageProjects(MainWindow shell)
     {
@@ -123,7 +119,6 @@ public static class Dialogs
         return dialog;
     }
 
-    // MARK: Archived items
 
     public static ContentDialog Archive(MainWindow shell, string projectId)
     {
@@ -173,7 +168,6 @@ public static class Dialogs
         return dialog;
     }
 
-    // MARK: Lanes and tasks
 
     public static ContentDialog RenameLane(MainWindow shell, Lane lane)
     {
@@ -211,7 +205,6 @@ public static class Dialogs
         return dialog;
     }
 
-    // MARK: Modules
 
     public static ContentDialog ModuleEditor(MainWindow shell, Module module, bool isNew)
     {

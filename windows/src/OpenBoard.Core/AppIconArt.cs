@@ -2,10 +2,6 @@ using System.IO.Compression;
 
 namespace OpenBoard.Core;
 
-// The app icon's ten styles in black and white, each in a Light look (white tile) and a Dark look (black
-// tile): the drawings of the macOS app's AppIconArt.swift, as shapes in a 100 × 100 grid. Drawn here by a
-// small anti-aliased rasterizer, so the shipped .ico, the live icon in the taskbar, and the previews in
-// Settings › Icon all come from one place, and tests can check them anywhere.
 
 public static class AppIconArt
 {
@@ -13,9 +9,7 @@ public static class AppIconArt
     private sealed record Box(double X, double Y, double W, double H, double R, double Alpha, double Stroke = 0) : Shape(Alpha);
     private sealed record Disc(double X, double Y, double R, double Alpha, double Stroke = 0) : Shape(Alpha);
     private sealed record Line((double X, double Y)[] Points, double Width, double Alpha) : Shape(Alpha);
-    /// <summary>An arc from <paramref name="From"/> to <paramref name="To"/> degrees, increasing (y points down).</summary>
     private sealed record Arc(double X, double Y, double R, double From, double To, double Width, double Alpha) : Shape(Alpha);
-    /// <summary>The left half of a disc.</summary>
     private sealed record LeftHalf(double X, double Y, double R, double Alpha) : Shape(Alpha);
 
     private static Shape[] Glyph(AppIconStyle style)
@@ -71,7 +65,6 @@ public static class AppIconArt
         return Math.Sqrt(Math.Pow(px - a.X - t * dx, 2) + Math.Pow(py - a.Y - t * dy, 2));
     }
 
-    /// <summary>Signed distance from a point of the 100 grid to the shape's edge: negative inside.</summary>
     private static double Distance(Shape shape, double x, double y) => shape switch
     {
         Box box when box.Stroke > 0 => Math.Abs(RoundBox(x, y, box.X, box.Y, box.W, box.H, box.R)) - box.Stroke / 2,
@@ -96,10 +89,6 @@ public static class AppIconArt
         return Math.Min(Math.Sqrt(Math.Pow(x - ax, 2) + Math.Pow(y - ay, 2)), Math.Sqrt(Math.Pow(x - bx, 2) + Math.Pow(y - by, 2)));
     }
 
-    /// <summary>
-    /// The icon as premultiplied-free BGRA pixels (<paramref name="size"/> square): the tile with a margin
-    /// of <paramref name="margin"/> of the side, a top-to-bottom gradient, and the mark at 58 %.
-    /// </summary>
     public static byte[] Render(AppIconStyle style, AppIconLook look, int size, double margin = 0.04)
     {
         var dark = look == AppIconLook.Dark;
@@ -140,7 +129,6 @@ public static class AppIconArt
         return pixels;
     }
 
-    /// <summary>A PNG file of BGRA pixels.</summary>
     public static byte[] Png(byte[] bgra, int size)
     {
         using var output = new MemoryStream();
@@ -148,8 +136,8 @@ public static class AppIconArt
         var header = new byte[13];
         WriteBigEndian(header, 0, (uint)size);
         WriteBigEndian(header, 4, (uint)size);
-        header[8] = 8; // bit depth
-        header[9] = 6; // RGBA
+        header[8] = 8;
+        header[9] = 6;
         Chunk(output, "IHDR", header);
         using var raw = new MemoryStream();
         using (var zlib = new ZLibStream(raw, CompressionLevel.Optimal, leaveOpen: true))
@@ -175,7 +163,6 @@ public static class AppIconArt
         return output.ToArray();
     }
 
-    /// <summary>A Windows .ico holding PNG images at the standard sizes.</summary>
     public static byte[] Ico(AppIconStyle style, AppIconLook look)
     {
         int[] sizes = { 16, 20, 24, 32, 40, 48, 64, 256 };

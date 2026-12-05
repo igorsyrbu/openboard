@@ -8,10 +8,8 @@ using Windows.ApplicationModel.DataTransfer;
 
 namespace OpenBoard.App;
 
-/// <summary>Pieces every view shares: icons for projects, statuses, types and priorities, chips, menus.</summary>
 public static class Parts
 {
-    /// <summary>A project's icon: its emoji, or the Segoe Fluent glyph for its symbol. Never on a tile.</summary>
     public static FrameworkElement ProjectIcon(Project? project, double size = 16, bool dotWhenEmpty = false)
     {
         var icon = project?.Icon ?? "";
@@ -32,12 +30,14 @@ public static class Parts
     }
 
     public static FrameworkElement StatusIcon(TaskStatus status, double size = 14) =>
-        Ui.Icon(status.Glyph(), size, status.Color() is { } hex ? Ui.HexBrush(hex) : Ui.TextSecondary).Tip(status.Title());
+        Ui.Icon(status.Glyph(), size, status.Color() is { } hex ? SymbolColor(hex) : Ui.TextSecondary).Tip(status.Title());
 
     public static FrameworkElement KindIcon(TaskKind kind, double size = 14) =>
-        Ui.Icon(kind.Glyph(), size, Ui.HexBrush(kind.Color())).Tip(kind.Title());
+        Ui.Icon(kind.Glyph(), size, SymbolColor(kind.Color())).Tip(kind.Title());
 
-    /// <summary>Signal bars for low to high; urgent is a filled badge with an exclamation mark.</summary>
+    private static Brush SymbolColor(string hex) =>
+        Ui.Solid(Ui.IsDark ? Ui.Lighten(Ui.Hex(hex), 0.28) : Ui.Darken(Ui.Hex(hex), 0.12));
+
     public static FrameworkElement PriorityIcon(Priority priority, double size = 14)
     {
         if (priority == Priority.Urgent)
@@ -83,7 +83,6 @@ public static class Parts
         return bars.Tip(priority.Title());
     }
 
-    /// <summary>A bordered property chip, the way cards show due dates, labels, and modules.</summary>
     public static Border Chip(UIElement? leading, string text, Brush? foreground = null, string? tip = null)
     {
         var chip = new Border
@@ -110,7 +109,6 @@ public static class Parts
 
     public static Border ModuleChip(Module module) => Chip(Ui.Icon("", 11, Ui.TextSecondary), module.Name, tip: "Module");
 
-    /// <summary>A thin progress bar in a color.</summary>
     public static FrameworkElement ProgressBar(double fraction, Brush tint, double height = 4)
     {
         var track = new Grid { Height = height, CornerRadius = new CornerRadius(height / 2), Background = Ui.Divider };
@@ -121,7 +119,6 @@ public static class Parts
         return track;
     }
 
-    /// <summary>The project menu, the same wherever a project is right-clicked.</summary>
     public static MenuFlyout ProjectMenu(MainWindow shell, Project project)
     {
         var model = shell.Model;
@@ -141,7 +138,6 @@ public static class Parts
             Ui.Item("Delete…", () => model.ProjectPendingDeletion = project, "", "project-menu-delete"));
     }
 
-    /// <summary>A work item's menu: on cards, rows, and in the task panel.</summary>
     public static MenuFlyout TaskMenu(MainWindow shell, TaskItem task)
     {
         var model = shell.Model;
@@ -199,7 +195,6 @@ public static class Parts
             Ui.Item("Delete", () => model.DeleteModule(module), ""));
     }
 
-    /// <summary>Done of total, as the macOS app's TaskProgress.</summary>
     public static (int Done, int Total, double Fraction, string Percent) Progress(IEnumerable<TaskItem> tasks)
     {
         var list = tasks.ToList();

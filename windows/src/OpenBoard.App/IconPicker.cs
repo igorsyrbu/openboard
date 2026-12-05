@@ -4,11 +4,6 @@ using OpenBoard.Core;
 
 namespace OpenBoard.App;
 
-/// <summary>
-/// A project's icon: Emoji (search, a scrolling grid, a bar of categories that jumps between them) or
-/// Icon (Fluent symbols), with a trash button that clears it. Every pick applies at once. The grids
-/// virtualize, so the 1,500 emoji cost little.
-/// </summary>
 public static class IconPicker
 {
     public static FrameworkElement Build(MainWindow shell, Project project, Action<string> pick, bool compact = false)
@@ -101,11 +96,10 @@ public static class IconPicker
         var root = Ui.Column(8, Ui.Columns("*,auto", tabs, clear), body);
         root.Width = compact ? 300 : 316;
         root.Padding = compact ? new Thickness(0) : new Thickness(12);
-        root.Id("icon-picker");
+        root.Id("icon-picker", "Project icon picker");
         return root;
     }
 
-    /// <summary>A grid of picks, eight a row. Its items are the strings it shows: emoji, or Fluent glyphs.</summary>
     private static GridView Grid(bool emoji)
     {
         var style = new Style(typeof(GridViewItem));

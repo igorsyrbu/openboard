@@ -6,11 +6,6 @@ using Windows.System;
 
 namespace OpenBoard.App;
 
-/// <summary>
-/// The New Project form: a sidebar page after the last project. It edits the model's draft and saves
-/// only on Create; sliding away or Cancel drops it. The page is kept while the draft lives, so typing
-/// isn't interrupted when the rest of the window redraws.
-/// </summary>
 public static class NewProjectPage
 {
     private static FrameworkElement? page;
@@ -77,7 +72,6 @@ public static class NewProjectPage
         column.Margin = new Thickness(16, 12, 16, 16);
         var scroll = Ui.Scroll(column);
         page = scroll;
-        // The icon and theme popovers anchor here.
         shell.Sidebar.RegisterDraftAnchors(iconButton, column);
         Update(shell);
         return page;

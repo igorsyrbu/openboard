@@ -2,7 +2,6 @@ using System.Text;
 
 namespace OpenBoard.Core;
 
-/// <summary>The icon picker's Emoji tab: categories, and search by Unicode name ("rocket", "flag france").</summary>
 public static class EmojiCatalog
 {
     public sealed record Category(string Id, string Name, string Glyph, IReadOnlyList<string> Emoji);
@@ -33,7 +32,6 @@ public static class EmojiCatalog
         return categories;
     }
 
-    /// <summary>Every word must appear in the emoji's name.</summary>
     public static List<string> Search(string query)
     {
         var words = query.ToLowerInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries);

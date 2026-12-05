@@ -6,10 +6,6 @@ using Windows.System;
 
 namespace OpenBoard.App;
 
-/// <summary>
-/// Every project in one list, from the list button in the bottom bar or View › All Projects (Ctrl+P).
-/// Type to filter, Up and Down to move, Enter or a click to slide to the project, Escape to close.
-/// </summary>
 public static class ProjectList
 {
     public const double Width = 300;
@@ -117,7 +113,7 @@ public static class ProjectList
             new Border { Height = 1, Background = Ui.Divider },
             footer);
         root.Width = Width;
-        root.Id("project-list");
+        root.Id("project-list", "All projects");
         return root;
     }
 }

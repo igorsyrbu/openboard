@@ -5,11 +5,6 @@ using Windows.Storage.Pickers;
 
 namespace OpenBoard.App;
 
-/// <summary>
-/// Import and export through the Windows file pickers. The file is the same JSON export the Mac app
-/// reads and writes. Import asks whether to merge or replace, then says what it brought in.
-/// Test runs can name the file in APP_PICK_FILE instead of using a picker, which UI tests can't drive.
-/// </summary>
 public static class DataTransfer
 {
     private static string? TestFile(MainWindow shell) =>
@@ -18,7 +13,6 @@ public static class DataTransfer
     public static Task Export(MainWindow shell, Window? owner = null) =>
         Save(shell, owner, $"OpenBoard Export {Day.Today}", () => shell.Model.ExportJson());
 
-    /// <summary>One project, in the same file format, so it can be imported into another store.</summary>
     public static Task ExportProject(MainWindow shell, Project project) =>
         Save(shell, null, $"{project.Name} {Day.Today}", () => shell.Model.ExportProjectJson(project));
 

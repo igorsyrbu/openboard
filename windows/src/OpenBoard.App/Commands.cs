@@ -6,11 +6,6 @@ using Windows.System;
 
 namespace OpenBoard.App;
 
-/// <summary>
-/// Every action has a menu item and a keyboard shortcut. One table drives both: the menu bar is built
-/// from it, and the window registers its shortcuts, so a shortcut works whether or not a menu is open.
-/// The macOS shortcuts map as ⌘ → Ctrl, ⌥⌘ and ⌃⌘ → Ctrl+Alt, ⌃digit → Alt+digit, ⌘↩ → Ctrl+Enter.
-/// </summary>
 public sealed record AppCommand(
     string Id,
     string Title,
@@ -61,7 +56,6 @@ public static class Commands
     private const VirtualKeyModifiers Alt = VirtualKeyModifiers.Menu;
     private const VirtualKeyModifiers None = VirtualKeyModifiers.None;
 
-    /// <summary>The menus, in menu bar order, each a list of commands (null is a separator).</summary>
     public static List<(string Title, List<AppCommand?> Items)> Menus(MainWindow shell)
     {
         var model = shell.Model;
@@ -170,13 +164,17 @@ public static class Commands
     public static IEnumerable<AppCommand> All(MainWindow shell) =>
         Menus(shell).SelectMany(menu => menu.Items).OfType<AppCommand>();
 
-    /// <summary>The menu bar, built from the table. Shortcuts show beside the items.</summary>
     public static void Fill(MenuBar bar, MainWindow shell)
     {
         bar.Items.Clear();
         foreach (var (title, items) in Menus(shell))
         {
             var menu = new MenuBarItem { Title = title };
+            if (Ui.UsesTintedOverlays)
+            {
+                menu.Resources["MenuFlyoutPresenterBackground"] = Ui.OverlayBackground();
+                menu.Resources["OverlayCornerRadius"] = new Microsoft.UI.Xaml.CornerRadius(12);
+            }
             AutomationProperties.SetAutomationId(menu, $"menu-{title.ToLowerInvariant()}");
             List<AppCommand>? goTo = null;
             foreach (var command in items)
@@ -223,10 +221,6 @@ public static class Commands
         return item;
     }
 
-    /// <summary>
-    /// The shortcuts, on the window's root. Each looks up its command when pressed, so titles and enabled
-    /// states are always current.
-    /// </summary>
     public static void RegisterShortcuts(Microsoft.UI.Xaml.UIElement root, MainWindow shell)
     {
         root.KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;

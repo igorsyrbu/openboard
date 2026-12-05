@@ -1,9 +1,5 @@
 namespace OpenBoard.Core;
 
-/// <summary>
-/// An action Ctrl+K can run: app commands, the current project's commands, and commands for the
-/// selected work item. A query matches a command when every word starts a word of its title or keywords.
-/// </summary>
 public sealed record PaletteCommand(string Id, string Title, string Glyph, string? Shortcut, string Keywords, Action<AppModel> Run)
 {
     public bool Matches(IEnumerable<string> words)
@@ -29,18 +25,15 @@ public sealed record PaletteCommand(string Id, string Title, string Glyph, strin
         return parts;
     }
 
-    /// <summary>The words of a query, lowercased.</summary>
     public static string[] Words(string query) =>
         query.ToLowerInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
-    /// <summary>The commands that match <paramref name="query"/> right now.</summary>
     public static List<PaletteCommand> Matching(AppModel model, string query)
     {
         var words = Words(query);
         return words.Length == 0 ? new List<PaletteCommand>() : Available(model).Where(command => command.Matches(words)).ToList();
     }
 
-    /// <summary>Every command that makes sense right now.</summary>
     public static List<PaletteCommand> Available(AppModel model)
     {
         PaletteCommand C(string id, string title, string glyph, string? shortcut, string keywords, Action<AppModel> run) =>

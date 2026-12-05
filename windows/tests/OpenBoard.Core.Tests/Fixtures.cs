@@ -2,7 +2,6 @@ using OpenBoard.Core;
 
 namespace OpenBoard.Core.Tests;
 
-/// <summary>A fresh store in the temp folder, deleted afterwards.</summary>
 public sealed class TempStore : IDisposable
 {
     public string Folder { get; } = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "openboard-tests-" + Guid.NewGuid().ToString("N"));

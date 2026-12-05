@@ -16,7 +16,7 @@ macOS-only mechanisms are replaced by the Windows way of doing the same job; tho
 | 1.1 | Rust core: projects, lanes, labels, modules, cycles, tasks, pins, history, archive, search, export/import | Same crate, built as `openboard_core.dll` | R |
 | 1.2 | SQLite store with migrations; same file format | Same `db.rs`, SQLite bundled on Windows | R, C |
 | 1.3 | Export format v8, imports of every older version and `openagile` files | Same `transfer.rs`; Import/Export menus | R, C |
-| 1.4 | `openboard` command (projects, tasks, show, search, add, edit, move, done, archive, restore, delete, help) | `openboard.exe` shipped next to `OpenBoard.exe` | R, CI smoke |
+| 1.4 | `openboard` command (projects, tasks, show, search, add, edit, move, done, archive, restore, delete, help) | `bin/openboard.exe` | R, CI smoke |
 | 1.5 | `openboard mcp` stdio MCP server | Same binary | R, CI smoke |
 | 1.6 | Default store `~/Library/Application Support/OpenBoard/OpenBoard.sqlite` | `%APPDATA%\OpenBoard\OpenBoard.sqlite` (CLI and app agree) | R |
 | 1.7 | `--store` / `OPENBOARD_STORE` | Same | R |
@@ -50,7 +50,7 @@ macOS-only mechanisms are replaced by the Windows way of doing the same job; tho
 | 3.3 | Pinned section (tasks, modules), drag to reorder, unpin menu | Same, ListView reorder | U |
 | 3.4 | Modules and Labels sections (setting to hide), click filters the board | Same | U |
 | 3.5 | Folding section titles, remembered for every project | Same | U |
-| 3.6 | Two-finger swipe slides pages with theme blend; give way at 45 %; flick; rubber band; overscroll to "+" page | Precision-touchpad horizontal wheel + touch manipulation; same thresholds and timing curves | U (keyboard path) |
+| 3.6 | Two-finger swipe slides pages with theme blend; give way at 45 %; flick; rubber band; overscroll to "+" page | Horizontal wheel events over the sidebar slide, blend, and snap. Shift + scroll switches one project per gesture | U (Shift + wheel) |
 | 3.7 | Click icon / ⌥⌘←→ / ⌃1–9 slide with set-length curve | Ctrl+Alt+←/→, Alt+1–9 | U |
 | 3.8 | Bottom bar: project list button, dots (4 visible, scroll, current shows icon, hover shows icon), New Project | Same | U |
 | 3.9 | Drag dots to reorder projects | Same (drag and drop) | U |
@@ -73,7 +73,7 @@ macOS-only mechanisms are replaced by the Windows way of doing the same job; tho
 | # | Feature | Windows | Check |
 |---|---|---|---|
 | 5.1 | Mode: Auto / Light / Dark | Same | U |
-| 5.2 | Color field (hue wheel × saturation), up to 3 handles, first drags the rest | Same, drawn on a Canvas | U |
+| 5.2 | Color field (hue wheel × saturation), up to 3 handles, first drags the rest | Hue and saturation field with three gradient stops, a live preview, and hex entry | U |
 | 5.3 | + / − colors | Same | U |
 | 5.4 | Swatch pages Vivid / Pastel / Neutral, "No color" | Same | U |
 | 5.5 | Intensity wave slider, grain dial | Same | U |
@@ -108,7 +108,7 @@ macOS-only mechanisms are replaced by the Windows way of doing the same job; tho
 | 8.4 | Cards: type+ID, title (3 lines), priority, labels (>2 collapse), module, due (overdue red); density; solid/glass style; selected ring; hover | Same; "glass" = Acrylic | U |
 | 8.5 | Click title of selected card renames in place | Same | U |
 | 8.6 | Inline new task field top/bottom per setting, Return keeps adding, Escape closes | Same | U |
-| 8.7 | Drag cards between/within lanes, placeholder, lifted overlay, landing glide 0.17 s, edge auto-scroll, no gap | Pointer-driven drag with overlay, same timings | U (`winapp ui drag`) |
+| 8.7 | Drag cards between/within lanes, placeholder, lifted overlay, landing glide 0.17 s, edge auto-scroll, no gap | Pointer-driven drag with a lifted card, reflow, and a landing glide | U (`winapp ui drag`) |
 | 8.8 | Done lanes hide older finished tasks (7/30 days/all) with "N older hidden" | Same | C (filter), U |
 | 8.9 | Card context menu: Rename, Pin, Status, Priority, Type, Labels, Copy ID, Archive, Delete | Same | U |
 | 8.10 | Delete key deletes selected (asks if setting), Escape deselects, click empty deselects | Same | U |
@@ -226,3 +226,7 @@ Destructive items have no text-editing shortcut (Delete only acts on the board/l
   (`SidebarMenuFallback`, a SwiftUI bug workaround), the traffic-light repositioning, `ApplePersistenceIgnoreState`,
   the `.icns` gray-box rules, and the memory stress runner (`tools/stress.sh`, measures AppKit/SwiftUI leaks).
 - The website (`site/`) is unchanged; it is not part of the app.
+
+## Native bridge pointer ownership
+
+Pass UTF-8, NUL-terminated strings to the C ABI. Optional arguments may be null. If supplied, the error pointer passed to `ob_store_open` must point to writable storage for one pointer. Use an open handle for calls, close it once with `ob_store_close`, and release each returned string once with `ob_string_free`.

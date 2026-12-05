@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using Microsoft.UI.Input;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
@@ -11,12 +10,6 @@ using Windows.System;
 
 namespace OpenBoard.App;
 
-/// <summary>
-/// The sidebar: Home, then one project's page at a time (its tabs Overview, Board, Modules, Labels, then
-/// pins, modules, and labels), and the project bar along the bottom. Pages slide from one project to the
-/// next on a click in the bottom bar, Ctrl+Alt+Left/Right, Alt+1…9, or a two-finger swipe on a touchpad.
-/// After the last project comes the New Project page.
-/// </summary>
 public sealed class SidebarView
 {
     private readonly MainWindow shell;
@@ -47,7 +40,10 @@ public sealed class SidebarView
             Pager.Width = e.NewSize.Width;
         };
         pages.Background = Ui.Solid(Microsoft.UI.Colors.Transparent);
-        pages.PointerWheelChanged += (_, e) => Pager.OnWheel(e, pages);
+        pages.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler((_, e) =>
+        {
+            if (!e.KeyModifiers.HasFlag(VirtualKeyModifiers.Shift)) Pager.OnWheel(e, pages);
+        }), true);
         root.Children.Add(pages);
         Grid.SetRow(spaceBar, 2);
         root.Children.Add(spaceBar);
@@ -56,12 +52,16 @@ public sealed class SidebarView
 
     public void ShowAdjacent(int step) => Pager.ShowAdjacent(step);
 
+    public void ApplyTheme() =>
+        root.RequestedTheme = shell.Backdrop.SidebarIsDark() ? ElementTheme.Dark : ElementTheme.Light;
+
     public void Render()
     {
         var dark = shell.Backdrop.SidebarIsDark();
         var saved = Ui.IsDark;
+        ApplyTheme();
+        if (openFlyoutKey is not null && openFlyoutKey == RequestedFlyoutKey()) return;
         Ui.IsDark = dark;
-        root.RequestedTheme = dark ? ElementTheme.Dark : ElementTheme.Light;
         try
         {
             RenderHome();
@@ -81,7 +81,6 @@ public sealed class SidebarView
         homeArea.Children.Add(NavItem("", "Home", Model.Destination.IsHome, () => Model.Destination = Destination.Home, "sidebar-home"));
     }
 
-    /// <summary>A row in the style of a NavigationView item: an accent pill marks the selected one.</summary>
     public static FrameworkElement NavItem(string glyph, string title, bool selected, Action click, string id, UIElement? trailing = null,
         FrameworkElement? icon = null)
     {
@@ -104,28 +103,29 @@ public sealed class SidebarView
         grid.Children.Add(content);
         content.Margin = new Thickness(12, 0, 8, 0);
         grid.Children.Add(pill);
-        var row = new Border
+        var row = new Button
         {
-            Child = grid,
+            Content = grid,
             Height = 36,
             CornerRadius = new CornerRadius(4),
             Background = selected ? Ui.SubtleSecondary : Ui.Transparent,
             Margin = new Thickness(0, 1, 0, 1),
+            Padding = new Thickness(0),
+            BorderThickness = new Thickness(0),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
         };
-        Hover(row, selected);
-        row.Tapped += (_, _) => click();
+        row.Click += (_, _) => click();
         row.Id(id, title);
         return row;
     }
 
-    /// <summary>The subtle fill a list item takes under the pointer.</summary>
     public static void Hover(Border row, bool selected)
     {
         row.PointerEntered += (_, _) => row.Background = selected ? Ui.SubtleTertiary : Ui.SubtleSecondary;
         row.PointerExited += (_, _) => row.Background = selected ? Ui.SubtleSecondary : Ui.Transparent;
     }
 
-    // MARK: A project's page
 
     public FrameworkElement Page(string? id)
     {
@@ -243,7 +243,6 @@ public sealed class SidebarView
         return header;
     }
 
-    /// <summary>The New Project page's icon button and form, where its popovers open.</summary>
     public void RegisterDraftAnchors(FrameworkElement icon, FrameworkElement form)
     {
         iconAnchors[AppModel.DraftId] = icon;
@@ -288,7 +287,6 @@ public sealed class SidebarView
                 Ui.Item("Move Up", () => Model.MovePin(item.Pin.Id, Index(project, item) - 1), ""),
                 Ui.Item("Move Down", () => Model.MovePin(item.Pin.Id, Index(project, item) + 1), ""));
         }
-        // Drag a pin onto another to reorder.
         row.CanDrag = true;
         row.AllowDrop = true;
         row.DragStarting += (_, e) =>
@@ -308,7 +306,6 @@ public sealed class SidebarView
     private int Index(Project project, PinnedItem item) =>
         Model.PinsFor(project.Id).ToList().FindIndex(pin => pin.Id == item.Pin.Id);
 
-    /// <summary>A section with a title that folds it; folded sections are remembered.</summary>
     private FrameworkElement Section(string key, string title, List<FrameworkElement> rows)
     {
         var folded = shell.Settings.String(SettingKey.FoldedSidebarSections).Split(',', StringSplitOptions.RemoveEmptyEntries).ToHashSet();
@@ -333,7 +330,6 @@ public sealed class SidebarView
         return column;
     }
 
-    // MARK: The project bar
 
     private void RenderSpaceBar()
     {
@@ -385,35 +381,36 @@ public sealed class SidebarView
         add.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(add, 2);
         spaceBar.Children.Add(add);
-        // Keep the current project's dot in view when there are more than four.
         var index = Model.Projects.ToList().FindIndex(project => project.Id == current);
         if (index > 3) scroller.Loaded += (_, _) => scroller.ChangeView((index - 3) * 34, null, null, true);
     }
 
-    // MARK: Popovers beside the sidebar
 
-    /// <summary>The theme editor, icon picker, and project list are flyouts; the model says which is open.</summary>
+    private string? RequestedFlyoutKey()
+    {
+        if (Model.ThemeEditorProjectId is { } themeId) return "theme:" + themeId;
+        if (Model.IconEditorProjectId is { } iconId) return "icon:" + iconId;
+        return Model.IsShowingProjectList ? "list" : null;
+    }
+
     private void SyncFlyouts()
     {
-        string? key = null;
+        var key = RequestedFlyoutKey();
         Func<(FrameworkElement Anchor, UIElement Content, FlyoutPlacementMode Placement)?>? build = null;
         if (Model.ThemeEditorProjectId is { } themeId)
         {
-            key = "theme:" + themeId;
             build = () => headerAnchors.TryGetValue(themeId, out var anchor) && Model.ProjectWithId(themeId) is { } project
                 ? (anchor, ThemeEditor.Build(shell, project), FlyoutPlacementMode.RightEdgeAlignedTop)
                 : null;
         }
         else if (Model.IconEditorProjectId is { } iconId)
         {
-            key = "icon:" + iconId;
             build = () => iconAnchors.TryGetValue(iconId, out var anchor) && Model.ProjectWithId(iconId) is { } project
                 ? (anchor, IconPicker.Build(shell, project, icon => ApplyIcon(project.Id, icon)), FlyoutPlacementMode.RightEdgeAlignedTop)
                 : null;
         }
         else if (Model.IsShowingProjectList && listButton is not null)
         {
-            key = "list";
             var anchor = listButton;
             build = () => (anchor, ProjectList.Build(shell), FlyoutPlacementMode.TopEdgeAlignedLeft);
         }
@@ -421,9 +418,12 @@ public sealed class SidebarView
         if (openFlyout is not null)
         {
             var closing = openFlyout;
+            var closingKey = openFlyoutKey;
             openFlyout = null;
             openFlyoutKey = null;
             closing.Hide();
+            if (closingKey?.StartsWith("theme:", StringComparison.Ordinal) == true)
+                Model.SaveTheme(closingKey["theme:".Length..]);
         }
         if (key is null || build is null) return;
         var parts = build();
@@ -435,11 +435,15 @@ public sealed class SidebarView
             void Retry(object sender, RoutedEventArgs e)
             {
                 anchorElement.Loaded -= Retry;
-                shell.Invalidate();
+                SyncFlyouts();
             }
             return;
         }
-        var flyout = new Flyout { Content = content, Placement = placement, ShouldConstrainToRootBounds = false };
+        var flyout = new Flyout
+        {
+            Content = content, Placement = placement, ShowMode = FlyoutShowMode.Standard,
+            ShouldConstrainToRootBounds = false,
+        };
         flyout.FlyoutPresenterStyle = FlyoutStyle();
         var flyoutKey = key;
         flyout.Closed += (_, _) =>
@@ -464,7 +468,6 @@ public sealed class SidebarView
         return style;
     }
 
-    /// <summary>A popover closed (light dismiss or Escape): the theme saves, the model forgets it.</summary>
     private void Closed(string key)
     {
         if (key.StartsWith("theme:", StringComparison.Ordinal))
@@ -497,11 +500,6 @@ public sealed class SidebarView
     }
 }
 
-/// <summary>
-/// The sidebar's pager. A slide plays on a set-length curve; the page under the pointer follows a
-/// touchpad's horizontal scroll and, on release, finishes past 30 % (or on a flick) or springs back. The
-/// content area switches projects near the end of a slide, and the pages keep their anchor until it ends.
-/// </summary>
 public sealed class SidebarPager : IPager
 {
     private readonly MainWindow shell;
@@ -514,17 +512,17 @@ public sealed class SidebarPager : IPager
     private double offset;
     private string? pendingTarget;
     private bool landed;
-    private Stopwatch? clock;
-    private double from;
-    private double to;
-    private double duration;
-    private bool animating;
-    // Swipe tracking.
+    private readonly FrameAnimation slide = new();
+    private bool committingSlide;
+    private long lastShiftWheel;
+    private int shiftDelta;
+    private bool shiftCommitted;
     private double velocity;
     private long lastWheel;
     private DispatcherTimer? release;
 
     public double Width { get; set; } = 250;
+    public int Direction => Math.Sign(side);
     public string? TargetId => pendingTarget;
 
     public SidebarPager(MainWindow shell, SidebarView sidebar)
@@ -537,15 +535,16 @@ public sealed class SidebarPager : IPager
 
     public void Hold(string? id) => anchorId = id;
 
-    private List<string> Ids(AppModel model, bool allowsNew = false)
+    private static List<string> Ids(AppModel model, bool includeNewProject = false)
     {
         var ids = model.Projects.Select(project => project.Id).ToList();
-        if (model.ProjectDraft is not null || allowsNew) ids.Add(AppModel.DraftId);
+        if (includeNewProject || model.ProjectDraft is not null) ids.Add(AppModel.DraftId);
         return ids;
     }
 
     public void Show(string id, AppModel model)
     {
+        release?.Stop();
         FinishPending(model);
         var current = CurrentId(model);
         if (current is null || current == id)
@@ -562,7 +561,7 @@ public sealed class SidebarPager : IPager
         offset = 0;
         pendingTarget = id;
         landed = false;
-        Animate(-side * Width, 0.42);
+        Animate(-side * Width, 260);
         shell.Invalidate();
     }
 
@@ -578,9 +577,9 @@ public sealed class SidebarPager : IPager
 
     public void FinishPending(AppModel model)
     {
-        if (!animating && pendingTarget is null) return;
+        if (!slide.IsRunning && pendingTarget is null && anchorId is null) return;
         var target = pendingTarget;
-        Stop();
+        slide.Stop();
         if (target is not null && !landed) model.LandPager(target);
         Reset();
     }
@@ -591,6 +590,7 @@ public sealed class SidebarPager : IPager
         neighborId = null;
         pendingTarget = null;
         offset = 0;
+        committingSlide = false;
         currentShift.X = 0;
         neighborShift.X = 0;
         shell.Backdrop.Blend = (null, 0);
@@ -600,7 +600,6 @@ public sealed class SidebarPager : IPager
     {
         var model = shell.Model;
         var current = sidebar.Page(CurrentId(model));
-        // A page kept alive (the New Project form) stays in place, so its fields keep focus.
         if (neighborId is null && pages.Children.Count == 1 && ReferenceEquals(pages.Children[0], current))
         {
             Apply();
@@ -628,86 +627,57 @@ public sealed class SidebarPager : IPager
         shell.Backdrop.Render();
     }
 
-    // MARK: Animation
 
-    private void Animate(double target, double seconds)
+    private void Animate(double target, int milliseconds)
     {
-        from = offset;
-        to = target;
-        duration = seconds;
-        clock = Stopwatch.StartNew();
-        if (!animating)
+        var from = offset;
+        committingSlide = target != 0;
+        slide.Start(milliseconds, progress =>
         {
-            animating = true;
-            CompositionTarget.Rendering += Tick;
-        }
-    }
-
-    private void Stop()
-    {
-        if (!animating) return;
-        animating = false;
-        CompositionTarget.Rendering -= Tick;
-    }
-
-    private void Tick(object? sender, object e)
-    {
-        if (clock is null) return;
-        var t = Math.Min(1, clock.Elapsed.TotalSeconds / duration);
-        offset = from + (to - from) * Ease(t);
-        Apply();
-        var model = shell.Model;
-        // The content switches near the end of the slide, when the page has a few pixels left to go.
-        if (!landed && pendingTarget is not null && to != 0 && t >= 0.78)
+            offset = from + (target - from) * progress;
+            Apply();
+            if (!landed && pendingTarget is { } next && progress >= 0.87)
+            {
+                landed = true;
+                shell.Model.LandPager(next);
+            }
+        }, () =>
         {
-            landed = true;
-            model.LandPager(pendingTarget);
-        }
-        if (t < 1) return;
-        Stop();
-        if (to == 0)
-        {
-            // Snapped back: the neighbor leaves, nothing switches.
-            pendingTarget = null;
             Reset();
-        }
-        else
-        {
-            if (!landed && pendingTarget is not null) model.LandPager(pendingTarget);
-            Reset();
-        }
-        shell.Invalidate();
+            shell.Invalidate();
+        });
     }
 
-    /// <summary>The slide's timing curve, cubic Bézier (0.3, 0.55, 0.25, 1).</summary>
-    private static double Ease(double t)
-    {
-        const double x1 = 0.3, y1 = 0.55, x2 = 0.25, y2 = 1;
-        double X(double s) => 3 * x1 * s * (1 - s) * (1 - s) + 3 * x2 * s * s * (1 - s) + s * s * s;
-        double Y(double s) => 3 * y1 * s * (1 - s) * (1 - s) + 3 * y2 * s * s * (1 - s) + s * s * s;
-        double low = 0, high = 1, mid = t;
-        for (var i = 0; i < 24; i++)
-        {
-            mid = (low + high) / 2;
-            if (X(mid) < t) low = mid; else high = mid;
-        }
-        return Y(mid);
-    }
-
-    // MARK: Touchpad swipes
 
     public void OnWheel(PointerRoutedEventArgs e, UIElement over)
     {
         var point = e.GetCurrentPoint(over);
-        if (!point.Properties.IsHorizontalMouseWheel || !shell.Settings.Bool(SettingKey.SwipeBetweenProjects)) return;
-        var model = shell.Model;
-        if (animating && to != 0) FinishPending(model);
-        var delta = -point.Properties.MouseWheelDelta;
+        var shifted = e.KeyModifiers.HasFlag(VirtualKeyModifiers.Shift) ||
+            InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+        var horizontal = point.Properties.IsHorizontalMouseWheel;
+        if ((!shifted && !horizontal) || !shell.Settings.Bool(SettingKey.SwipeBetweenProjects)) return;
+        var delta = horizontal ? point.Properties.MouseWheelDelta : -point.Properties.MouseWheelDelta;
+        if (delta == 0) return;
         e.Handled = true;
-        if (neighborId is null)
+        var now = Environment.TickCount64;
+        if (shifted || !Motion.Enabled)
         {
-            var step = delta > 0 ? 1 : -1;
-            var ids = Ids(model, allowsNew: true);
+            if (now - lastShiftWheel >= 160) EndShiftScroll();
+            lastShiftWheel = now;
+            if (shiftCommitted) return;
+            shiftDelta += delta;
+            if (Math.Abs(shiftDelta) < 36) return;
+            CommitShiftScroll(Math.Sign(shiftDelta));
+            return;
+        }
+
+        var model = shell.Model;
+        if (slide.IsRunning && committingSlide) return;
+        var nextOffset = offset - delta * 0.65;
+        var step = nextOffset <= 0 ? 1 : -1;
+        if (anchorId is null || side != step)
+        {
+            var ids = Ids(model, includeNewProject: true);
             var current = CurrentId(model);
             var index = current is null ? -1 : ids.IndexOf(current);
             if (index < 0) return;
@@ -715,30 +685,35 @@ public sealed class SidebarPager : IPager
             anchorId = current;
             side = step;
             neighborId = next >= 0 && next < ids.Count ? ids[next] : null;
-            if (neighborId == AppModel.DraftId && model.ProjectDraft is null)
-            {
-                // Past the last project: the "+" page, which opens the New Project form when it lands.
-                model.BeginNewProject();
-                return;
-            }
             shell.Invalidate();
         }
-        Stop();
-        var now = Environment.TickCount64;
-        var elapsed = Math.Max(1, now - lastWheel);
+        slide.Stop();
+        var elapsed = Math.Clamp(now - lastWheel, 12, 120);
         lastWheel = now;
-        var move = -delta * 0.5;
+        var move = -delta * 0.65;
         velocity = move / elapsed;
         var limit = neighborId is null ? Width * 0.12 : Width;
-        // Past the ends, the page resists.
         offset = Math.Clamp(offset + (neighborId is null ? move * 0.4 : move), -limit, limit);
         if (neighborId is not null && Math.Sign(offset) == Math.Sign(side)) offset = 0;
         Apply();
-        release ??= new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(140) };
+        release ??= new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(115) };
         release.Stop();
         release.Tick -= OnRelease;
         release.Tick += OnRelease;
         release.Start();
+    }
+
+    internal void EndShiftScroll()
+    {
+        shiftDelta = 0;
+        shiftCommitted = false;
+    }
+
+    internal void CommitShiftScroll(int direction)
+    {
+        if (shiftCommitted) return;
+        shiftCommitted = true;
+        ShowAdjacent(direction);
     }
 
     private void OnRelease(object? sender, object e)
@@ -750,12 +725,12 @@ public sealed class SidebarPager : IPager
         {
             pendingTarget = neighborId;
             landed = false;
-            Animate(-side * Width, 0.32 + 0.25 * (1 - fraction));
+            Animate(-side * Width, (int)(150 + 100 * (1 - fraction)));
         }
         else
         {
             pendingTarget = null;
-            Animate(0, 0.32 + 0.25 * fraction);
+            Animate(0, (int)(140 + 110 * fraction));
         }
     }
 }

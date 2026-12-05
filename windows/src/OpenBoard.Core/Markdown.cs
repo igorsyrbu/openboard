@@ -2,51 +2,34 @@ using System.Text.RegularExpressions;
 
 namespace OpenBoard.Core;
 
-// Notes are Markdown, edited the way Obsidian's Live Preview does it: the line with the caret shows its
-// Markdown characters, every other line (and every line once the editor loses focus) shows formatted,
-// with the characters hidden. This is the styling half, free of any UI: it reads the text and says what
-// each run of characters should look like. The WinUI editor (MarkdownEditor in the app) applies it to a
-// RichEditBox. A port of MarkdownStyler and SyntaxHighlighter in the macOS app's Markdown.swift.
 
-/// <summary>Colors by role; the editor maps them to theme brushes.</summary>
 public enum MdColor { Secondary, Tertiary, Accent, Link, Purple, Pink, Teal, Blue, Orange, Red }
 
 [Flags]
 public enum MdStyle
 {
     None = 0,
-    /// <summary>Takes no room while its line isn't being edited.</summary>
     Hidden = 1,
     Bold = 2,
     Italic = 4,
     Strike = 8,
-    /// <summary>Inline code: monospaced on a tinted background.</summary>
     Code = 16,
-    /// <summary>A line of a fenced code block: monospaced.</summary>
     Mono = 32,
-    /// <summary>A small label (a fence's language away from the caret).</summary>
     Small = 64,
 }
 
-/// <summary>A style for a run of characters. Runs overlap; later ones add to earlier ones.</summary>
 public sealed record MdSpan(int Start, int Length, MdStyle Style, MdColor? Color = null, string? Link = null);
 
 public enum MdSymbol { None, Bullet, Unchecked, Checked }
 
-/// <summary>What a paragraph is, for paragraph-level formatting.</summary>
 public sealed record MdLine(int Start, int Length, bool IsActive)
 {
-    /// <summary>1–6 for a heading, else 0.</summary>
     public int HeadingLevel { get; init; }
-    /// <summary>A list marker drawn as a symbol while the line isn't being edited.</summary>
     public MdSymbol Symbol { get; init; }
-    /// <summary>The characters the symbol stands for ("- " or "- [ ] "), from the line's start.</summary>
     public int SymbolLength { get; init; }
-    /// <summary>Where the checklist's box character sits ([ ] or [x]), for toggling; -1 if none.</summary>
     public int CheckIndex { get; init; } = -1;
     public bool IsQuote { get; init; }
     public bool IsRule { get; init; }
-    /// <summary>1-based number of the code block this line belongs to (fences included), else 0.</summary>
     public int CodeBlock { get; init; }
     public bool IsFence { get; init; }
     public string Language { get; init; } = "";
@@ -54,7 +37,6 @@ public sealed record MdLine(int Start, int Length, bool IsActive)
 
 public sealed record MdResult(IReadOnlyList<MdLine> Lines, IReadOnlyList<MdSpan> Spans)
 {
-    /// <summary>The code of every fenced block, by block number, for the panels' copy buttons.</summary>
     public IReadOnlyDictionary<int, string> CodeBlocks { get; init; } = new Dictionary<int, string>();
 }
 
@@ -79,10 +61,6 @@ public static class MarkdownStyler
     private static readonly Regex StrikePattern = R(@"~~(?=\S)(.+?)(?<=\S)~~");
     private static readonly Regex LinkPattern = R(@"\[([^\]\n]+)\]\(([^)\s]+)\)");
 
-    /// <summary>
-    /// Paragraphs of <paramref name="text"/>: split at \r\n, \r (RichEditBox's paragraph mark), or \n.
-    /// Each is (start, length) without its break.
-    /// </summary>
     public static List<(int Start, int Length)> Paragraphs(string text)
     {
         var lines = new List<(int, int)>();
@@ -99,10 +77,6 @@ public static class MarkdownStyler
         return lines;
     }
 
-    /// <summary>
-    /// Styles <paramref name="text"/>. <paramref name="activeStart"/>/<paramref name="activeLength"/> is the
-    /// selection while the editor has focus (its lines show raw Markdown); pass null when unfocused.
-    /// </summary>
     public static MdResult Style(string text, int? activeStart, int activeLength = 0)
     {
         var lines = new List<MdLine>();
@@ -119,7 +93,6 @@ public static class MarkdownStyler
             var raw = text.Substring(start, length);
             var line = new MdLine(start, length, isActive);
 
-            // ```code``` on one line is inline code, not a fence.
             if (!inFence && OneLineFence.Match(raw) is { Success: true } one)
             {
                 spans.Add(new MdSpan(start + one.Groups[2].Index, one.Groups[2].Length, MdStyle.Code));
@@ -227,7 +200,6 @@ public static class MarkdownStyler
         if (contentStart >= raw.Length) return line;
         var content = raw[contentStart..];
 
-        // Inline code first; nothing else applies inside it.
         var codeRanges = new List<(int Start, int End)>();
         foreach (Match match in InlineCode.Matches(content))
         {
@@ -289,7 +261,6 @@ public static class MarkdownStyler
         return line;
     }
 
-    /// <summary>The text with a checklist box toggled: "[ ]" ↔ "[x]" at <paramref name="checkIndex"/>.</summary>
     public static string ToggleCheck(string text, int lineStart, int checkIndex)
     {
         var at = lineStart + checkIndex;
@@ -298,10 +269,6 @@ public static class MarkdownStyler
         return string.Concat(text.AsSpan(0, at), replacement.ToString(), text.AsSpan(at + 1));
     }
 
-    /// <summary>
-    /// Wraps [start, start+length) in <paramref name="marker"/> (Ctrl+B "**", Ctrl+I "_"), or puts the
-    /// caret between a new pair. Returns the new text and selection.
-    /// </summary>
     public static (string Text, int SelectionStart, int SelectionLength) Wrap(string text, int start, int length, string marker)
     {
         start = Math.Clamp(start, 0, text.Length);
@@ -312,10 +279,6 @@ public static class MarkdownStyler
     }
 }
 
-/// <summary>
-/// Colors code by language, a line at a time: keywords, strings, numbers, comments, and the keys and
-/// tags of YAML, JSON, HTML, and CSS. Enough to read code in a note; not a parser.
-/// </summary>
 public static class SyntaxHighlighter
 {
     private sealed record Language(HashSet<string> Keywords, bool CaseInsensitive, string[] LineComments, Regex? Keys, bool Tags);
@@ -363,7 +326,6 @@ public static class SyntaxHighlighter
     private static readonly Regex HtmlComment = new(@"<!--.*?(-->|$)");
     private static readonly Language Fallback = new(new HashSet<string>(), false, new[] { "//", "#" }, null, false);
 
-    /// <summary>(offset, length, color) runs for one line; later runs win.</summary>
     public static List<(int Offset, int Length, MdColor Color)> Colors(string line, string languageName)
     {
         var language = Languages.TryGetValue(languageName, out var known) ? known : Fallback;
@@ -393,7 +355,6 @@ public static class SyntaxHighlighter
         var strings = StringPattern.Matches(line).Select(match => (match.Index, match.Length)).ToList();
         foreach (var (index, length) in strings) colors.Add((index, length, MdColor.Red));
 
-        // Comments last: they win over anything inside them, but a marker inside a string isn't one.
         foreach (var marker in language.LineComments)
         {
             var from = 0;

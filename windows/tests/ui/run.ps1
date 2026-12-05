@@ -1,36 +1,52 @@
-# Drives the real OpenBoard.exe with the WinApp CLI (winapp ui …), in a light and a dark run, against a
-# seeded store in %TEMP%. Each step checks what the app shows (by AutomationId) and, where it changes
-# data, what the store holds, read back through the openboard command. Every screen is captured to
-# -Out as <theme>-<nn>-<name>.png. Exits 1 if any step failed.
 param(
-    [Parameter(Mandatory)] [string] $App,      # folder with OpenBoard.exe and openboard.exe
-    [Parameter(Mandatory)] [string] $Out       # folder for screenshots and the log
+    [Parameter(Mandatory)] [string] $App,
+    [Parameter(Mandatory)] [string] $Out,
+    [string] $WinApp
 )
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
+$winappCli = if ($WinApp) {
+    (Resolve-Path -LiteralPath $WinApp -ErrorAction Stop).Path
+} else {
+    (Get-Command winapp -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+}
 $exe = Join-Path $App 'OpenBoard.exe'
-$command = Join-Path $App 'openboard.exe'
+$command = Join-Path $App 'bin/openboard.exe'
+foreach ($file in $exe, $command) {
+    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing published file: $file" }
+}
 $script:failures = @()
 $script:shot = 0
 
-function Winapp {
-    $output = & winapp @args 2>&1 | Out-String
+Add-Type -Namespace OpenBoardTests -Name Window -MemberDefinition @'
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    public static extern bool ShowWindowAsync(System.IntPtr window, int command);
+'@
+
+function Invoke-WinApp {
+    $ErrorActionPreference = 'Continue'
+    $output = & $winappCli @args 2>&1 | Out-String
     if ($LASTEXITCODE -ne 0) { throw "winapp $($args -join ' ') failed:`n$output" }
     return $output
 }
 
-function Ui([string] $verb) { Winapp ui $verb @args --app $script:appId }
+function Ui([string] $verb) { Invoke-WinApp ui $verb @args --app $script:appId }
 function Wait([string] $selector, [int] $timeout = 10000) { Ui wait-for $selector --timeout $timeout | Out-Null }
 function Gone([string] $selector, [int] $timeout = 10000) { Ui wait-for $selector --gone --timeout $timeout | Out-Null }
 function Click([string] $selector) { Ui click $selector | Out-Null }
+function Invoke-Ui([string] $selector) { Ui invoke $selector @args | Out-Null }
 function Keys([string] $keys) { Ui focus | Out-Null; Ui send-keys $keys --via send-input | Out-Null; Start-Sleep -Milliseconds 400 }
-function Type([string] $selector, [string] $text) { Ui set-value $selector $text | Out-Null }
+function Set-UiValue([string] $selector, [string] $text) { Ui set-value $selector $text | Out-Null }
 
 function Shot([string] $name, [switch] $Screen) {
     $script:shot++
     $file = Join-Path $Out ('{0}-{1:d2}-{2}.png' -f $script:theme, $script:shot, $name)
     Start-Sleep -Milliseconds 700
-    if ($Screen) { Ui screenshot --capture-screen --output $file | Out-Null } else { Ui screenshot --output $file | Out-Null }
+    if ($Screen -and $script:window) {
+        Ui screenshot --window $script:window --capture-screen --output $file | Out-Null
+    } else {
+        Ui screenshot --output $file | Out-Null
+    }
 }
 
 function Agent {
@@ -56,8 +72,7 @@ function Step([string] $name, [scriptblock] $body) {
 foreach ($theme in @('light', 'dark')) {
     $script:theme = $theme
     $script:shot = 0
-    $folder = Join-Path $env:TEMP "openboard-ui-$theme"
-    Remove-Item -Recurse -Force $folder -ErrorAction SilentlyContinue
+    $folder = Join-Path $env:TEMP "openboard-ui-$theme-$([Guid]::NewGuid().ToString('N'))"
     New-Item -ItemType Directory -Force -Path $folder | Out-Null
     $script:store = Join-Path $folder 'OpenBoard.sqlite'
     $env:APP_STORE = $script:store
@@ -66,16 +81,28 @@ foreach ($theme in @('light', 'dark')) {
     $env:APP_PICK_FILE = Join-Path $folder 'export.json'
     $process = Start-Process -FilePath $exe -PassThru
     $script:appId = "$($process.Id)"
+    $script:window = $null
 
-    Step 'launch shows Home' {
+    try {
         Wait 'home-greeting' 30000
-        Wait 'home-overdue'
+        Ui wait-for 'Overdue' --type Text --timeout 10000 | Out-Null
         Wait 'home-task-WEB-4'
+        $process.Refresh()
+        if ($process.MainWindowHandle -ne [IntPtr]::Zero) {
+            $script:window = $process.MainWindowHandle.ToInt64().ToString()
+            [OpenBoardTests.Window]::ShowWindowAsync($process.MainWindowHandle, 3) | Out-Null
+        }
         Shot 'home'
+        Write-Host "PASS $theme launch shows Home"
+    } catch {
+        $log = Join-Path $folder 'app.log'
+        if (Test-Path $log) { Get-Content $log -Tail 30 | Write-Host }
+        Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+        throw
     }
 
     Step 'project overview' {
-        Click 'spacebar-project-WEB'
+        Invoke-Ui 'spacebar-project-WEB'
         Keys 'ctrl+1'
         Wait 'overview-stats'
         Shot 'overview'
@@ -89,31 +116,33 @@ foreach ($theme in @('light', 'dark')) {
     }
 
     Step 'task panel details and history' {
-        Click 'card-WEB-7'
+        Invoke-Ui 'card-WEB-7'
         Wait 'task-panel'
+        Ui wait-for 'panel-id' --value 'WEB-7' --timeout 10000 | Out-Null
         Wait 'panel-title'
         Shot 'task-panel'
-        Click 'panel-tab-history'
+        Invoke-Ui 'panel-tab-history'
         Wait 'panel-history'
         Shot 'task-history'
-        Click 'panel-tab-details'
+        Invoke-Ui 'panel-tab-details'
     }
 
     Step 'edit the title in the panel' {
-        Type 'panel-title' 'Write the About page, take two'
-        Click 'panel-tab-history'
-        Click 'panel-tab-details'
+        Invoke-Ui 'card-WEB-7'
+        Invoke-Ui 'panel-tab-details'
+        Ui wait-for 'panel-id' --value 'WEB-7' --timeout 10000 | Out-Null
+        Set-UiValue 'panel-title' 'Write the About page, take two'
         Start-Sleep -Seconds 3
         $task = Agent show WEB-7
         if ($task.title -ne 'Write the About page, take two') { throw "title is '$($task.title)'" }
-        Click 'panel-close'
+        Invoke-Ui 'panel-close'
         Gone 'task-panel'
     }
 
     Step 'create a work item with the sheet' {
         Keys 'ctrl+n'
         Wait 'task-sheet'
-        Type 'sheet-title' 'Made by the UI test'
+        Set-UiValue 'sheet-title' 'Made by the UI test'
         Shot 'new-task-sheet' -Screen
         Keys 'ctrl+enter'
         Gone 'task-sheet'
@@ -130,17 +159,17 @@ foreach ($theme in @('light', 'dark')) {
     }
 
     Step 'agent changes show in the app' {
-        Agent add WEB 'Added by an agent' --status todo | Out-Null
-        Wait 'Added by an agent' 5000
+        $added = Agent add WEB 'Added by an agent' --status todo --top
+        Wait "card-$($added.id)" 5000
     }
 
     Step 'list layout' {
-        Click 'layout-menu'
-        Click 'List'
+        Invoke-Ui 'layout-menu'
+        Invoke-Ui 'List' --type MenuItem
         Wait 'list-layout'
         Shot 'list'
-        Click 'layout-menu'
-        Click 'Kanban'
+        Invoke-Ui 'layout-menu'
+        Invoke-Ui 'Kanban' --type MenuItem
         Wait 'board'
     }
 
@@ -161,78 +190,87 @@ foreach ($theme in @('light', 'dark')) {
         Shot 'search'
         Keys 'esc'
         Gone 'search-palette'
+        Invoke-Ui 'titlebar-search'
+        Wait 'search-field'
+        Click 'project-title'
+        Gone 'search-palette'
     }
 
     Step 'theme editor' {
         Keys 'ctrl+shift+t'
-        Wait 'theme-editor'
-        Shot 'theme-editor' -Screen
+        Wait 'theme-intensity'
+        Wait 'theme-hex'
+        Invoke-Ui 'theme-add'
+        Wait 'theme-stop-3'
+        Shot 'theme-editor'
         Keys 'esc'
-        Gone 'theme-editor'
+        Gone 'theme-intensity'
     }
 
     Step 'icon picker' {
         Keys 'ctrl+alt+i'
-        Wait 'icon-picker'
+        Invoke-Ui 'icon-tab-emoji'
+        Wait 'icon-search'
         Shot 'icon-picker' -Screen
         Keys 'esc'
-        Gone 'icon-picker'
+        Gone 'icon-search'
     }
 
     Step 'project settings' {
-        Click 'menu-project'
-        Click 'command-project-settings'
-        Wait 'project-settings'
+        Invoke-Ui 'menu-project'
+        Invoke-Ui 'command-project-settings'
+        Wait 'project-settings-name'
         Shot 'project-settings' -Screen
         Keys 'esc'
-        Gone 'project-settings'
+        Gone 'project-settings-name'
     }
 
     Step 'manage projects' {
-        Keys 'ctrl+alt+p'
+        Invoke-Ui 'menu-project'
+        Invoke-Ui 'command-manage-projects'
         Wait 'manage-projects'
         Shot 'manage-projects' -Screen
-        Keys 'esc'
+        Invoke-Ui 'Done' --type Button
         Gone 'manage-projects'
     }
 
     Step 'project list' {
         Keys 'ctrl+p'
-        Wait 'project-list'
+        Wait 'project-list-filter'
         Shot 'project-list' -Screen
         Keys 'esc'
-        Gone 'project-list'
+        Gone 'project-list-filter'
     }
 
     Step 'mark done, archive, and restore from the menus' {
         Keys 'ctrl+2'
         Wait 'board'
-        Click 'card-WEB-6'
-        Click 'menu-task'
-        Click 'command-mark-done'
+        Invoke-Ui 'card-WEB-6'
+        Invoke-Ui 'menu-task'
+        Invoke-Ui 'command-mark-done'
         Start-Sleep -Seconds 1
         if ((Agent show WEB-6).status -ne 'done') { throw 'WEB-6 is not done' }
-        Click 'card-WEB-6'
-        Click 'menu-task'
-        Click 'command-archive-task'
+        Invoke-Ui 'card-WEB-6'
+        Invoke-Ui 'menu-task'
+        Invoke-Ui 'command-archive-task'
         Gone 'card-WEB-6'
         $archived = Agent tasks WEB --archived
         if (-not (@($archived) | Where-Object { $_.id -eq 'WEB-6' })) { throw 'WEB-6 is not archived' }
-        Click 'menu-project'
-        Click 'command-archived-items'
+        Invoke-Ui 'menu-project'
+        Invoke-Ui 'command-archived-items'
         Wait 'archived-items'
         Shot 'archived-items' -Screen
-        Click 'archived-restore-WEB-6'
+        Invoke-Ui 'archived-restore-WEB-6'
         Keys 'esc'
         Gone 'archived-items'
         Wait 'card-WEB-6'
     }
 
     Step 'rename a lane' {
-        Click 'lane-menu-Review'
-        Click 'lane-rename'
+        Invoke-Ui 'lane-menu-Review'
+        Invoke-Ui 'lane-rename'
         Wait 'rename-lane-name'
-        Type 'rename-lane-name' 'QA'
+        Set-UiValue 'rename-lane-name' 'QA'
         Shot 'rename-lane' -Screen
         Keys 'enter'
         Wait 'lane-QA'
@@ -241,24 +279,28 @@ foreach ($theme in @('light', 'dark')) {
     }
 
     Step 'filter by priority' {
-        Click 'filter-menu'
+        Invoke-Ui 'filter-menu'
         Start-Sleep -Milliseconds 400
         Shot 'filter-menu' -Screen
-        Click 'Urgent'
-        Keys 'esc'
+        Invoke-Ui 'filter-priority-urgent'
         Gone 'card-WEB-5'
         Wait 'card-WEB-4'
+        Invoke-Ui 'filter-priority-low'
+        Wait 'card-WEB-4'
+        Wait 'card-WEB-6'
+        Keys 'esc'
         Shot 'board-filtered'
-        Click 'filter-menu'
-        Click 'Clear Filters'
+        Invoke-Ui 'filter-menu'
+        Invoke-Ui 'filter-clear'
         Keys 'esc'
         Wait 'card-WEB-5'
     }
 
     Step 'new module' {
-        Keys 'ctrl+alt+m'
+        Invoke-Ui 'menu-project'
+        Invoke-Ui 'command-new-module'
         Wait 'module-editor'
-        Type 'module-name' 'Accessibility'
+        Set-UiValue 'module-name' 'Accessibility'
         Shot 'module-editor' -Screen
         Keys 'enter'
         Gone 'module-editor'
@@ -268,37 +310,37 @@ foreach ($theme in @('light', 'dark')) {
 
     Step 'notes render Markdown with a working checklist' {
         Keys 'ctrl+2'
-        Click 'card-WEB-7'
+        Invoke-Ui 'card-WEB-7'
         Wait 'panel-notes'
         Shot 'notes-markdown'
-        Click 'panel-close'
+        Invoke-Ui 'panel-close'
     }
 
     Step 'export and import a file' {
         $file = $env:APP_PICK_FILE
-        Click 'menu-file'
-        Click 'command-export'
+        Invoke-Ui 'menu-file'
+        Invoke-Ui 'command-export'
         Start-Sleep -Seconds 2
         if (-not (Test-Path $file)) { throw 'export wrote no file' }
         $json = Get-Content $file -Raw | ConvertFrom-Json
         if (-not $json.version) { throw 'export has no version' }
-        Click 'menu-file'
-        Click 'command-import'
+        Invoke-Ui 'menu-file'
+        Invoke-Ui 'command-import'
         Wait 'import-question'
         Shot 'import-question' -Screen
-        Keys 'enter'
+        Invoke-Ui 'Merge' --type Button
         Wait 'import-complete'
         Shot 'import-complete' -Screen
-        Keys 'enter'
+        Invoke-Ui 'OK' --type Button
         Gone 'import-complete'
     }
 
     Step 'new project' {
         Keys 'ctrl+shift+n'
         Wait 'new-project-name'
-        Type 'new-project-name' 'Garden'
+        Set-UiValue 'new-project-name' 'Garden'
         Shot 'new-project'
-        Click 'new-project-create'
+        Invoke-Ui 'new-project-create'
         Wait 'spacebar-project-GAR'
         $projects = Agent projects
         if (-not (@($projects) | Where-Object { $_.key -eq 'GAR' })) { throw 'GAR is not in the store' }
@@ -306,25 +348,24 @@ foreach ($theme in @('light', 'dark')) {
     }
 
     Step 'settings window' {
-        Click 'menu-file'
-        Click 'command-settings'
+        Invoke-Ui 'menu-file'
+        Invoke-Ui 'command-settings'
         $script:main = $script:appId
         $script:appId = 'OpenBoard Settings'
         try {
             Wait 'settings-window' 15000
             foreach ($tab in 'general', 'appearance', 'sidebar', 'board', 'data', 'icon') {
-                Click "settings-tab-$tab"
+                Invoke-Ui "settings-tab-$tab"
                 Start-Sleep -Milliseconds 500
                 Shot "settings-$tab"
             }
-            Click 'settings-tab-general'
+            Invoke-Ui 'settings-tab-general'
         } finally {
             $script:appId = $script:main
         }
     }
 
     Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
-    Get-Process OpenBoard -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     Start-Sleep -Seconds 1
 }
 
