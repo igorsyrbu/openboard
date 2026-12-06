@@ -1,0 +1,97 @@
+/* Colors come from named colors that ui::stylesheet writes in front of this file. Classes carry an ob- prefix: desktop themes style .card, .sidebar, .title. */
+window.ob-ob { background: linear-gradient(135deg, @win_a, @win_b, @win_c); color: @page_fg; font-size: 13px; }
+window.ob-dialog-ob { background: @page_bg; color: @page_fg; font-size: 13px; }
+/* A menu takes the page's colors, not the desktop theme's: the theme can be dark while the page is light. */
+popover > contents, popover > arrow { background-color: @card_bg; color: @page_fg; }
+
+.ob-sidebar, .ob-panel { color: @sb_fg; }
+.ob-sidebar { padding: 4px 10px 8px 10px; }
+.ob-brand { font-weight: 700; font-size: 14px; }
+.ob-row { padding: 6px 10px; border-radius: 8px; }
+.ob-row:hover { background: alpha(currentColor, 0.08); }
+.ob-row.ob-sel { background: alpha(currentColor, 0.16); }
+.ob-section { font-size: 11px; font-weight: 600; opacity: 0.6; padding: 12px 10px 4px 10px; }
+.ob-dim { opacity: 0.6; }
+.ob-small { font-size: 11px; }
+
+.ob-page { background: @page_bg; color: @page_fg; border-radius: 12px; margin: 8px 8px 8px 0; }
+.ob-page.ob-full { margin-left: 8px; }
+.ob-page-head { padding: 12px 18px; border-bottom: 1px solid @border; }
+.ob-title { font-weight: 700; font-size: 16px; }
+.ob-h1 { font-weight: 700; font-size: 26px; }
+.ob-strong { font-weight: 600; }
+.ob-count { background: alpha(currentColor, 0.1); border-radius: 9px; padding: 0 7px; font-size: 11px; font-weight: 600; }
+.ob-sep { border-bottom: 1px solid @border; }
+
+.ob-lane { background: @lane_bg; border-radius: 12px; padding: 8px; }
+.ob-lane.ob-drop { background: alpha(@accent, 0.14); }
+.ob-card { background: @card_bg; border-radius: 8px; padding: 10px 12px; border: 1px solid @border; }
+.ob-card.ob-sel { border: 2px solid @accent; padding: 9px 11px; }
+.ob-card.ob-done .ob-card-title { opacity: 0.55; }
+.ob-card-title { font-weight: 600; font-size: 14px; }
+.ob-block { background: @card_bg; border-radius: 12px; padding: 16px 18px; }
+.ob-inner { background: @lane_bg; border-radius: 10px; padding: 12px 14px; }
+.ob-lrow { padding: 8px 4px; border-bottom: 1px solid @border; }
+.ob-lrow:hover, .ob-lrow.ob-sel { background: alpha(currentColor, 0.06); }
+
+.ob-chip { border: 1px solid @border; border-radius: 5px; padding: 1px 6px; font-size: 11px; font-weight: 500; min-height: 18px; }
+.ob-chip.ob-overdue { color: #ff453a; }
+
+button.ob-bare, menubutton.ob-bare > button {
+  background: none; border: none; box-shadow: none; outline-offset: -2px;
+  padding: 4px 6px; min-height: 0; min-width: 0; border-radius: 6px; color: inherit; font-weight: inherit;
+}
+button.ob-bare:hover, menubutton.ob-bare > button:hover { background: alpha(currentColor, 0.1); }
+button.ob-pill {
+  background: alpha(currentColor, 0.1); border: none; box-shadow: none;
+  border-radius: 6px; padding: 3px 10px; min-height: 0; font-weight: 500; color: inherit;
+}
+button.ob-pill:hover { background: alpha(currentColor, 0.16); }
+button.ob-pill.ob-on { background: alpha(currentColor, 0.22); }
+button.ob-primary, button.ob-primary:hover { background: @accent; color: white; }
+button.ob-menu-item { padding: 5px 10px; }
+button.ob-menu-item > label { font-weight: 400; }
+
+entry.ob-plain, textview.ob-plain, textview.ob-plain > text {
+  background: none; border: none; box-shadow: none; outline: none; color: inherit; min-height: 0; padding: 2px 0;
+}
+entry.ob-plain:focus-within { background: alpha(currentColor, 0.07); border-radius: 6px; }
+textview.ob-notes { padding: 6px; border-radius: 8px; background: alpha(currentColor, 0.05); }
+progressbar > trough, progressbar > trough > progress { min-height: 5px; border-radius: 3px; }
+progressbar > trough > progress { background: @accent; }
+progressbar > trough { background: alpha(currentColor, 0.12); }
+.ob-tile-letter { color: white; font-weight: 700; }
+
+/* The window buttons as on the Mac: three small colored dots. */
+windowcontrols.ob-lights { margin: 6px 0 0 6px; }
+windowcontrols.ob-lights > button {
+  min-width: 12px; min-height: 12px; padding: 0; margin: 0 4px; border-radius: 9999px;
+  border: none; box-shadow: none; background: alpha(currentColor, 0.25);
+}
+windowcontrols.ob-lights > button > image { -gtk-icon-size: 8px; opacity: 0; color: black; }
+windowcontrols.ob-lights:hover > button > image { opacity: 0.6; }
+windowcontrols.ob-lights > button.close { background: #ff5f57; }
+windowcontrols.ob-lights > button.minimize { background: #febc2e; }
+windowcontrols.ob-lights > button.maximize { background: #28c840; }
+
+/* Keyboard focus on rows and cards, compact cards, and a menu button whose menu is in effect. */
+.ob-row:focus-visible, .ob-card:focus-visible, .ob-lrow:focus-visible, .ob-inner:focus-visible {
+  outline: 2px solid @accent; outline-offset: -2px;
+}
+.ob-dense .ob-card { padding: 6px 8px; }
+.ob-dense .ob-card.ob-sel { padding: 5px 7px; }
+menubutton.ob-bare.ob-on > button { color: @accent; }
+
+/* Fields and menus in dialogs, menus, and the panel take their colors from the text around them, so
+   they read the same whatever the desktop theme: it can be dark while the app is set to light. */
+.ob-dialog-ob entry, .ob-panel entry:not(.ob-plain),
+.ob-dialog-ob dropdown > button, .ob-panel dropdown > button, popover dropdown > button,
+.ob-dialog-ob menubutton > button {
+  background: alpha(currentColor, 0.08); color: inherit; border: 1px solid @border; box-shadow: none;
+}
+popover listview, popover listview > row { background: none; color: inherit; }
+popover label { color: inherit; }
+popover listview > row:hover, popover listview > row:selected { background: alpha(currentColor, 0.1); }
+checkbutton > check:not(:checked) { background: alpha(currentColor, 0.1); border: 1px solid @border; box-shadow: none; }
+.ob-dialog-ob textview > text { background: none; color: inherit; }
+.ob-dialog-ob textview { background: alpha(currentColor, 0.08); color: inherit; border: 1px solid @border; }

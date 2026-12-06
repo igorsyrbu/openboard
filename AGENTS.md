@@ -62,7 +62,8 @@ can undo in the app.
 
 ## Where the data is
 
-`~/Library/Application Support/OpenBoard/OpenBoard.sqlite`. Pass `--store <path>` or set
+`~/Library/Application Support/OpenBoard/OpenBoard.sqlite` on a Mac, `~/.local/share/OpenBoard/OpenBoard.sqlite`
+on Linux. Pass `--store <path>` or set
 `OPENBOARD_STORE` to use another file, for example a copy in `/tmp` for trying things out.
 
 <!-- The app's built-in guide (`openboard help`, the MCP server's instructions) ends above this line. -->
@@ -86,6 +87,12 @@ Rust core plus a SwiftUI app, local SQLite data, no server, no Xcode project.
   - App icons: 10 drawn styles in black and white, each in a Light look (white tile) and a Dark look (black tile), in `AppIconArt.swift` (shared with `tools/make_icon.swift`, so SwiftUI only, no SF Symbols: their license bars icon use). Settings › Icon picks style and look; the look is the user's choice and doesn't follow the system's dark mode. `DockIcon.swift` shows the choice in the Dock. `build.sh` bakes the choice (or `APP_ICON=<style>`, `APP_ICON_LOOK=light|dark`) into the `.icns`.
   - Settings: keys, defaults, and option enums in `Settings.swift`; the window in `SettingsView.swift`; per-project name, key, icon, color, and labels in `ProjectSettingsView.swift`. Views read settings with `@AppStorage`; the model reads `model.defaults`. Test runs use their own cleared defaults suite.
   - Design: task ids like `WEB-12`, type icons, colored state icons, signal-bar priorities, bordered property chips, Filters and Display menus, cycles and modules. Keep it lean: no members, views, pages, or analytics dashboards.
+- `linux/` the Linux app, crate `openboard-linux`: GTK 4 through `gtk4-rs`, no libadwaita, on the same core by path. One executable, `openboard`: the window without arguments, the agent command with them.
+  - `main.rs` holds `State` and `App`. There is no widget state to keep in step: `App::refresh` reloads from the store and rebuilds sidebar, page, and task panel on the next idle (a board is a few hundred widgets). Scroll positions survive through named `Adjustment`s (`App::adjustment`); the task panel is rebuilt only when what it shows changes (`panel::Key`), so typing and focus survive, and its fields save by reading the task at that moment (`App::edit_task`), never a copy from when the widget was built.
+  - `ui.rs`: widget builders, the icons (drawn with Cairo on a 16 by 16 grid in the text color: no icon theme, no image files), colors, dates, and `stylesheet`, which mixes each project's theme into opaque named colors in front of `style.css`. CSS classes carry an `ob-` prefix because desktop themes style `.card`, `.sidebar`, and `.title`; the provider sits above the user's `gtk.css` for the same reason.
+  - `pages.rs` Home, Overview, Kanban, List, Modules, Labels, archived items. `panel.rs` the task panel. `dialogs.rs` prompts, the work item and project forms, Settings, Ctrl K, export, import. `sidebar.rs`.
+  - It draws with Cairo unless `GSK_RENDERER` is set (the numbers are in the README and beside the line in `main`). Below 1100 px wide (`State::compact`, half a screen when tiled) the sidebar gives way to an open task panel and Home stacks.
+  - Check: `cd linux && cargo test && cargo clippy --all-targets`, then look at the window in light and dark with `OPENBOARD_STORE` on a copy in `/tmp`. `linux/install.sh` builds and installs for the user.
 - `samples/sample-data.json` is an export file with test data (5 projects, cycles, modules, labels). A Rust test imports it, so keep it in step with the export format.
 - Lanes: every project has one Backlog lane plus board lanes typed To Do, In Progress, or Done. A task's status is always its lane's type; Rust keeps them in sync.
 - `site/` the website: one landing page (`index.html`, `styles.css`, `main.js`, and `theme.js`, a working copy of the theme editor that recolors a small window), plain HTML/CSS/JS with no build step, showing the app's light look. `site/shared/` holds `facts.js` (the numbers and links), `clips/` (videos), `shots/`, and `icons/`. Downloads link to `releases/latest/download/OpenBoard.dmg`.

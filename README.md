@@ -68,6 +68,37 @@ Updates will install themselves in a later release. Until then, download the new
 [Releases](https://github.com/igorsyrbu/openboard/releases) and replace the app; your data stays
 where it is.
 
+## Linux
+
+The same Rust core with a GTK 4 window, in `linux/`. Ubuntu 24.04 or later (GTK 4.12 or later).
+
+```bash
+sudo apt install build-essential libgtk-4-dev   # and Rust: https://rustup.rs
+git clone https://github.com/igorsyrbu/openboard
+cd openboard
+linux/install.sh
+```
+
+That installs `~/.local/bin/openboard`, a desktop entry, and the icon. `openboard` alone opens the
+app; with arguments it is the agent command (`openboard projects`, `openboard mcp`). The data is
+`~/.local/share/OpenBoard/OpenBoard.sqlite`, with a daily JSON backup in `Backups` beside it.
+
+| The whole app | CPU when idle | Memory when idle | Video memory |
+| --- | --- | --- | --- |
+| 2.2 MB | 0.1% | 69 MB (31 MB of its own) | 0 |
+
+Measured on Ubuntu with an RTX 5060 and the sample data, 20 seconds after launch with a board open.
+It draws on the CPU by default: the GPU renderer cost 206 MB, 46 MB of video memory, and five times
+the idle CPU for the same flat window. `GSK_RENDERER=gl openboard` switches it back.
+
+Shortcuts use Ctrl where the Mac uses ⌘: Ctrl K search and commands, Ctrl N new work item,
+Ctrl Shift N new project, Ctrl 0 Home, Ctrl S sidebar, Ctrl ] and Ctrl [ move the selected item a
+lane, Ctrl Return marks it done, Alt 1 to 9 switch projects, Ctrl , Settings.
+
+Notes are Markdown, formatted as you type; the line with the caret shows its marks. A sideways
+swipe on the sidebar goes to the next project. Right-click a project or a pin to move it. The app
+icon is chosen in Settings.
+
 ## Build from source
 
 Requirements: macOS 15 or later, the Xcode Command Line Tools (`xcode-select --install`), and
