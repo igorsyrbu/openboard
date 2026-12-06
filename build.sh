@@ -115,7 +115,7 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$bin" "$app/Contents/MacOS/$name"
 # Symbols are only for debugging; nothing looks them up at run time. Dropping them halves the app.
-[[ $config == release ]] && strip "$app/Contents/MacOS/$name"
+[[ $config == release ]] && /usr/bin/strip "$app/Contents/MacOS/$name"
 cp "$icon" "$app/Contents/Resources/AppIcon.icns"
 # The command agents use (`openboard help`): a link to the app's own executable, which runs the
 # command when started under that name (Entry.swift), so the core ships once. Helpers/, not MacOS/:
