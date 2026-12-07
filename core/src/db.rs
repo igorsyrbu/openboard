@@ -1,6 +1,6 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
 
 use crate::error::CoreError;
 use crate::model::{
@@ -37,6 +37,15 @@ const TASK_COLUMNS: &str = "t.id, t.project_id, t.lane_id, t.title, t.notes, t.s
      t.sort_order, t.created_at, t.completed_at, t.number, \
      (SELECT group_concat(tl.label_id, ',') FROM task_label tl WHERE tl.task_id = t.id), \
      t.kind, t.cycle_id, t.module_id, t.archived_at";
+
+/// Starts a write transaction that takes the write lock before its first statement. The app and the
+/// `openboard` command open the same file, so two writes can overlap. A deferred transaction that
+/// reads before it writes holds a snapshot, and if the other connection commits in between, the write
+/// fails with SQLITE_BUSY_SNAPSHOT at once: `busy_timeout` does not cover it, and the user sees an
+/// error they cannot act on. Taking the lock up front turns that into a plain wait for `busy_timeout`.
+pub(crate) fn write_tx(connection: &mut Connection) -> Result<Transaction<'_>, CoreError> {
+    Ok(connection.transaction_with_behavior(TransactionBehavior::Immediate)?)
+}
 
 pub(crate) fn prepare(conn: &Connection) -> Result<(), CoreError> {
     // The app and the `openboard` command can write at once; wait for the other instead of failing.

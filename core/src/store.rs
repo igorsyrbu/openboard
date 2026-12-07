@@ -49,7 +49,7 @@ impl ProjectStore {
         let name = required_text(&draft.name, "Project name")?;
         let theme_colors = normalized_theme_colors(&draft.theme_colors)?;
         let mut connection = self.connection();
-        let transaction = connection.transaction()?;
+        let transaction = db::write_tx(&mut connection)?;
         let id = db::new_id();
         let key = if draft.key.trim().is_empty() {
             db::unique_key(&transaction, &suggested_key(&name), &id)?
@@ -142,7 +142,7 @@ impl ProjectStore {
         active.insert((index as usize).min(active.len()), project);
         let order: Vec<String> = active.into_iter().chain(archived).map(|project| project.id).collect();
 
-        let transaction = connection.transaction()?;
+        let transaction = db::write_tx(&mut connection)?;
         db::set_project_order(&transaction, &order)?;
         let projects = db::projects(&transaction, false)?;
         transaction.commit()?;
@@ -196,7 +196,7 @@ impl ProjectStore {
                 return Err(CoreError::invalid("A task can only use labels from its own project."));
             }
         }
-        let transaction = connection.transaction()?;
+        let transaction = db::write_tx(&mut connection)?;
         db::set_task_labels(&transaction, &task_id, &label_ids)?;
         let updated = db::task(&transaction, &task_id)?;
         let names = |ids: &[String]| -> Result<String, CoreError> {
@@ -254,7 +254,7 @@ impl ProjectStore {
         let lane = Lane { id: db::new_id(), project_id, name, status, sort_order: 0 };
         order.insert(position, lane.id.clone());
 
-        let transaction = connection.transaction()?;
+        let transaction = db::write_tx(&mut connection)?;
         db::upsert_lane(&transaction, &lane)?;
         db::set_lane_order(&transaction, &order)?;
         let created = db::lane(&transaction, &lane.id)?;
@@ -280,7 +280,7 @@ impl ProjectStore {
             ));
         }
         let lane = Lane { status, ..lane };
-        let transaction = connection.transaction()?;
+        let transaction = db::write_tx(&mut connection)?;
         db::upsert_lane(&transaction, &lane)?;
         for task_id in db::task_ids_in_lane(&transaction, &lane.id)? {
             let task = db::task(&transaction, &task_id)?.with_status(status);
@@ -304,7 +304,7 @@ impl ProjectStore {
         board.insert((index as usize).min(board.len()), id);
         let order: Vec<String> = backlog.into_iter().map(|lane| lane.id).chain(board).collect();
 
-        let transaction = connection.transaction()?;
+        let transaction = db::write_tx(&mut connection)?;
         db::set_lane_order(&transaction, &order)?;
         let lanes = db::lanes(&transaction, &lane.project_id)?;
         transaction.commit()?;
@@ -326,7 +326,7 @@ impl ProjectStore {
         let order: Vec<String> =
             db::task_ids_in_lane(&connection, &target.id)?.into_iter().chain(moving.clone()).collect();
 
-        let transaction = connection.transaction()?;
+        let transaction = db::write_tx(&mut connection)?;
         for task_id in &moving {
             let task = db::task(&transaction, task_id)?;
             let moved = TaskItem { lane_id: target.id.clone(), ..task }.with_status(target.status);
@@ -351,7 +351,7 @@ impl ProjectStore {
         let lane = db::lane(&connection, &lane_id)?;
         let mut order = db::task_ids_in_lane(&connection, &lane.id)?;
 
-        let transaction = connection.transaction()?;
+        let transaction = db::write_tx(&mut connection)?;
         let task = TaskItem {
             id: db::new_id(),
             number: db::take_task_number(&transaction, &lane.project_id)?,
@@ -524,7 +524,7 @@ impl ProjectStore {
     /// Puts the task at `index` in `lane_id` (counted without the task itself); its status follows the lane.
     pub fn move_task(&self, id: String, lane_id: String, index: u32) -> Result<TaskItem, CoreError> {
         let mut connection = self.connection();
-        let transaction = connection.transaction()?;
+        let transaction = db::write_tx(&mut connection)?;
         let moved = move_task(&transaction, &id, &lane_id, index)?;
         transaction.commit()?;
         Ok(moved)
@@ -539,7 +539,7 @@ impl ProjectStore {
         }
         let lane = db::first_lane_with_status(&connection, &task.project_id, status)?
             .ok_or_else(|| CoreError::invalid(format!("This project has no {} lane.", status.label())))?;
-        let transaction = connection.transaction()?;
+        let transaction = db::write_tx(&mut connection)?;
         let moved = move_task(&transaction, &id, &lane.id, 0)?;
         transaction.commit()?;
         Ok(moved)
@@ -561,7 +561,7 @@ impl ProjectStore {
     /// Pins a task, cycle, or module to the end of its project's pins. Pinning twice keeps one pin.
     pub fn pin_item(&self, kind: PinKind, item_id: String) -> Result<Pin, CoreError> {
         let mut connection = self.connection();
-        let transaction = connection.transaction()?;
+        let transaction = db::write_tx(&mut connection)?;
         if let Some(pin) = db::pin_for_item(&transaction, kind, &item_id)? {
             return Ok(pin);
         }
@@ -582,7 +582,7 @@ impl ProjectStore {
     /// Moves a pin to `index` among its project's pins and returns them in the new order.
     pub fn move_pin(&self, id: String, index: u32) -> Result<Vec<Pin>, CoreError> {
         let mut connection = self.connection();
-        let transaction = connection.transaction()?;
+        let transaction = db::write_tx(&mut connection)?;
         let all = db::pins(&transaction, None)?;
         let pin = all.iter().find(|pin| pin.id == id).cloned().ok_or_else(|| CoreError::not_found(&id))?;
         let mut order: Vec<String> = all
@@ -601,7 +601,7 @@ impl ProjectStore {
     /// stays and notes the archive.
     pub fn archive_task(&self, id: String) -> Result<TaskItem, CoreError> {
         let mut connection = self.connection();
-        let transaction = connection.transaction()?;
+        let transaction = db::write_tx(&mut connection)?;
         let task = db::task(&transaction, &id)?;
         if task.archived_at.is_some() {
             return Ok(task);
@@ -617,7 +617,7 @@ impl ProjectStore {
     /// Puts an archived task back on the board, in the lane it left.
     pub fn restore_task(&self, id: String) -> Result<TaskItem, CoreError> {
         let mut connection = self.connection();
-        let transaction = connection.transaction()?;
+        let transaction = db::write_tx(&mut connection)?;
         let task = db::task(&transaction, &id)?;
         if task.archived_at.is_none() {
             return Ok(task);
@@ -1515,5 +1515,85 @@ mod tests {
         assert_eq!(titles(store.tasks(project.id.clone()).unwrap()), ["Old idea", "Keep"]);
         let fields: Vec<String> = store.task_history(task.id.clone()).unwrap().into_iter().map(|c| c.field).collect();
         assert_eq!(&fields[..2], ["restored", "archived"]);
+    }
+
+    /// A store file of its own, so a test can open it twice the way the app and the command do.
+    fn temp_path(test: &str) -> String {
+        let dir = std::env::temp_dir().join(format!("openboard-{test}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join(format!("{}.sqlite", uuid::Uuid::new_v4())).to_string_lossy().into_owned()
+    }
+
+    fn other_connection(path: &str) -> Connection {
+        let connection = Connection::open(path).unwrap();
+        db::prepare(&connection).unwrap();
+        connection
+    }
+
+    const INSERT_PROJECT: &str =
+        "INSERT INTO project (id, name, sort_order, created_at) VALUES ('other', 'Other', 0, 0)";
+
+    #[test]
+    fn a_write_takes_the_lock_before_its_first_statement() {
+        // What `write_tx` is for: the other connection waits instead of finding a stale snapshot.
+        let path = temp_path("write-tx-lock");
+        let mut writer = other_connection(&path);
+        let impatient = other_connection(&path);
+        impatient.busy_timeout(std::time::Duration::from_millis(20)).unwrap();
+
+        // Deferred (the old default) never reaches the assert below: it takes no lock up front, so
+        // the second connection writes straight through and this returns Ok.
+        let transaction = db::write_tx(&mut writer).unwrap();
+        let blocked = impatient.execute(INSERT_PROJECT, []);
+        assert!(
+            matches!(&blocked, Err(rusqlite::Error::SqliteFailure(error, _)) if error.code == rusqlite::ErrorCode::DatabaseBusy),
+            "expected the second connection to wait, got {blocked:?}"
+        );
+        transaction.commit().unwrap();
+        impatient.execute(INSERT_PROJECT, []).unwrap();
+    }
+
+    #[test]
+    fn a_write_waits_for_the_other_writer_instead_of_failing() {
+        // The app and the `openboard` command saving at nearly the same moment: no error reaches
+        // either, and both changes land.
+        let path = temp_path("write-tx-wait");
+        let store = ProjectStore::open(path.clone()).unwrap();
+        let project = store.create_project("Website".into()).unwrap();
+        let todo = lane(&store, &project, TaskStatus::Todo);
+        let mut holder = other_connection(&path);
+        let transaction = db::write_tx(&mut holder).unwrap();
+
+        let writing = {
+            let store = store.clone();
+            let lane_id = todo.id.clone();
+            std::thread::spawn(move || store.create_task(lane_id, "From the command".into(), false))
+        };
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        transaction.commit().unwrap();
+
+        let task = writing.join().unwrap().unwrap();
+        assert_eq!(task.title, "From the command");
+        assert_eq!(titles_in(&store, &todo), ["From the command"]);
+    }
+
+    #[test]
+    fn a_write_goes_through_while_another_connection_reads() {
+        // A reader holding a snapshot (a second window, a backup, a mirror of the board) must not
+        // block or break a save.
+        let path = temp_path("write-tx-reader");
+        let store = ProjectStore::open(path.clone()).unwrap();
+        let project = store.create_project("Website".into()).unwrap();
+        let todo = lane(&store, &project, TaskStatus::Todo);
+
+        let reader = other_connection(&path);
+        reader.execute_batch("BEGIN").unwrap();
+        let before: i64 = reader.query_row("SELECT COUNT(*) FROM task", [], |row| row.get(0)).unwrap();
+        assert_eq!(before, 0);
+
+        let task = store.create_task(todo.id.clone(), "Saved while reading".into(), false).unwrap();
+        assert_eq!(task.number, 1);
+        reader.execute_batch("COMMIT").unwrap();
+        assert_eq!(titles_in(&store, &todo), ["Saved while reading"]);
     }
 }
