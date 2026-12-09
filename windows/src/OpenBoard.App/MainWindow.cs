@@ -538,6 +538,12 @@ public sealed class MainWindow : Window
         settingsWindow.Activate();
     }
 
+    public void OpenSettings(SettingsTab tab, string? settingId = null)
+    {
+        OpenSettings();
+        settingsWindow?.Reveal(tab, settingId);
+    }
+
     public void ShowAbout() => _ = presenter.Alert("About OpenBoard",
         $"Version {typeof(MainWindow).Assembly.GetName().Version?.ToString(3)}\n\nA local project manager. Your data stays in\n{Model.StorePath}");
 

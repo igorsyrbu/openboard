@@ -11,9 +11,9 @@ namespace OpenBoard.App;
 
 public sealed class SearchPalette
 {
-    private enum Section { Projects, Tasks, Modules, Actions }
+    private enum Section { Projects, Tasks, Modules, Actions, Settings }
 
-    private sealed record Item(string Id, Section Section, Project? Project = null, TaskItem? Task = null, Module? Module = null, PaletteCommand? Command = null);
+    private sealed record Item(string Id, Section Section, Project? Project = null, TaskItem? Task = null, Module? Module = null, PaletteCommand? Command = null, SettingEntry? Setting = null);
 
     private readonly MainWindow shell;
     private readonly Button titleBarButton;
@@ -185,6 +185,10 @@ public sealed class SearchPalette
             ? commands.Where(command => command.Id is "new-task" or "new-project").ToList()
             : commands.Where(command => command.Matches(words)).Take(8).ToList();
         items.AddRange(matching.Select(command => new Item("a-" + command.Id, Section.Actions, Command: command)));
+        if (query.Length > 0)
+        {
+            items.AddRange(SettingEntry.Matching(query).Take(6).Select(entry => new Item("s-" + entry.Id, Section.Settings, Setting: entry)));
+        }
         actionsFirst = words.Length > 0 && matching.Any(command =>
             command.Title.ToLowerInvariant().Split(' ').FirstOrDefault()?.StartsWith(words[0], StringComparison.Ordinal) == true);
         results = items.OrderBy(item => Order(item.Section)).ToList();
@@ -214,7 +218,8 @@ public sealed class SearchPalette
                     Section.Projects => "Projects",
                     Section.Tasks => "Work items",
                     Section.Modules => "Modules",
-                    _ => "Actions",
+                    Section.Actions => "Actions",
+                    _ => "Settings",
                 };
                 list.Children.Add(Ui.Text(title, 12, FontWeights.SemiBold, Ui.TextSecondary).Margin(10, 8, 0, 2));
             }
@@ -244,6 +249,10 @@ public sealed class SearchPalette
                 Ui.Icon(command.Glyph, 14, Ui.TextSecondary).Width(18).Margin(0, 0, 10, 0),
                 Ui.Text(command.Title, 14),
                 command.Shortcut is { } shortcut ? Ui.Text(shortcut, 12, null, Ui.TextSecondary) : null),
+            { Setting: { } setting } => Ui.Columns("auto,*,auto",
+                Ui.Icon(SettingEntry.PaneGlyph(setting.Pane), 14, Ui.TextSecondary).Width(18).Margin(0, 0, 10, 0),
+                Ui.Text(setting.Title, 14),
+                setting.IsPane ? null : Ui.Text(setting.Location, 12, null, Ui.TextSecondary)),
             _ => new Grid(),
         };
         var row = new Button
@@ -309,6 +318,9 @@ public sealed class SearchPalette
                 break;
             case { Command: { } command }:
                 command.Run(Model);
+                break;
+            case { Setting: { } setting }:
+                shell.OpenSettings(setting.Pane, setting.IsPane ? null : setting.Id);
                 break;
         }
     }
