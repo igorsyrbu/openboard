@@ -1,7 +1,10 @@
 using System.Globalization;
+using System.Numerics;
+using Microsoft.UI.Composition;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using OpenBoard.Core;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.System;
@@ -13,10 +16,20 @@ public sealed class TaskPanel
     private static readonly TimeSpan TypingPause = TimeSpan.FromSeconds(2);
 
     private readonly MainWindow shell;
-    private readonly Grid root = new() { Padding = new Thickness(12, 12, 12, 0) };
-    private readonly SelectorBar tabs = new();
-    private readonly SelectorBarItem detailsTab = new() { Text = "Details" };
-    private readonly SelectorBarItem historyTab = new() { Text = "History" };
+    public const double PanelWidth = 330;
+    private static readonly Brush TabInk = Ui.Solid(Ui.Argb(0xE4, 0, 0, 0));
+
+    private readonly Grid root = new() { Padding = new Thickness(12, 12, 12, 0), Background = Ui.Transparent };
+    private readonly Grid tabGrid = new();
+    private readonly Border tabThumb = new()
+    {
+        HorizontalAlignment = HorizontalAlignment.Stretch,
+        VerticalAlignment = VerticalAlignment.Stretch,
+        CornerRadius = new CornerRadius(12),
+        IsHitTestVisible = false,
+    };
+    private readonly TextBlock detailsLabel = Ui.Text("Details", 14, FontWeights.SemiBold);
+    private readonly TextBlock historyLabel = Ui.Text("History", 14, FontWeights.Medium);
     private readonly ScrollViewer detailsScroll = new() { HorizontalScrollMode = ScrollMode.Disabled };
     private readonly ScrollViewer historyScroll = new() { HorizontalScrollMode = ScrollMode.Disabled };
     private readonly TextBlock breadcrumb = Ui.Caption("");
@@ -33,6 +46,8 @@ public sealed class TaskPanel
     private readonly Button saveNotes;
     private readonly MarkdownEditor notes;
     private readonly StackPanel dates = new() { Spacing = 4 };
+    private readonly List<(FontIcon Icon, TextBlock Label)> propertyLabels = new();
+    private readonly TextBlock notesLabel = Ui.BodyStrong("Notes");
     private readonly DispatcherTimer pause = new() { Interval = TypingPause };
     private string? taskId;
     private string loadedTitle = "";
@@ -52,16 +67,7 @@ public sealed class TaskPanel
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
-        tabs.Items.Add(detailsTab);
-        tabs.Items.Add(historyTab);
-        tabs.SelectedItem = detailsTab;
-        detailsTab.Id("panel-tab-details");
-        historyTab.Id("panel-tab-history");
-        tabs.SelectionChanged += (_, _) =>
-        {
-            showsHistory = tabs.SelectedItem == historyTab;
-            ShowTab();
-        };
+        var tabs = BuildTabs();
         var expand = Ui.IconButton("", "Open in a larger window (Ctrl+O)", () =>
         {
             if (Model.SelectedTask is { } task) Model.OpenInSheet(task);
@@ -148,7 +154,7 @@ public sealed class TaskPanel
             Property("Due date", "", Ui.Columns("*,auto", due, clearDue)),
             Property("Module", "", module));
         var notesGroup = Ui.Column(6,
-            Ui.Columns("*,auto", Ui.BodyStrong("Notes"), saveNotes),
+            Ui.Columns("*,auto", notesLabel, saveNotes),
             notes.Element);
         var details = Ui.Column(10, Group(head), Group(properties), Group(notesGroup), Group(dates));
         details.Padding = new Thickness(0, 10, 0, 16);
@@ -181,13 +187,61 @@ public sealed class TaskPanel
         Child = content,
         Padding = new Thickness(12),
         CornerRadius = new CornerRadius(8),
-        Background = Ui.CardBackground,
+        Background = Ui.GroupFill,
         BorderBrush = Ui.CardStroke,
         BorderThickness = new Thickness(1),
     };
 
-    private static FrameworkElement Property(string name, string glyph, FrameworkElement control) =>
-        Ui.Columns("96,*", Ui.Row(8, Ui.Icon(glyph, 13, Ui.TextSecondary), Ui.Text(name, 13, null, Ui.TextSecondary)), control);
+    private FrameworkElement Property(string name, string glyph, FrameworkElement control)
+    {
+        var icon = Ui.Icon(glyph, 13, Ui.TextSecondary);
+        var label = Ui.Text(name, 13, null, Ui.TextSecondary);
+        propertyLabels.Add((icon, label));
+        return Ui.Columns("96,*", Ui.Row(8, icon, label), control);
+    }
+
+    private void ApplyLabelTheme()
+    {
+        var brush = Ui.IsDark ? Ui.TextPrimary : Ui.TextSecondary;
+        foreach (var (icon, label) in propertyLabels)
+        {
+            icon.Foreground = brush;
+            label.Foreground = brush;
+        }
+        notesLabel.Foreground = Ui.TextPrimary;
+    }
+
+    /// <summary>
+    /// Combo rows build their own text brushes. Those stay at the color from when the row was
+    /// created, so a dark window still showed black values. Repaint them with the theme each time.
+    /// </summary>
+    private void TintChoices()
+    {
+        var brush = Ui.TextPrimary;
+        foreach (var box in new[] { status, kind, priority, module })
+        {
+            box.Foreground = brush;
+            foreach (var item in box.Items.OfType<ComboBoxItem>())
+            {
+                item.Foreground = brush;
+                TintText(item.Content, brush);
+            }
+        }
+        due.Foreground = brush;
+    }
+
+    private static void TintText(object? node, Brush brush)
+    {
+        switch (node)
+        {
+            case TextBlock text:
+                text.Foreground = brush;
+                break;
+            case Panel panel:
+                foreach (var child in panel.Children) TintText(child, brush);
+                break;
+        }
+    }
 
     private void PopulateStaticChoices()
     {
@@ -196,6 +250,85 @@ public sealed class TaskPanel
         priority.Items.Clear();
         foreach (var value in Names.Priorities) priority.Items.Add(new ComboBoxItem { Content = Ui.Row(8, Parts.PriorityIcon(value), Ui.Text(value.Title())), Tag = value });
         renderedDark = Ui.IsDark;
+    }
+
+    private FrameworkElement BuildTabs()
+    {
+        tabGrid.ColumnDefinitions.Add(new ColumnDefinition());
+        tabGrid.ColumnDefinitions.Add(new ColumnDefinition());
+        tabGrid.Children.Add(tabThumb);
+        var details = TabButton(detailsLabel, () => SelectTab(false)).Id("panel-tab-details");
+        var history = TabButton(historyLabel, () => SelectTab(true)).Id("panel-tab-history");
+        Grid.SetColumn(details, 0);
+        Grid.SetColumn(history, 1);
+        tabGrid.Children.Add(details);
+        tabGrid.Children.Add(history);
+        tabGrid.SizeChanged += (_, _) => PlaceThumb(false);
+        SelectTab(false, animate: false);
+        return new Border
+        {
+            Child = tabGrid,
+            Background = Ui.Solid(Ui.Argb(0xD0, 0xFF, 0xFF, 0xFF)),
+            BorderBrush = Ui.Solid(Ui.Argb(0x55, 0xFF, 0xFF, 0xFF)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(16),
+            Padding = new Thickness(2),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 8, 0),
+        };
+    }
+
+    private static Button TabButton(TextBlock label, Action select)
+    {
+        var button = new Button
+        {
+            Content = label,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Stretch,
+            Padding = new Thickness(8, 4, 8, 4),
+            MinWidth = 0,
+            MinHeight = 0,
+            Background = Ui.Transparent,
+            BorderBrush = Ui.Transparent,
+            BorderThickness = new Thickness(0),
+        };
+        button.Resources["ButtonBackground"] = Ui.Transparent;
+        button.Resources["ButtonBackgroundPointerOver"] = Ui.Solid(Ui.Argb(0x14, 0, 0, 0));
+        button.Resources["ButtonBackgroundPressed"] = Ui.Solid(Ui.Argb(0x22, 0, 0, 0));
+        button.Resources["ButtonBorderBrush"] = Ui.Transparent;
+        button.Resources["ButtonBorderBrushPointerOver"] = Ui.Transparent;
+        button.Resources["ButtonBorderBrushPressed"] = Ui.Transparent;
+        button.Click += (_, _) => select();
+        return button;
+    }
+
+    private void SelectTab(bool history, bool animate = true)
+    {
+        showsHistory = history;
+        var onAccent = Application.Current.Resources["AccentButtonForeground"] is Brush brush ? brush : Ui.Solid(Microsoft.UI.Colors.White);
+        detailsLabel.Foreground = history ? TabInk : onAccent;
+        detailsLabel.FontWeight = history ? FontWeights.Medium : FontWeights.SemiBold;
+        historyLabel.Foreground = history ? onAccent : TabInk;
+        historyLabel.FontWeight = history ? FontWeights.SemiBold : FontWeights.Medium;
+        tabThumb.Background = Ui.Accent;
+        PlaceThumb(animate);
+        ShowTab();
+    }
+
+    private void PlaceThumb(bool animate)
+    {
+        var target = showsHistory ? (float)(tabGrid.ActualWidth / 2) : 0;
+        var from = tabThumb.Translation;
+        tabThumb.Translation = new Vector3(target, 0, 0);
+        if (!animate || !Motion.Enabled || tabGrid.ActualWidth <= 0 || Math.Abs(from.X - target) < 0.5) return;
+        var compositor = CompositionTarget.GetCompositorForCurrentThread();
+        var slide = compositor.CreateVector3KeyFrameAnimation();
+        slide.InsertKeyFrame(0, from);
+        slide.InsertKeyFrame(1, tabThumb.Translation, compositor.CreateCubicBezierEasingFunction(new Vector2(0.2f, 0.85f), new Vector2(0.2f, 1)));
+        slide.Duration = TimeSpan.FromMilliseconds(220);
+        slide.Target = "Translation";
+        tabThumb.StartAnimation(slide);
     }
 
     private void ShowTab()
@@ -211,11 +344,11 @@ public sealed class TaskPanel
         if (!Model.ShowsInspector || Model.SelectedTask is not { } task)
         {
             if (taskId is not null) SaveText();
-            root.Visibility = Visibility.Collapsed;
             taskId = null;
             return;
         }
         root.Visibility = Visibility.Visible;
+        tabThumb.Background = Ui.Accent;
         var isNew = task.Id != taskId;
         if (isNew && taskId is not null) SaveText();
         taskId = task.Id;
@@ -226,9 +359,11 @@ public sealed class TaskPanel
             if (themeChanged) PopulateStaticChoices();
             foreach (var group in ((StackPanel)detailsScroll.Content).Children.OfType<Border>())
             {
-                group.Background = Ui.CardBackground;
+                group.Background = Ui.GroupFill;
                 group.BorderBrush = Ui.CardStroke;
             }
+            ApplyLabelTheme();
+            TintChoices();
             breadcrumb.Text = Model.ProjectOf(task)?.Name ?? "";
             breadcrumb.Foreground = Ui.TextSecondary;
             identifier.Text = Model.Identifier(task);

@@ -174,7 +174,7 @@ public sealed class BoardView
         {
             Width = width,
             CornerRadius = new CornerRadius(8),
-            Background = Ui.SubtleSecondary,
+            Background = Ui.LaneFill,
             BorderBrush = Ui.CardStroke,
             BorderThickness = new Thickness(1),
             Child = Ui.Rows("auto,*", LaneHeader(lane, tasks.Count), laneScroll),
@@ -353,6 +353,11 @@ public sealed class BoardView
         }
         if (showsPriority || showsDue || showsLabels || showsModule)
         {
+            if (density == CardDensity.Comfortable && column.Children.Count > 0 && column.Children[column.Children.Count - 1] is FrameworkElement titleRow)
+            {
+                var extra = 20 - density.Spacing();
+                titleRow.Margin = new Thickness(titleRow.Margin.Left, titleRow.Margin.Top, titleRow.Margin.Right, titleRow.Margin.Bottom + extra);
+            }
             var chips = new FlowPanel { Spacing = 4 };
             if (showsPriority) chips.Children.Add(Parts.Chip(Parts.PriorityIcon(task.Priority, 11), task.Priority.Title()));
             if (showsLabels)
@@ -377,7 +382,7 @@ public sealed class BoardView
             Children = { column },
             Padding = new Thickness(density.Padding()),
             CornerRadius = new CornerRadius(6),
-            Background = style == CardStyle.Solid ? Ui.SolidLayer : Ui.CardBackground,
+            Background = style == CardStyle.Solid ? Ui.SolidLayer : Ui.BoardCard,
             BorderBrush = selected ? Ui.Accent : Ui.CardStroke,
             BorderThickness = new Thickness(selected ? 2 : 1),
             Tag = task.Id,

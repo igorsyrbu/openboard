@@ -23,14 +23,55 @@ public static class Ui
     public static Brush TextSecondary => Solid(IsDark ? Argb(0xC5, 0xFF, 0xFF, 0xFF) : Argb(0x9E, 0, 0, 0));
     public static Brush TextTertiary => Solid(IsDark ? Argb(0x87, 0xFF, 0xFF, 0xFF) : Argb(0x72, 0, 0, 0));
     public static Brush CardBackground => Solid(IsDark ? Argb(0x0D, 0xFF, 0xFF, 0xFF) : Argb(0xB3, 0xFF, 0xFF, 0xFF));
+    /// <summary>Home, overview, and inspector groups. Light is the Mac grey. Dark is the same charcoal as the Mac cards, a step above the page.</summary>
+    public static Brush GroupFill => Solid(IsDark ? Argb(0xFF, 0x32, 0x30, 0x38) : Argb(0xFF, 0xEF, 0xEA, 0xF3));
+    /// <summary>Kanban cards. Light is white; dark is the near-black Mac card, darker than the page.</summary>
+    public static Brush BoardCard => Solid(IsDark ? Argb(0xFF, 0x1E, 0x1E, 0x1E) : Argb(0xFF, 0xFF, 0xFF, 0xFF));
     public static Brush CardBackgroundSecondary => Solid(IsDark ? Argb(0x08, 0xFF, 0xFF, 0xFF) : Argb(0x80, 0xF6, 0xF6, 0xF6));
-    public static Brush CardStroke => Solid(IsDark ? Argb(0x19, 0, 0, 0) : Argb(0x0F, 0, 0, 0));
+    public static Brush CardStroke => Solid(IsDark ? Argb(0x16, 0xFF, 0xFF, 0xFF) : Argb(0x0F, 0, 0, 0));
+    /// <summary>Lane panels. Light is a slight shade. Dark is the charcoal the cards sit on, lighter than the page around them.</summary>
+    public static Brush LaneFill => Solid(IsDark ? Argb(0xFF, 0x2C, 0x29, 0x30) : Argb(0x09, 0, 0, 0));
     public static Brush SurfaceStroke => Solid(IsDark ? Argb(0x66, 0x75, 0x75, 0x75) : Argb(0x66, 0x75, 0x75, 0x75));
     public static Brush Divider => Solid(IsDark ? Argb(0x15, 0xFF, 0xFF, 0xFF) : Argb(0x0F, 0, 0, 0));
     public static Brush SubtleSecondary => Solid(IsDark ? Argb(0x0F, 0xFF, 0xFF, 0xFF) : Argb(0x09, 0, 0, 0));
     public static Brush SubtleTertiary => Solid(IsDark ? Argb(0x0A, 0xFF, 0xFF, 0xFF) : Argb(0x06, 0, 0, 0));
     public static Brush ControlStrong => Solid(IsDark ? Argb(0x8B, 0xFF, 0xFF, 0xFF) : Argb(0x72, 0, 0, 0));
     public static Brush Layer => Solid(IsDark ? Argb(0x4C, 0x3A, 0x3A, 0x3A) : Argb(0x80, 0xFF, 0xFF, 0xFF));
+    /// <summary>Opaque page fill. The project gradient stays in the sidebar and the frame around this surface.</summary>
+    public static Brush PageSurface => Solid(IsDark ? Argb(0xFF, 0x21, 0x21, 0x21) : Argb(0xFF, 0xF6, 0xF6, 0xF6));
+
+    /// <summary>
+    /// The Mac page is a light or dark grey with a little of the project color in it, not a second gradient.
+    /// </summary>
+    public static Brush PageTone(SpaceTheme theme)
+    {
+        // Dark page is the card color. The lane panels are the lighter charcoal on top of it.
+        var neutral = IsDark ? Argb(0xFF, 0x1E, 0x1E, 0x1E) : Argb(0xFF, 0xF7, 0xF5, 0xF8);
+        if (theme.Stops.Length == 0 || theme.Intensity <= 0) return Solid(neutral);
+        var count = theme.Stops.Length;
+        var red = 0;
+        var green = 0;
+        var blue = 0;
+        foreach (var stop in theme.Stops)
+        {
+            var color = Hex(stop);
+            red += color.R;
+            green += color.G;
+            blue += color.B;
+        }
+        var tint = Argb(0xFF, (byte)(red / count), (byte)(green / count), (byte)(blue / count));
+        var amount = (IsDark ? 0 : 0.07) * Math.Clamp(theme.Intensity, 0, 1);
+        return Solid(Blend(neutral, tint, amount));
+    }
+
+    public static Color Blend(Color from, Color to, double amount)
+    {
+        amount = Math.Clamp(amount, 0, 1);
+        return Argb(0xFF,
+            (byte)(from.R + (to.R - from.R) * amount),
+            (byte)(from.G + (to.G - from.G) * amount),
+            (byte)(from.B + (to.B - from.B) * amount));
+    }
     public static Brush LayerOnMicaAlt => Solid(IsDark ? Argb(0x73, 0x3A, 0x3A, 0x3A) : Argb(0xB3, 0xFF, 0xFF, 0xFF));
     public static Brush SolidBase => Solid(IsDark ? Argb(0xFF, 0x20, 0x20, 0x20) : Argb(0xFF, 0xF3, 0xF3, 0xF3));
     public static Brush SolidLayer => Solid(IsDark ? Argb(0xFF, 0x2C, 0x2C, 0x2C) : Argb(0xFF, 0xFB, 0xFB, 0xFB));
@@ -205,7 +246,7 @@ public static class Ui
         Child = content,
         Padding = new Thickness(padding),
         CornerRadius = new CornerRadius(radius),
-        Background = CardBackground,
+        Background = GroupFill,
         BorderBrush = CardStroke,
         BorderThickness = new Thickness(1),
     };

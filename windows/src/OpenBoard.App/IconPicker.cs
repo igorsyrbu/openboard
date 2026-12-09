@@ -79,7 +79,7 @@ public static class IconPicker
         }
 
         var clear = Ui.IconButton("", "Remove the icon", () => Pick(""), 12).Id("icon-clear");
-        var body = new Grid { Height = compact ? 280 : 330 };
+        var body = new Grid { Height = compact ? 180 : 330 };
         body.Children.Add(emojiPane);
         body.Children.Add(iconGrid);
         void ShowTab()

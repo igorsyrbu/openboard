@@ -120,6 +120,9 @@ public sealed class Presenter
         dialog.XamlRoot = shell.Root.XamlRoot;
         dialog.RequestedTheme = shell.Root.ActualTheme;
         dialog.Style ??= (Style)Application.Current.Resources["DefaultContentDialogStyle"];
+        var fill = Ui.Solid(Ui.IsDark ? Ui.Argb(0xFF, 0x2C, 0x2C, 0x2C) : Ui.Argb(0xFF, 0xFF, 0xFF, 0xFF));
+        dialog.Resources["ContentDialogBackground"] = fill;
+        dialog.Resources["ContentDialogTopOverlay"] = fill;
     }
 
     public async Task<ContentDialogResult> ShowDialog(ContentDialog dialog)

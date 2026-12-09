@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Globalization;
 using Microsoft.UI;
 using Microsoft.UI.Input;
+using Microsoft.UI.Text;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -27,7 +28,7 @@ public sealed class MainWindow : Window
 
     private readonly MenuBar menuBar = new();
     private readonly Grid titleBar = new() { Height = 48 };
-    private readonly TextBlock titleBarName = Ui.Caption("OpenBoard");
+    private readonly TextBlock titleBarName = Ui.Text("OpenBoard", 14, FontWeights.Bold);
     private readonly Grid body = new();
     private readonly ColumnDefinition sidebarColumn = new();
     private readonly Canvas sidebarHost = new() { HorizontalAlignment = HorizontalAlignment.Left };
@@ -35,9 +36,16 @@ public sealed class MainWindow : Window
     private readonly FrameAnimation sidebarMotion = new();
     private readonly TranslateTransform sidebarPosition = new();
     private readonly Border pageCard = new();
-    private readonly Grid pageGrid = new();
     private readonly ContentControl pageHost = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch };
     private readonly ColumnDefinition inspectorColumn = new() { Width = new GridLength(0) };
+    private readonly Border inspectorHost = new()
+    {
+        HorizontalAlignment = HorizontalAlignment.Stretch,
+        VerticalAlignment = VerticalAlignment.Stretch,
+        Visibility = Visibility.Collapsed,
+    };
+    private readonly FrameAnimation inspectorMotion = new();
+    private double inspectorWidth;
     private readonly TaskPanel taskPanel;
     private readonly HomeView home;
     private readonly ProjectView projectView;
@@ -120,6 +128,7 @@ public sealed class MainWindow : Window
             poll.Stop();
             backups.Stop();
             sidebarMotion.Stop();
+            inspectorMotion.Stop();
             settingsWindow?.Close();
         };
         Activated += (_, e) =>
@@ -145,6 +154,7 @@ public sealed class MainWindow : Window
         var icon = new Image { Width = 16, Height = 16, Source = AppIcon.Source(Settings), Margin = new Thickness(16, 0, 10, 0) };
         menuBar.Margin = new Thickness(6, 0, 0, 0);
         menuBar.VerticalAlignment = VerticalAlignment.Center;
+        menuBar.Background = Ui.Transparent;
         menuBar.Id("menu-bar");
         var search = palette.TitleBarButton();
         titleBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -160,6 +170,7 @@ public sealed class MainWindow : Window
         titleBar.Children.Add(menuBar);
         Grid.SetColumn(search, 3);
         search.HorizontalAlignment = HorizontalAlignment.Center;
+        search.Margin = new Thickness(0, 4, 0, -4);
         titleBar.Children.Add(search);
         Root.Children.Add(titleBar);
         SetTitleBar(titleBar);
@@ -194,15 +205,21 @@ public sealed class MainWindow : Window
         body.Children.Add(sidebarGrip);
         Canvas.SetZIndex(sidebarGrip, 5);
 
-        pageGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        pageGrid.ColumnDefinitions.Add(inspectorColumn);
-        pageGrid.Children.Add(pageHost);
-        Grid.SetColumn(taskPanel.Element, 1);
-        pageGrid.Children.Add(taskPanel.Element);
-        pageCard.Child = pageGrid;
+        pageCard.Child = pageHost;
         pageCard.BorderThickness = new Thickness(1);
         Grid.SetColumn(pageCard, 1);
         body.Children.Add(pageCard);
+
+        body.ColumnDefinitions.Add(inspectorColumn);
+        taskPanel.Element.Width = TaskPanel.PanelWidth;
+        taskPanel.Element.HorizontalAlignment = HorizontalAlignment.Right;
+        inspectorHost.Child = taskPanel.Element;
+        inspectorHost.SizeChanged += (_, e) => inspectorHost.Clip = new RectangleGeometry
+        {
+            Rect = new Windows.Foundation.Rect(0, 0, Math.Max(0, e.NewSize.Width), Math.Max(0, e.NewSize.Height)),
+        };
+        Grid.SetColumn(inspectorHost, 2);
+        body.Children.Add(inspectorHost);
 
         edgePeek.PointerEntered += (_, _) => Peek(true);
         Grid.SetColumnSpan(edgePeek, 2);
@@ -232,7 +249,11 @@ public sealed class MainWindow : Window
 
         Grid.SetRow(body, 1);
         Root.Children.Add(body);
+        Canvas.SetZIndex(Backdrop.Element, 0);
+        Canvas.SetZIndex(body, 1);
+        Canvas.SetZIndex(titleBar, 8);
         Grid.SetRowSpan(Overlay, 2);
+        Canvas.SetZIndex(Overlay, 20);
         Root.Children.Add(Overlay);
         Commands.RegisterShortcuts(Root, this);
         Root.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler((_, _) => UpdateProjectScrollSurface(ShiftIsDown())), true);
@@ -340,7 +361,7 @@ public sealed class MainWindow : Window
         pageInset = frame;
         UpdateSidebarLayout();
         pageCard.CornerRadius = new CornerRadius(corner);
-        pageCard.Background = Ui.Layer;
+        pageCard.Background = Ui.PageTone(Backdrop.CurrentTheme());
         pageCard.BorderBrush = showsFrame ? Ui.CardStroke : Ui.Transparent;
         pageCard.BorderThickness = new Thickness(showsFrame ? 1 : 0);
 
@@ -362,13 +383,54 @@ public sealed class MainWindow : Window
             shownProjectId = projectId;
             Motion.Reveal(pageHost, x: Sidebar.Pager.Direction * 16, y: 0, milliseconds: 210);
         }
-        inspectorColumn.Width = new GridLength(Model.ShowsInspector ? 330 : 0);
+        LayoutInspector(pageInset);
         taskPanel.Render();
-        if (Model.ShowsInspector && !shownInspector) Motion.Reveal(taskPanel.Element, x: 18, y: 0);
-        shownInspector = Model.ShowsInspector;
         presenter.Sync();
         palette.Sync();
         UpdateProjectScrollSurface(ShiftIsDown());
+    }
+
+    private void LayoutInspector(double inset)
+    {
+        var open = Model.ShowsInspector;
+        var target = open ? TaskPanel.PanelWidth + inset : 0;
+        var opening = open && !shownInspector;
+        var closing = !open && shownInspector;
+        var keepInset = open || closing || inspectorMotion.IsRunning;
+        inspectorHost.Margin = new Thickness(0, inset, keepInset ? inset : 0, inset);
+        if (opening || closing)
+        {
+            var from = inspectorWidth;
+            if (opening)
+            {
+                inspectorHost.Visibility = Visibility.Visible;
+                taskPanel.Element.Visibility = Visibility.Visible;
+            }
+            inspectorMotion.Start(250, progress => SetInspectorWidth(from + (target - from) * progress), () =>
+            {
+                SetInspectorWidth(target);
+                if (!Model.ShowsInspector)
+                {
+                    taskPanel.Element.Visibility = Visibility.Collapsed;
+                    inspectorHost.Visibility = Visibility.Collapsed;
+                }
+            });
+            if (opening) Motion.Reveal(taskPanel.Element, x: 48, y: 0, milliseconds: 250);
+        }
+        else if (!inspectorMotion.IsRunning)
+        {
+            SetInspectorWidth(target);
+            var show = open ? Visibility.Visible : Visibility.Collapsed;
+            inspectorHost.Visibility = show;
+            taskPanel.Element.Visibility = show;
+        }
+        shownInspector = open;
+    }
+
+    private void SetInspectorWidth(double width)
+    {
+        inspectorWidth = Math.Max(0, width);
+        inspectorColumn.Width = new GridLength(inspectorWidth);
     }
 
     private void UpdateSidebarLayout()
@@ -406,7 +468,7 @@ public sealed class MainWindow : Window
         sidebarGrip.Visibility = sidebarOpen && !sidebarMotion.IsRunning ? Visibility.Visible : Visibility.Collapsed;
         edgePeek.Visibility = !sidebarOpen && !sidebarMotion.IsRunning && !isPeeking &&
             Settings.Bool(SettingKey.SidebarAutoHides) ? Visibility.Visible : Visibility.Collapsed;
-        pageCard.Margin = new Thickness(pageInset * (1 - pinnedWidth / width), 0, pageInset, pageInset);
+        pageCard.Margin = new Thickness(pageInset);
     }
 
     internal double SidebarVisibleWidth => Math.Max(peekWidth, sidebarColumn.Width.Value);

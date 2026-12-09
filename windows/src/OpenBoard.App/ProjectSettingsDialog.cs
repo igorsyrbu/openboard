@@ -14,7 +14,6 @@ public static class ProjectSettingsDialog
         var draft = project with { };
         var dialog = new ContentDialog
         {
-            Title = "Project Settings",
             PrimaryButtonText = "Save",
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Primary,

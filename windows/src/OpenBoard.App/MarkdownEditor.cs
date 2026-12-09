@@ -434,9 +434,11 @@ public sealed class MarkdownEditor
                 MinWidth = 0,
                 MinHeight = 0,
                 Padding = new Thickness(0),
-                Margin = new Thickness(indent * 6, -6, 4, -6),
-                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(indent * 6, 0, 8, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                VerticalContentAlignment = VerticalAlignment.Center,
             }.Id($"notes-check-{line.Start}");
+            block.VerticalAlignment = VerticalAlignment.Center;
             var start = line.Start;
             var checkIndex = line.CheckIndex;
             check.Click += (_, _) =>
@@ -448,6 +450,7 @@ public sealed class MarkdownEditor
                 FocusLost?.Invoke();
             };
             content = Ui.Columns("auto,*", check, block);
+            content.Margin = new Thickness(0, 0, 0, 3);
         }
         if (line.IsQuote)
         {

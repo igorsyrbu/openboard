@@ -472,7 +472,7 @@ public sealed class ProjectView
             return Ui.Unavailable("", "No Modules Yet", "A module groups related work, like an epic or a feature, so you can see how far it is.",
                 Ui.Button("New Module", () => Model.IsCreatingModule = true, accent: true)).Margin(0, 80, 0, 0);
         }
-        var grid = new VariableSizedWrapGrid { Orientation = Orientation.Horizontal, ItemWidth = 300, ItemHeight = 196, Margin = new Thickness(24) };
+        var grid = new VariableSizedWrapGrid { Orientation = Orientation.Horizontal, ItemWidth = 320, ItemHeight = 240, Margin = new Thickness(24) };
         foreach (var module in Model.Modules)
         {
             var progress = Parts.Progress(Model.TasksInModule(module));
@@ -483,7 +483,7 @@ public sealed class ProjectView
                 Ui.Text(module.Description.Length == 0 ? "No description." : module.Description, 13, null, Ui.TextSecondary, wrap: true).Height(38),
                 Parts.ProgressBar(progress.Fraction, Ui.Accent),
                 Ui.Columns("*,auto", Ui.Caption($"{progress.Done} of {progress.Total} done"), Ui.Text(progress.Percent, 12, FontWeights.SemiBold)),
-                Ui.Button("View on Board", () => Model.ShowWorkItems(module: module)).Id($"module-view-{module.Name}"))).Margin(0, 0, 12, 12).Id($"module-card-{module.Name}", module.Name);
+                ViewOnBoard(() => Model.ShowWorkItems(module: module)).Id($"module-view-{module.Name}"))).Margin(0, 0, 12, 12).Id($"module-card-{module.Name}", module.Name);
             card.ContextFlyout = Parts.ModuleMenu(shell, module);
             grid.Children.Add(card);
         }
@@ -498,7 +498,7 @@ public sealed class ProjectView
             return Ui.Unavailable("", "No Labels Yet", "Labels sort work across modules, like Bug, Design, or Docs.",
                 Ui.Button("Add Labels", () => Model.ProjectBeingEdited = project, accent: true)).Margin(0, 80, 0, 0);
         }
-        var grid = new VariableSizedWrapGrid { Orientation = Orientation.Horizontal, ItemWidth = 260, ItemHeight = 156, Margin = new Thickness(24) };
+        var grid = new VariableSizedWrapGrid { Orientation = Orientation.Horizontal, ItemWidth = 280, ItemHeight = 188, Margin = new Thickness(24) };
         foreach (var label in Model.Labels)
         {
             var tasks = Model.TasksWithLabel(label);
@@ -508,9 +508,17 @@ public sealed class ProjectView
                     Ui.Caption($"{tasks.Count} {(tasks.Count == 1 ? "item" : "items")}")),
                 Parts.ProgressBar(progress.Fraction, Ui.Solid(Ui.Token(label.Color))),
                 Ui.Columns("*,auto", Ui.Caption($"{progress.Done} of {progress.Total} done"), Ui.Text(progress.Percent, 12, FontWeights.SemiBold)),
-                Ui.Button("View on Board", () => Model.ShowWorkItems(label: label)).Id($"label-view-{label.Name}"))).Margin(0, 0, 12, 12).Id($"label-card-{label.Name}", label.Name);
+                ViewOnBoard(() => Model.ShowWorkItems(label: label)).Id($"label-view-{label.Name}"))).Margin(0, 0, 12, 12).Id($"label-card-{label.Name}", label.Name);
             grid.Children.Add(card);
         }
         return grid.Id("labels-page", "Project labels");
+    }
+
+    private static Button ViewOnBoard(Action click)
+    {
+        var button = Ui.Button("View on Board", click);
+        button.HorizontalAlignment = HorizontalAlignment.Left;
+        button.Padding = new Thickness(12, 6, 12, 6);
+        return button;
     }
 }

@@ -105,16 +105,50 @@ public sealed class HomeView
                 Ui.Text(project.Key, 11, FontWeights.SemiBold, Ui.TextTertiary)),
             Parts.ProgressBar(progress.Fraction, Ui.Solid(Ui.Token(project.Color))),
             Ui.Columns("*,auto", Ui.Caption($"{progress.Total - progress.Done} open"), Ui.Caption(progress.Percent)));
+        var rest = Ui.IsDark ? Ui.Argb(0xFF, 0x3A, 0x38, 0x42) : Ui.Argb(0xFF, 0xF6, 0xF3, 0xF8);
+        // The tile fill is ours. The button template's hover brush flashes light and then lets go.
+        var hover = Ui.IsDark ? Ui.Lighten(rest, 0.06) : Ui.Darken(rest, 0.04);
+        var pressed = Ui.IsDark ? Ui.Lighten(rest, 0.10) : Ui.Darken(rest, 0.07);
+        var face = new Border
+        {
+            Child = content,
+            Padding = new Thickness(14, 12, 14, 12),
+            Background = Ui.Solid(rest),
+            BorderBrush = Ui.CardStroke,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+        };
+        var restFill = face.Background;
+        var hoverFill = Ui.Solid(hover);
+        var pressedFill = Ui.Solid(pressed);
         var button = new Button
         {
-            Content = content,
+            Content = face,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             VerticalAlignment = VerticalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            VerticalContentAlignment = VerticalAlignment.Top,
-            Padding = new Thickness(14, 12, 14, 12),
+            VerticalContentAlignment = VerticalAlignment.Stretch,
+            Padding = new Thickness(0),
             Margin = new Thickness(0, 0, 12, 12),
+            Background = Ui.Transparent,
+            BorderBrush = Ui.Transparent,
+            BorderThickness = new Thickness(0),
+            CornerRadius = new CornerRadius(8),
         }.Id($"home-project-{project.Key}", project.Name);
+        button.Resources["ButtonBackgroundPointerOver"] = Ui.Transparent;
+        button.Resources["ButtonBackgroundPressed"] = Ui.Transparent;
+        button.Resources["ButtonBorderBrushPointerOver"] = Ui.Transparent;
+        button.Resources["ButtonBorderBrushPressed"] = Ui.Transparent;
+        button.PointerEntered += (_, _) => face.Background = hoverFill;
+        button.PointerExited += (_, _) => face.Background = restFill;
+        button.PointerPressed += (_, _) => face.Background = pressedFill;
+        button.PointerReleased += (_, e) =>
+        {
+            var point = e.GetCurrentPoint(button).Position;
+            var inside = point.X >= 0 && point.Y >= 0 && point.X <= button.ActualWidth && point.Y <= button.ActualHeight;
+            face.Background = inside ? hoverFill : restFill;
+        };
+        button.PointerCanceled += (_, _) => face.Background = restFill;
         button.Click += (_, _) => Model.Pager.Show(project.Id, Model);
         button.ContextFlyout = Parts.ProjectMenu(shell, project);
         return button;

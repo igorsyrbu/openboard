@@ -22,12 +22,7 @@ public static class TaskSheet
             ? model.Identifier(editing)
             : "New work item";
 
-        var dialog = new ContentDialog
-        {
-            PrimaryButtonText = isEditing ? "Save" : "Create",
-            CloseButtonText = "Cancel",
-            DefaultButton = ContentDialogButton.Primary,
-        }.Id("task-sheet");
+        var dialog = new ContentDialog().Id("task-sheet");
         dialog.Resources["ContentDialogMaxWidth"] = 900.0;
         dialog.Resources["ContentDialogMinWidth"] = 820.0;
         dialog.Resources["ContentDialogMaxHeight"] = 1000.0;
@@ -36,10 +31,13 @@ public static class TaskSheet
         {
             PlaceholderText = "Title",
             Text = draft.Title,
-            FontSize = 20,
+            FontSize = 22,
             FontWeight = FontWeights.SemiBold,
             TextWrapping = TextWrapping.Wrap,
             MaxHeight = 110,
+            BorderThickness = new Thickness(0),
+            Background = Ui.Transparent,
+            Padding = new Thickness(0, 2, 0, 2),
         }.Id("sheet-title");
         var notes = new MarkdownEditor(shell) { Placeholder = "Add a description…", MinEditorHeight = 220 };
         notes.Text = draft.Notes;
@@ -131,11 +129,17 @@ public static class TaskSheet
             return false;
         }
 
+        var cancel = Ui.Button("Cancel", () => dialog.Hide()).Id("sheet-cancel");
+        var finish = Ui.Button(isEditing ? "Save" : "Create", () =>
+        {
+            if (Finish()) dialog.Hide();
+        }, accent: true).Id("sheet-finish");
         title.TextChanged += (_, _) =>
         {
             draft.Title = title.Text;
-            dialog.IsPrimaryButtonEnabled = CanFinish();
+            finish.IsEnabled = CanFinish();
         };
+        finish.IsEnabled = CanFinish();
         title.KeyDown += (_, e) =>
         {
             if (e.Key != VirtualKey.Enter) return;
@@ -143,11 +147,6 @@ public static class TaskSheet
             if (Finish()) dialog.Hide();
         };
         title.Loaded += (_, _) => title.Focus(FocusState.Programmatic);
-        dialog.IsPrimaryButtonEnabled = CanFinish();
-        dialog.PrimaryButtonClick += (_, e) =>
-        {
-            if (!Finish()) e.Cancel = true;
-        };
         var save = new KeyboardAccelerator { Key = VirtualKey.Enter, Modifiers = VirtualKeyModifiers.Control };
         save.Invoked += (_, e) =>
         {
@@ -161,13 +160,16 @@ public static class TaskSheet
             project is null ? null : Ui.Icon("", 9, Ui.TextTertiary),
             Ui.Text(heading, 14, FontWeights.SemiBold));
         RenderProperties();
+        var actions = Ui.Row(8, cancel, finish);
+        actions.HorizontalAlignment = HorizontalAlignment.Right;
+        var footer = isEditing ? (UIElement)actions : Ui.Columns("auto,*", createsMore, actions);
         var content = Ui.Column(14,
             header,
             title,
             notesScroll,
             properties,
             new Border { Height = 1, Background = Ui.Divider },
-            isEditing ? null : createsMore);
+            footer);
         content.Width = 772;
         content.KeyboardAccelerators.Add(save);
         dialog.Content = content;

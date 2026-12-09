@@ -65,7 +65,7 @@ public sealed class SidebarView
         primaryInk.Color = dark ? Ui.Argb(0xFF, 0xFF, 0xFF, 0xFF) : Ui.Argb(0xE4, 0, 0, 0);
         secondaryInk.Color = dark ? Ui.Argb(0xC5, 0xFF, 0xFF, 0xFF) : Ui.Argb(0x9E, 0, 0, 0);
         tertiaryInk.Color = dark ? Ui.Argb(0x87, 0xFF, 0xFF, 0xFF) : Ui.Argb(0x72, 0, 0, 0);
-        subtleFill.Color = dark ? Ui.Argb(0x0F, 0xFF, 0xFF, 0xFF) : Ui.Argb(0x09, 0, 0, 0);
+        subtleFill.Color = dark ? Ui.Argb(0x28, 0xFF, 0xFF, 0xFF) : Ui.Argb(0x66, 0xFF, 0xFF, 0xFF);
         shell.UpdateChromeTheme();
     }
 
@@ -358,24 +358,34 @@ public sealed class SidebarView
         listButton.VerticalAlignment = VerticalAlignment.Center;
         spaceBar.Children.Add(listButton);
 
-        var dots = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        const double slot = 26;
+        var onPill = Ui.Solid(Ui.Argb(0xE4, 0, 0, 0));
+        var onPillMuted = Ui.Solid(Ui.Argb(0x8A, 0, 0, 0));
+        var dots = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
         var current = Pager.TargetId ?? Pager.CurrentId(Model);
         foreach (var project in Model.Projects)
         {
             var isCurrent = project.Id == current;
             var content = isCurrent
-                ? Parts.ProjectIcon(project, 16, dotWhenEmpty: true, foreground: primaryInk)
-                : new Microsoft.UI.Xaml.Shapes.Ellipse { Width = 6, Height = 6, Fill = tertiaryInk, VerticalAlignment = VerticalAlignment.Center };
+                ? Parts.ProjectIcon(project, 15, dotWhenEmpty: true, foreground: onPill)
+                : new Microsoft.UI.Xaml.Shapes.Ellipse { Width = 5, Height = 5, Fill = onPillMuted, VerticalAlignment = VerticalAlignment.Center };
             var dot = new Button
             {
                 Content = content,
-                Width = 32,
-                Height = 32,
+                Width = slot,
+                Height = slot,
+                MinWidth = 0,
+                MinHeight = 0,
                 Padding = new Thickness(0),
-                Background = isCurrent ? subtleFill : Ui.Transparent,
+                Background = Ui.Transparent,
                 BorderBrush = Ui.Transparent,
-                CornerRadius = new CornerRadius(16),
+                BorderThickness = new Thickness(0),
+                CornerRadius = new CornerRadius(slot / 2),
             }.Tip(project.Name).Id($"spacebar-project-{project.Key}", project.Name);
+            dot.Resources["ButtonBackgroundPointerOver"] = Ui.Solid(Ui.Argb(0x14, 0, 0, 0));
+            dot.Resources["ButtonBackgroundPressed"] = Ui.Solid(Ui.Argb(0x24, 0, 0, 0));
+            dot.Resources["ButtonBorderBrushPointerOver"] = Ui.Transparent;
+            dot.Resources["ButtonBorderBrushPressed"] = Ui.Transparent;
             var id = project.Id;
             dot.Click += (_, _) => Pager.Show(id, Model);
             dot.ContextFlyout = Parts.ProjectMenu(shell, project);
@@ -388,18 +398,31 @@ public sealed class SidebarView
             HorizontalScrollMode = ScrollMode.Enabled,
             VerticalScrollMode = ScrollMode.Disabled,
             VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            MaxWidth = 4 * 34 + 8,
+            MaxWidth = 4 * slot + 3 * 2,
             HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
         };
-        Grid.SetColumn(scroller, 1);
-        spaceBar.Children.Add(scroller);
+        var sidebarDark = shell.Backdrop.SidebarIsDark();
+        var pill = new Border
+        {
+            Child = scroller,
+            Background = Ui.Solid(Ui.Argb(sidebarDark ? (byte)0xB8 : (byte)0xCC, 0xFF, 0xFF, 0xFF)),
+            BorderBrush = Ui.Solid(Ui.Argb(sidebarDark ? (byte)0x40 : (byte)0x66, 0xFF, 0xFF, 0xFF)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(16),
+            Padding = new Thickness(3),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+        }.Id("spacebar-projects");
+        Grid.SetColumn(pill, 1);
+        spaceBar.Children.Add(pill);
         var add = Ui.IconButton("", "New project (Ctrl+Shift+N)", Model.BeginNewProject).Id("spacebar-new-project");
         add.Margin = new Thickness(0, 0, 8, 0);
         add.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(add, 2);
         spaceBar.Children.Add(add);
         var index = Model.Projects.ToList().FindIndex(project => project.Id == current);
-        if (index > 3) scroller.Loaded += (_, _) => scroller.ChangeView((index - 3) * 34, null, null, true);
+        if (index > 3) scroller.Loaded += (_, _) => scroller.ChangeView((index - 3) * (slot + 2), null, null, true);
     }
 
 

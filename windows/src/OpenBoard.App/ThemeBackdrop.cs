@@ -54,21 +54,51 @@ public sealed class ThemeBackdrop
         root.Visibility = Visibility.Visible;
         var theme = CurrentTheme();
         var dark = theme.Mode switch { ThemeMode.Dark => true, ThemeMode.Light => false, _ => Ui.IsDark };
-        root.Width = tint == ThemeTint.Sidebar ? shell.SidebarVisibleWidth : double.NaN;
-        root.HorizontalAlignment = tint == ThemeTint.Sidebar ? HorizontalAlignment.Left : HorizontalAlignment.Stretch;
-        wash.Color = Ui.Hex(theme.Base, theme.BaseOpacity * (tint == ThemeTint.Sidebar ? 1 : 0.85));
-        while (colors.GradientStops.Count > theme.Stops.Length)
-            colors.GradientStops.RemoveAt(colors.GradientStops.Count - 1);
+        // Opaque stand-in for the Mac sidebar material, so the gradient tints a light (or dark) surface
+        // instead of the desktop showing through Mica. The page card covers the middle of this layer.
+        root.Width = double.NaN;
+        root.HorizontalAlignment = HorizontalAlignment.Stretch;
+        var neutral = dark ? Ui.Argb(0xFF, 0x1C, 0x1C, 0x1E) : Ui.Argb(0xFF, 0xFF, 0xFF, 0xFF);
+        wash.Color = theme.BaseOpacity > 0 ? Ui.Hex(theme.Base, 1) : neutral;
+        if (theme.BaseOpacity > 0 && theme.Intensity < 1)
+            wash.Color = Mix(neutral, wash.Color, 0.92 * theme.Intensity);
+        // The same strength over opaque white reads hotter than the Mac sidebar
+        // (about #8E8AF1 versus #AA9EE4). Fold the strength into each stop, then
+        // pull it toward grey so the blue stop does not stay neon.
+        var strength = theme.Strength(isWash: false, isDark: dark);
+        var cover = Math.Clamp(strength * (dark ? 1.05 : 1.22), 0, 1);
+        Paint(colors, theme, wash.Color, cover, dark ? 0.16 : 0.34);
+        gradient.Opacity = 1;
+        grain.Opacity = theme.Grain * (dark ? 0.08 : 0.14);
+        grain.Visibility = theme.Grain > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private static Windows.UI.Color Mix(Windows.UI.Color from, Windows.UI.Color to, double amount)
+    {
+        amount = Math.Clamp(amount, 0, 1);
+        return Ui.Argb(0xFF,
+            (byte)(from.R + (to.R - from.R) * amount),
+            (byte)(from.G + (to.G - from.G) * amount),
+            (byte)(from.B + (to.B - from.B) * amount));
+    }
+
+    private static void Paint(LinearGradientBrush brush, SpaceTheme theme, Windows.UI.Color ground, double cover, double mute)
+    {
+        while (brush.GradientStops.Count > theme.Stops.Length)
+            brush.GradientStops.RemoveAt(brush.GradientStops.Count - 1);
         for (var index = 0; index < theme.Stops.Length; index++)
         {
-            if (index == colors.GradientStops.Count) colors.GradientStops.Add(new GradientStop());
-            var stop = colors.GradientStops[index];
-            stop.Color = Ui.Hex(theme.Stops[index]);
+            if (index == brush.GradientStops.Count) brush.GradientStops.Add(new GradientStop());
+            var stop = brush.GradientStops[index];
+            stop.Color = Desaturate(Mix(ground, Ui.Hex(theme.Stops[index]), cover), mute);
             stop.Offset = index / (double)Math.Max(1, theme.Stops.Length - 1);
         }
-        gradient.Opacity = theme.Strength(isWash: false, isDark: dark) * 0.75;
-        grain.Opacity = theme.Grain * (dark ? 0.22 : 0.3);
-        grain.Visibility = theme.Grain > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private static Windows.UI.Color Desaturate(Windows.UI.Color color, double amount)
+    {
+        var grey = (byte)((color.R + color.G + color.B) / 3.0);
+        return Mix(color, Ui.Argb(0xFF, grey, grey, grey), amount);
     }
 
     public bool SidebarIsDark()

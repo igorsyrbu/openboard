@@ -39,14 +39,21 @@ public sealed class SearchPalette
     public SearchPalette(MainWindow shell)
     {
         this.shell = shell;
+        var titleContent = Ui.Columns("auto,*,auto", titleSearchIcon, titleSearchPrompt, titleSearchShortcut);
+        titleContent.VerticalAlignment = VerticalAlignment.Center;
+        titleSearchIcon.VerticalAlignment = VerticalAlignment.Center;
+        titleSearchPrompt.VerticalAlignment = VerticalAlignment.Center;
+        titleSearchShortcut.VerticalAlignment = VerticalAlignment.Center;
         titleBarButton = new Button
         {
-            Content = Ui.Columns("auto,*,auto", titleSearchIcon, titleSearchPrompt, titleSearchShortcut),
+            Content = titleContent,
             Width = 360,
             Height = 32,
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            VerticalContentAlignment = VerticalAlignment.Center,
             Padding = new Thickness(12, 0, 12, 0),
             VerticalAlignment = VerticalAlignment.Center,
+            CornerRadius = new CornerRadius(8),
         }.Id("titlebar-search", "Search");
         titleBarButton.Click += (_, _) => Model.IsSearching = true;
 
@@ -122,8 +129,9 @@ public sealed class SearchPalette
         titleSearchIcon.Foreground = Ui.TextSecondary;
         titleSearchPrompt.Foreground = Ui.TextSecondary;
         titleSearchShortcut.Foreground = Ui.TextTertiary;
-        titleBarButton.Background = Ui.SubtleSecondary;
-        titleBarButton.BorderBrush = Ui.CardStroke;
+        // A dark wash over the bar, so the field stays the project color and reads a step darker.
+        titleBarButton.Background = Ui.Solid(Ui.Argb(0x33, 0, 0, 0));
+        titleBarButton.BorderBrush = Ui.Solid(Ui.Argb(0x18, 0, 0, 0));
     }
 
     public void Sync()
