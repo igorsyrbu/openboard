@@ -47,7 +47,9 @@ struct MarkdownEditor: NSViewRepresentable {
         let scroll = NSScrollView()
         scroll.documentView = view
         scroll.drawsBackground = false
-        scroll.hasVerticalScroller = false
+        // Hidden until the text is taller than a `maxHeight` above this editor (autohidesScrollers
+        // below): a plain note that fits still shows no scroller.
+        scroll.hasVerticalScroller = true
         scroll.hasHorizontalScroller = false
         scroll.autohidesScrollers = true
         context.coordinator.view = view
@@ -55,7 +57,9 @@ struct MarkdownEditor: NSViewRepresentable {
         return scroll
     }
 
-    /// As tall as its text, so a note grows instead of scrolling inside its box (a `frame` can still cap it).
+    /// As tall as its text, so a note grows instead of scrolling inside its box. A `maxHeight` above
+    /// this editor still caps it: that height comes back here as `proposal.height`, and the text
+    /// scrolls inside the capped box instead of drawing over whatever is below it.
     func sizeThatFits(_ proposal: ProposedViewSize, nsView scroll: NSScrollView, context: Context) -> CGSize? {
         guard let view = scroll.documentView as? NSTextView, let layout = view.layoutManager, let container = view.textContainer,
               let width = proposal.width, width > 0
@@ -63,7 +67,8 @@ struct MarkdownEditor: NSViewRepresentable {
         container.size = NSSize(width: width - view.textContainerInset.width * 2, height: .greatestFiniteMagnitude)
         layout.ensureLayout(for: container)
         let height = layout.usedRect(for: container).height + view.textContainerInset.height * 2 + 6
-        return CGSize(width: width, height: ceil(height))
+        let capped = proposal.height.map { min(height, $0) } ?? height
+        return CGSize(width: width, height: ceil(capped))
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
