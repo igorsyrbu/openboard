@@ -159,7 +159,7 @@ private struct SpaceIcon: View {
 }
 
 /// A project icon being dragged to a new place in the bar.
-private struct ProjectDrag: Codable, Transferable {
+nonisolated private struct ProjectDrag: Codable, Transferable {
     let id: String
 
     static var transferRepresentation: some TransferRepresentation {

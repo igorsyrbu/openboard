@@ -259,11 +259,15 @@ extension View {
     /// Liquid Glass on macOS 26 and later; the regular material on macOS 15.
     @ViewBuilder
     func liquidGlass(in shape: some Shape, interactive: Bool = false, tint: Color? = nil) -> some View {
+        #if canImport(SwiftUI, _version: 7.0)
         if #available(macOS 26, *) {
             glassEffect(Glass.regular.tint(tint).interactive(interactive), in: shape)
         } else {
             background(.regularMaterial, in: shape)
         }
+        #else
+        background(.regularMaterial, in: shape)
+        #endif
     }
 
     /// A Liquid Glass capsule button on macOS 26 and later (`GlassCapsuleButtonStyle`), bordered before.

@@ -133,7 +133,7 @@ private struct PinnedRow: View {
 }
 
 /// A pin being dragged to a new place in the Pinned section.
-private struct PinDrag: Codable, Transferable {
+nonisolated private struct PinDrag: Codable, Transferable {
     let id: String
 
     static var transferRepresentation: some TransferRepresentation {
