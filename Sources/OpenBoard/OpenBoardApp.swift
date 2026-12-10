@@ -46,6 +46,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DockIcon.follow(Launch.defaults)
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        DockIcon.flush()
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         true
     }

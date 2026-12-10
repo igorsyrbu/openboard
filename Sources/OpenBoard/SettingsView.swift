@@ -296,7 +296,7 @@ private struct IconSettings: View {
             } header: {
                 Text(SettingEntry.appIconSection)
             } footer: {
-                Text("The Dock icon changes right away and keeps its look in light and dark mode. Finder picks it up on the next build.")
+                Text("The icon changes right away, in the Dock and in Finder, and stays after you quit. It keeps its look in light and dark mode.")
                     .font(.caption)
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
