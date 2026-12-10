@@ -31,6 +31,15 @@ public sealed class ProjectView
     private AppModel Model => shell.Model;
     private AppSettings Settings => shell.Settings;
 
+    public bool TryUpdateSelection(string? taskId)
+    {
+        if (Model.ProjectTab != ProjectTab.WorkItems || Settings.Choice(SettingKey.WorkLayout, WorkLayout.Kanban) != WorkLayout.Kanban)
+            return false;
+        if (!ReferenceEquals(content.Content, board.Element)) return false;
+        board.UpdateSelection(taskId);
+        return true;
+    }
+
     public ProjectView(MainWindow shell)
     {
         this.shell = shell;

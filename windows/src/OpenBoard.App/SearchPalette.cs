@@ -22,8 +22,10 @@ public sealed class SearchPalette
     private readonly TextBlock titleSearchShortcut = Ui.Text("Ctrl+K", 12).Margin(16, 0, 0, 0);
     private readonly Grid layer = new() { Visibility = Visibility.Collapsed };
     private readonly Border panel = new();
+    private readonly FontIcon searchIcon = Ui.Icon("", 16).Margin(4, 0, 6, 0);
+    private readonly List<TextBlock> footerHints = new();
+    private readonly List<Border> dividers = new();
     private readonly TextBox field = new() { PlaceholderText = "Search or run a command", FontSize = 16, BorderThickness = new Thickness(0), Background = Ui.Transparent };
-    private readonly DispatcherTimer typing = new() { Interval = TimeSpan.FromMilliseconds(75) };
     private readonly StackPanel list = new() { Spacing = 1, Padding = new Thickness(6) };
     private readonly ScrollViewer scroll = new() { MaxHeight = 420 };
     private readonly TextBlock empty = Ui.Text("", 14);
@@ -54,10 +56,8 @@ public sealed class SearchPalette
         field.TextChanged += (_, _) =>
         {
             if (Model.SearchQuery != field.Text) Model.SearchQuery = field.Text;
-            typing.Stop();
-            if (shown) typing.Start();
+            if (shown) Refresh();
         };
-        typing.Tick += (_, _) => Refresh();
         layer.TabFocusNavigation = KeyboardNavigationMode.Cycle;
         layer.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler((_, e) =>
         {
@@ -66,21 +66,23 @@ public sealed class SearchPalette
                 case VirtualKey.Down: Move(1); e.Handled = true; break;
                 case VirtualKey.Up: Move(-1); e.Handled = true; break;
                 case VirtualKey.Enter when ReferenceEquals(FocusManager.GetFocusedElement(layer.XamlRoot), field):
-                    if (typing.IsEnabled) Refresh();
                     if ((results.FirstOrDefault(item => item.Id == highlighted) ?? results.FirstOrDefault()) is { } chosen) Open(chosen);
                     e.Handled = true;
                     break;
                 case VirtualKey.Escape: Close(); e.Handled = true; break;
             }
         }), true);
-        var top = Ui.Columns("auto,*", Ui.Icon("", 16).Margin(4, 0, 6, 0), field);
+        var top = Ui.Columns("auto,*", searchIcon, field);
         top.Margin = new Thickness(10, 8, 10, 8);
         scroll.Content = list;
         var footer = Ui.Columns("auto,auto,auto,*,auto",
-            Hint("↑ ↓  Move"), Hint("Enter  Open"), Hint("Esc  Close"), null);
+            Hint("↑ ↓  Move"), Hint("Enter  Open"), Hint("Esc  Close"), null, Hint("Searches all projects · runs commands", right: true));
         footer.Margin = new Thickness(14, 8, 14, 8);
-        var column = Ui.Column(0, top, new Border { Height = 1, Background = Ui.Divider }, scroll, empty,
-            new Border { Height = 1, Background = Ui.Divider }, footer);
+        var topDivider = new Border { Height = 1, Background = Ui.Divider };
+        var bottomDivider = new Border { Height = 1, Background = Ui.Divider };
+        dividers.Add(topDivider);
+        dividers.Add(bottomDivider);
+        var column = Ui.Column(0, top, topDivider, scroll, empty, bottomDivider, footer);
         panel.Child = column;
         panel.Width = 600;
         layer.SizeChanged += (_, e) => ResizePanel(e.NewSize.Width, e.NewSize.Height);
@@ -99,10 +101,10 @@ public sealed class SearchPalette
         layer.Children.Add(panel);
     }
 
-    private static FrameworkElement Hint(string text)
+    private TextBlock Hint(string text, bool right = false)
     {
-        var hint = Ui.Caption(text).Margin(0, 0, 14, 0);
-        hint.ClearValue(TextBlock.ForegroundProperty);
+        var hint = Ui.Caption(text, Ui.TextTertiary).Margin(0, 0, right ? 0 : 14, 0);
+        footerHints.Add(hint);
         return hint;
     }
 
@@ -140,7 +142,6 @@ public sealed class SearchPalette
         layer.Visibility = shown ? Visibility.Visible : Visibility.Collapsed;
         if (!shown)
         {
-            typing.Stop();
             if (Model.OpenPresentation is null)
             {
                 if (previousFocus is not { IsLoaded: true } target || !target.Focus(FocusState.Programmatic))
@@ -151,6 +152,9 @@ public sealed class SearchPalette
         }
         previousFocus = FocusManager.GetFocusedElement(layer.XamlRoot) as Control;
         ResizePanel(layer.ActualWidth, layer.ActualHeight);
+        searchIcon.Foreground = Ui.TextSecondary;
+        foreach (var hint in footerHints) hint.Foreground = Ui.TextTertiary;
+        foreach (var divider in dividers) divider.Background = Ui.Divider;
         panel.Background = Ui.OverlayBackground();
         panel.CornerRadius = new CornerRadius(Ui.UsesTintedOverlays ? 16 : 8);
         panel.BorderBrush = Ui.SurfaceStroke;
@@ -158,14 +162,13 @@ public sealed class SearchPalette
         Refresh();
         field.Focus(FocusState.Programmatic);
         field.SelectAll();
-        Motion.Reveal(panel, y: -10);
+        Motion.Reveal(panel, y: -6, milliseconds: 110);
     }
 
     private void Close() => Model.IsSearching = false;
 
     private void Refresh()
     {
-        typing.Stop();
         var query = field.Text.Trim();
         var items = new List<Item>();
         if (query.Length == 0)
@@ -284,12 +287,20 @@ public sealed class SearchPalette
 
     private void Move(int step)
     {
-        if (typing.IsEnabled) Refresh();
         if (results.Count == 0) return;
         var index = results.FindIndex(item => item.Id == highlighted);
         highlighted = results[Math.Clamp(index + step, 0, results.Count - 1)].Id;
-        Render();
+        UpdateHighlight();
         list.Children.OfType<FrameworkElement>().FirstOrDefault(child => Microsoft.UI.Xaml.Automation.AutomationProperties.GetAutomationId(child) == "search-" + highlighted)?.StartBringIntoView();
+    }
+
+    private void UpdateHighlight()
+    {
+        var active = Ui.Solid(Ui.AccentColor with { A = 0x30 });
+        foreach (var child in list.Children.OfType<Button>())
+        {
+            child.Background = Microsoft.UI.Xaml.Automation.AutomationProperties.GetAutomationId(child) == "search-" + highlighted ? active : Ui.Transparent;
+        }
     }
 
     private void Open(Item item)

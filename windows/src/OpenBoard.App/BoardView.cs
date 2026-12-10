@@ -34,7 +34,9 @@ public sealed class BoardView
     };
     private readonly StackPanel lanesPanel = new() { Orientation = Orientation.Horizontal, Spacing = LaneSpacing, Padding = new Thickness(16) };
     private readonly Dictionary<string, (Lane Lane, StackPanel Items, ScrollViewer Scroll, Border Column)> laneViews = new();
+    private readonly Dictionary<string, WorkItemCard> cardViews = new();
     private readonly Dictionary<string, double> laneOffsets = new();
+    private string? selectedCardId;
     private bool addingLane;
     private Drag? drag;
     private readonly FrameAnimation landing = new();
@@ -102,6 +104,8 @@ public sealed class BoardView
             foreach (var (id, view) in laneViews) laneOffsets[id] = view.Scroll.VerticalOffset;
             var horizontal = scroll.HorizontalOffset;
             laneViews.Clear();
+            cardViews.Clear();
+            selectedCardId = Model.SelectedTaskId;
             lanesPanel.Children.Clear();
             var columns = Columns;
             var width = LaneWidth(columns.Count);
@@ -207,7 +211,25 @@ public sealed class BoardView
         return header;
     }
 
-    private MenuFlyout LaneMenu(Lane lane)
+    public void UpdateSelection(string? taskId)
+    {
+        if (selectedCardId == taskId) return;
+        if (selectedCardId is { } prev && cardViews.TryGetValue(prev, out var prevCard))
+        {
+            prevCard.BorderBrush = Ui.CardStroke;
+            prevCard.BorderThickness = new Thickness(1);
+        }
+        selectedCardId = taskId;
+        if (taskId is { } next && cardViews.TryGetValue(next, out var nextCard))
+        {
+            nextCard.BorderBrush = Ui.Accent;
+            nextCard.BorderThickness = new Thickness(2);
+        }
+    }
+
+    private MenuFlyout LaneMenu(Lane lane) => Ui.LazyMenu(() => BuildLaneMenu(lane));
+
+    private MenuFlyout BuildLaneMenu(Lane lane)
     {
         var menu = Ui.Menu();
         menu.Items.Add(Ui.Item("Rename…", () => Model.LaneBeingRenamed = lane, "", "lane-rename"));
@@ -401,16 +423,17 @@ public sealed class BoardView
         };
         card.PointerEntered += (_, _) =>
         {
-            if (!selected && drag is null) card.BorderBrush = Ui.SurfaceStroke;
+            if (Model.SelectedTaskId != task.Id && drag is null) card.BorderBrush = Ui.SurfaceStroke;
         };
         card.PointerExited += (_, _) =>
         {
-            if (!selected) card.BorderBrush = Ui.CardStroke;
+            if (Model.SelectedTaskId != task.Id) card.BorderBrush = Ui.CardStroke;
         };
         card.Tapped += (_, _) => card.Activate?.Invoke();
         card.DoubleTapped += (_, _) => Model.OpenInSheet(task);
         card.ContextFlyout = Parts.TaskMenu(shell, task);
         card.PointerPressed += (_, e) => Press(card, task, e);
+        cardViews[task.Id] = card;
         return card;
     }
 

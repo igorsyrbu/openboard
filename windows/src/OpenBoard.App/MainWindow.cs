@@ -48,7 +48,8 @@ public sealed class MainWindow : Window
     private readonly ScrollViewer projectScrollSurface = new()
     {
         Background = Ui.Transparent,
-        Visibility = Visibility.Collapsed,
+        Opacity = 0,
+        IsHitTestVisible = false,
         HorizontalScrollMode = ScrollMode.Enabled,
         VerticalScrollMode = ScrollMode.Enabled,
         HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
@@ -57,6 +58,8 @@ public sealed class MainWindow : Window
         Content = new Border { Width = 6000, Height = 6000, Background = Ui.Transparent },
     };
     private bool resettingProjectScroll;
+    private string? menuSignature;
+    private string? shortcutsSignature;
     private readonly ResizeGrip sidebarGrip = new();
     private readonly DispatcherTimer poll = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly DispatcherTimer backups = new() { Interval = TimeSpan.FromHours(1) };
@@ -80,6 +83,12 @@ public sealed class MainWindow : Window
         SystemBackdrop = new MicaBackdrop { Kind = Microsoft.UI.Composition.SystemBackdrops.MicaKind.Base };
         AppIcon.Apply(this, Settings);
         RestoreBounds();
+        Ui.IsDark = Settings.Choice(SettingKey.Appearance, AppAppearance.System) switch
+        {
+            AppAppearance.Light => false,
+            AppAppearance.Dark => true,
+            _ => Application.Current.RequestedTheme == ApplicationTheme.Dark,
+        };
 
         Backdrop = new ThemeBackdrop(this);
         Sidebar = new SidebarView(this);
@@ -211,9 +220,22 @@ public sealed class MainWindow : Window
         Grid.SetColumnSpan(projectScrollSurface, 2);
         Canvas.SetZIndex(projectScrollSurface, 7);
         body.Children.Add(projectScrollSurface);
+        projectScrollSurface.Loaded += (_, _) => ResetProjectScroll();
+        projectScrollSurface.SizeChanged += (_, _) =>
+        {
+            if (!projectScrollSurface.IsHitTestVisible) ResetProjectScroll();
+        };
+        projectScrollSurface.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler((_, e) =>
+        {
+            if (CanScrollProjects() && (e.KeyModifiers.HasFlag(VirtualKeyModifiers.Shift) || ShiftIsDown()))
+            {
+                Sidebar.Pager.OnWheel(e, Root);
+                e.Handled = true;
+            }
+        }), true);
         projectScrollSurface.ViewChanged += (_, e) =>
         {
-            if (projectScrollSurface.Visibility != Visibility.Visible) return;
+            if (!projectScrollSurface.IsHitTestVisible) return;
             var x = projectScrollSurface.HorizontalOffset - ScrollOrigin;
             var y = projectScrollSurface.VerticalOffset - ScrollOrigin;
             if (resettingProjectScroll)
@@ -221,8 +243,8 @@ public sealed class MainWindow : Window
                 if (!e.IsIntermediate && Math.Abs(x) < 1 && Math.Abs(y) < 1) resettingProjectScroll = false;
                 return;
             }
-            var delta = Math.Abs(x) > Math.Abs(y) ? x : y;
-            if (Math.Abs(delta) >= 30) Sidebar.Pager.CommitShiftScroll(Math.Sign(delta));
+            var delta = Math.Abs(x) >= Math.Abs(y) ? x : y;
+            if (Math.Abs(delta) >= 24) Sidebar.Pager.CommitShiftScroll(Math.Sign(delta));
             if (!e.IsIntermediate)
             {
                 Sidebar.Pager.EndShiftScroll();
@@ -234,19 +256,21 @@ public sealed class MainWindow : Window
         Root.Children.Add(body);
         Grid.SetRowSpan(Overlay, 2);
         Root.Children.Add(Overlay);
-        Commands.RegisterShortcuts(Root, this);
+        SyncShortcuts();
         Root.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler((_, _) => UpdateProjectScrollSurface(ShiftIsDown())), true);
         Root.AddHandler(UIElement.KeyUpEvent, new KeyEventHandler((_, _) => UpdateProjectScrollSurface(ShiftIsDown())), true);
         Root.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler((_, e) =>
         {
-            if (CanScrollProjects() && (e.KeyModifiers.HasFlag(VirtualKeyModifiers.Shift) ||
-                projectScrollSurface.Visibility == Visibility.Visible && ShiftIsDown()))
+            if (!e.Handled && CanScrollProjects() && (e.KeyModifiers.HasFlag(VirtualKeyModifiers.Shift) ||
+                projectScrollSurface.IsHitTestVisible && ShiftIsDown()))
                 Sidebar.Pager.OnWheel(e, Root);
         }), true);
     }
 
     private static bool ShiftIsDown() =>
-        InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(CoreVirtualKeyStates.Down);
+        InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(CoreVirtualKeyStates.Down) ||
+        InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.LeftShift).HasFlag(CoreVirtualKeyStates.Down) ||
+        InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.RightShift).HasFlag(CoreVirtualKeyStates.Down);
 
     private bool CanScrollProjects() => Settings.Bool(SettingKey.SwipeBetweenProjects) &&
         Model.OpenPresentation is null && !Model.IsDragging && !presenter.IsOpen && !projectView.IsFilterOpen &&
@@ -255,23 +279,34 @@ public sealed class MainWindow : Window
     private void UpdateProjectScrollSurface(bool shifted)
     {
         var active = shifted && CanScrollProjects();
-        var visibility = active ? Visibility.Visible : Visibility.Collapsed;
-        if (projectScrollSurface.Visibility == visibility) return;
-        projectScrollSurface.Visibility = visibility;
+        if (projectScrollSurface.IsHitTestVisible == active) return;
+        projectScrollSurface.IsHitTestVisible = active;
         if (active)
         {
-            resettingProjectScroll = true;
-            DispatcherQueue.TryEnqueue(ResetProjectScroll);
+            ResetProjectScroll();
         }
-        if (!active) Sidebar.Pager.EndShiftScroll();
+        else
+        {
+            Sidebar.Pager.EndShiftScroll();
+            ResetProjectScroll();
+        }
     }
 
     private void ResetProjectScroll()
     {
-        if (projectScrollSurface.Visibility != Visibility.Visible) return;
-        resettingProjectScroll = Math.Abs(projectScrollSurface.HorizontalOffset - ScrollOrigin) >= 1 ||
+        if (projectScrollSurface.ScrollableWidth <= 0 && projectScrollSurface.ScrollableHeight <= 0)
+        {
+            resettingProjectScroll = false;
+            return;
+        }
+        var needsReset = Math.Abs(projectScrollSurface.HorizontalOffset - ScrollOrigin) >= 1 ||
             Math.Abs(projectScrollSurface.VerticalOffset - ScrollOrigin) >= 1;
-        if (resettingProjectScroll) projectScrollSurface.ChangeView(ScrollOrigin, ScrollOrigin, null, true);
+        if (!needsReset)
+        {
+            resettingProjectScroll = false;
+            return;
+        }
+        resettingProjectScroll = projectScrollSurface.ChangeView(ScrollOrigin, ScrollOrigin, null, true);
     }
 
     private double SidebarWidth => Math.Clamp(Settings.Double(SettingKey.SidebarWidth), OpenBoard.Core.Sidebar.MinWidth, OpenBoard.Core.Sidebar.MaxWidth);
@@ -319,7 +354,36 @@ public sealed class MainWindow : Window
     {
         if (renderQueued) return;
         renderQueued = true;
-        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, RenderNow);
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, RenderNow);
+    }
+
+    private void SyncShortcuts()
+    {
+        var sig = string.Join('|', Model.Projects.Take(9).Select(p => p.Key));
+        if (sig == shortcutsSignature) return;
+        shortcutsSignature = sig;
+        Commands.RegisterShortcuts(Root, this);
+    }
+
+    private void SyncMenuBar()
+    {
+        if (projectView.IsFilterOpen) return;
+        var task = Model.SelectedTask;
+        var sig = string.Concat(
+            string.Join('|', Model.Projects.Take(9).Select(p => p.Key + ":" + p.Name)),
+            "|", Model.SpaceProject is not null,
+            "|", Model.SelectedProject is not null,
+            "|", task is not null,
+            "|", task?.Status,
+            "|", task is not null && Model.CanMoveTask(task, 1),
+            "|", task is not null && Model.CanMoveTask(task, -1),
+            "|", Model.ShowsPageFrame,
+            "|", Model.IsSidebarVisible,
+            "|", Ui.IsDark,
+            "|", Ui.OverlayTint);
+        if (sig == menuSignature) return;
+        menuSignature = sig;
+        Commands.Fill(menuBar, this);
     }
 
     public void RenderNow()
@@ -327,11 +391,8 @@ public sealed class MainWindow : Window
         renderQueued = false;
         if (Model.OpenPresentation is not null) projectView.DismissFilters();
         Ui.OverlayTint = Settings.Bool(SettingKey.TintedOverlays) ? Backdrop.CurrentTheme().Base : null;
-        if (!projectView.IsFilterOpen)
-        {
-            Commands.Fill(menuBar, this);
-            Commands.RegisterShortcuts(Root, this);
-        }
+        SyncMenuBar();
+        SyncShortcuts();
         var showsFrame = Settings.Bool(SettingKey.PageFrame)
             && !(AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen
                  && Settings.Choice(SettingKey.PageFrameInFullScreen, FullScreenFrame.Keep) == FullScreenFrame.Hide);
@@ -360,15 +421,20 @@ public sealed class MainWindow : Window
         if (projectId != shownProjectId)
         {
             shownProjectId = projectId;
-            Motion.Reveal(pageHost, x: Sidebar.Pager.Direction * 16, y: 0, milliseconds: 210);
+            Motion.Nudge(pageHost, x: Sidebar.Pager.Direction * 8);
         }
-        inspectorColumn.Width = new GridLength(Model.ShowsInspector ? 330 : 0);
-        taskPanel.Render();
-        if (Model.ShowsInspector && !shownInspector) Motion.Reveal(taskPanel.Element, x: 18, y: 0);
-        shownInspector = Model.ShowsInspector;
+        SyncInspector();
         presenter.Sync();
         palette.Sync();
         UpdateProjectScrollSurface(ShiftIsDown());
+    }
+
+    private void SyncInspector()
+    {
+        inspectorColumn.Width = new GridLength(Model.ShowsInspector ? 330 : 0);
+        taskPanel.Render();
+        if (Model.ShowsInspector && !shownInspector) Motion.Nudge(taskPanel.Element, x: 10);
+        shownInspector = Model.ShowsInspector;
     }
 
     private void UpdateSidebarLayout()
@@ -387,7 +453,7 @@ public sealed class MainWindow : Window
         isPeeking = false;
         peekWidth = 0;
         var target = open ? width : 0;
-        sidebarMotion.Start(240, progress =>
+        sidebarMotion.Start(150, progress =>
         {
             LayoutSidebar(from + (target - from) * progress, width);
             if (Settings.Choice(SettingKey.ThemeTint, ThemeTint.Window) == ThemeTint.Sidebar) Backdrop.Render();
@@ -427,7 +493,21 @@ public sealed class MainWindow : Window
                 return;
             case nameof(AppModel.IsSidebarVisible):
                 UpdateSidebarLayout();
-                if (!projectView.IsFilterOpen) Commands.Fill(menuBar, this);
+                SyncMenuBar();
+                return;
+            case nameof(AppModel.SelectedTaskId):
+                if (!renderQueued && projectView.TryUpdateSelection(Model.SelectedTaskId))
+                {
+                    SyncInspector();
+                    SyncMenuBar();
+                    if (Model.SelectedProject is { } current && Model.PinsFor(current.Id).Any(pin => pin.Kind == PinKind.Task))
+                        Sidebar.RenderPagesOnly();
+                    return;
+                }
+                Invalidate();
+                return;
+            case nameof(AppModel.SelectedTask):
+            case nameof(AppModel.ShowsInspector):
                 return;
             case nameof(AppModel.PreviewTheme):
                 Backdrop.Render();
@@ -508,7 +588,7 @@ public sealed class MainWindow : Window
         var from = peekWidth;
         var width = SidebarWidth;
         var target = show ? width : 0;
-        sidebarMotion.Start(190, progress =>
+        sidebarMotion.Start(120, progress =>
         {
             peekWidth = from + (target - from) * progress;
             LayoutSidebar(0, width);
