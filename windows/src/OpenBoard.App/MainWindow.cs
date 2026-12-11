@@ -80,6 +80,12 @@ public sealed class MainWindow : Window
         SystemBackdrop = new MicaBackdrop { Kind = Microsoft.UI.Composition.SystemBackdrops.MicaKind.Base };
         AppIcon.Apply(this, Settings);
         RestoreBounds();
+        Ui.IsDark = Settings.Choice(SettingKey.Appearance, AppAppearance.System) switch
+        {
+            AppAppearance.Light => false,
+            AppAppearance.Dark => true,
+            _ => Application.Current.RequestedTheme == ApplicationTheme.Dark,
+        };
 
         Backdrop = new ThemeBackdrop(this);
         Sidebar = new SidebarView(this);
@@ -362,7 +368,7 @@ public sealed class MainWindow : Window
             shownProjectId = projectId;
             Motion.Reveal(pageHost, x: Sidebar.Pager.Direction * 16, y: 0, milliseconds: 210);
         }
-        inspectorColumn.Width = new GridLength(Model.ShowsInspector ? 330 : 0);
+        inspectorColumn.Width = new GridLength(Model.ShowsInspector ? 356 : 0);
         taskPanel.Render();
         if (Model.ShowsInspector && !shownInspector) Motion.Reveal(taskPanel.Element, x: 18, y: 0);
         shownInspector = Model.ShowsInspector;
