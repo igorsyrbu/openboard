@@ -1,0 +1,21 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
+
+PackageIdentifier: IgorSyrbu.OpenBoard
+PackageVersion: 0.0.0
+PackageLocale: en-US
+Publisher: Igor Syrbu
+PublisherUrl: https://github.com/igorsyrbu
+PublisherSupportUrl: https://github.com/igorsyrbu/openboard/issues
+PackageName: OpenBoard
+PackageUrl: https://github.com/igorsyrbu/openboard
+License: MIT
+LicenseUrl: https://github.com/igorsyrbu/openboard/blob/main/LICENSE
+ShortDescription: A local project manager with Kanban boards, notes, CLI, and MCP server.
+Tags:
+  - kanban
+  - project-management
+  - tasks
+  - mcp
+  - cli
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0

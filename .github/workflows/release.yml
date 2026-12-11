@@ -138,6 +138,30 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: gh release upload "$env:GITHUB_REF_NAME" artifacts/*.zip --clobber
+      - name: Submit to winget
+        if: ${{ secrets.WINGET_TOKEN != '' }}
+        env:
+          WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+        shell: pwsh
+        run: |
+          $version = $env:GITHUB_REF_NAME.Substring(1)
+          $x64Sha = (Get-FileHash "artifacts/OpenBoard-$version-windows-x64.zip" -Algorithm SHA256).Hash
+          $arm64Sha = (Get-FileHash "artifacts/OpenBoard-$version-windows-arm64.zip" -Algorithm SHA256).Hash
+          $out = "artifacts/winget"
+          New-Item -ItemType Directory -Force $out | Out-Null
+          foreach ($file in Get-ChildItem "windows/winget/*.yaml") {
+            $text = Get-Content $file.FullName -Raw
+            $text = $text.Replace("0.0.0", $version)
+            if ($file.Name -like "*.installer.yaml") {
+              $zero = "0000000000000000000000000000000000000000000000000000000000000000"
+              $regex = [regex]::new([regex]::Escape($zero))
+              $text = $regex.Replace($text, $x64Sha, 1)
+              $text = $regex.Replace($text, $arm64Sha, 1)
+            }
+            Set-Content -Path (Join-Path $out $file.Name) -Value $text -NoNewline
+          }
+          Invoke-WebRequest -Uri "https://aka.ms/wingetcreate/latest" -OutFile "wingetcreate.exe"
+          .\wingetcreate.exe submit --token $env:WINGET_TOKEN $out
 
   site:
     needs: dmg
