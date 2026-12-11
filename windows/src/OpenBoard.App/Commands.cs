@@ -13,22 +13,33 @@ public sealed record AppCommand(
     VirtualKey Key,
     VirtualKeyModifiers Modifiers,
     Func<bool> IsEnabled,
-    Action Run)
+    Action Run,
+    IReadOnlyList<(VirtualKey Key, VirtualKeyModifiers Modifiers)>? ExtraShortcuts = null)
 {
     public bool HasShortcut => Key != VirtualKey.None;
 
-    public string ShortcutText
+    public IEnumerable<(VirtualKey Key, VirtualKeyModifiers Modifiers)> AllShortcuts
     {
         get
         {
-            if (!HasShortcut) return "";
-            var parts = new List<string>();
-            if (Modifiers.HasFlag(VirtualKeyModifiers.Control)) parts.Add("Ctrl");
-            if (Modifiers.HasFlag(VirtualKeyModifiers.Menu)) parts.Add("Alt");
-            if (Modifiers.HasFlag(VirtualKeyModifiers.Shift)) parts.Add("Shift");
-            parts.Add(KeyName(Key));
-            return string.Join("+", parts);
+            if (HasShortcut) yield return (Key, Modifiers);
+            if (ExtraShortcuts is null) yield break;
+            foreach (var extra in ExtraShortcuts) yield return extra;
         }
+    }
+
+    public string ShortcutText => HasShortcut ? FormatShortcut(Key, Modifiers) : "";
+
+    public string AllShortcutsText => string.Join(" / ", AllShortcuts.Select(pair => FormatShortcut(pair.Key, pair.Modifiers)));
+
+    private static string FormatShortcut(VirtualKey key, VirtualKeyModifiers modifiers)
+    {
+        var parts = new List<string>();
+        if (modifiers.HasFlag(VirtualKeyModifiers.Control)) parts.Add("Ctrl");
+        if (modifiers.HasFlag(VirtualKeyModifiers.Menu)) parts.Add("Alt");
+        if (modifiers.HasFlag(VirtualKeyModifiers.Shift)) parts.Add("Shift");
+        parts.Add(KeyName(key));
+        return string.Join("+", parts);
     }
 
     private static string KeyName(VirtualKey key) => key switch
@@ -73,8 +84,9 @@ public static class Commands
         {
             if (model.SelectedTask is { } task) action(task);
         }
-        AppCommand C(string id, string title, string? glyph, VirtualKey key, VirtualKeyModifiers modifiers, Func<bool> enabled, Action run) =>
-            new(id, title, glyph, key, modifiers, enabled, run);
+        AppCommand C(string id, string title, string? glyph, VirtualKey key, VirtualKeyModifiers modifiers, Func<bool> enabled, Action run,
+            params (VirtualKey Key, VirtualKeyModifiers Modifiers)[] extraShortcuts) =>
+            new(id, title, glyph, key, modifiers, enabled, run, extraShortcuts.Length == 0 ? null : extraShortcuts);
         bool Always() => true;
 
         var file = new List<AppCommand?>
@@ -92,7 +104,7 @@ public static class Commands
 
         var view = new List<AppCommand?>
         {
-            C("search", "Search…", "", VirtualKey.K, Ctrl, Always, () => model.IsSearching = true),
+            C("search", "Search…", "", VirtualKey.K, Ctrl, Always, () => model.IsSearching = true, (VirtualKey.P, CtrlShift)),
             null,
             C("home", "Home", "", VirtualKey.Number0, Ctrl, Always, () => model.Destination = Destination.Home),
         };
@@ -105,8 +117,8 @@ public static class Commands
         view.AddRange(new[]
         {
             null,
-            C("next-project", "Next Project", "", VirtualKey.Right, CtrlAlt, HasSpace, () => shell.Sidebar.ShowAdjacent(1)),
-            C("previous-project", "Previous Project", "", VirtualKey.Left, CtrlAlt, HasSpace, () => shell.Sidebar.ShowAdjacent(-1)),
+            C("next-project", "Next Project", "", VirtualKey.Right, CtrlAlt, HasSpace, () => shell.Sidebar.ShowAdjacent(1), (VirtualKey.Tab, Ctrl)),
+            C("previous-project", "Previous Project", "", VirtualKey.Left, CtrlAlt, HasSpace, () => shell.Sidebar.ShowAdjacent(-1), (VirtualKey.Tab, CtrlShift)),
             C("all-projects", "All Projects…", "", VirtualKey.P, Ctrl, () => model.Projects.Count > 0, model.ShowProjectList),
         });
         foreach (var (target, index) in model.Projects.Take(9).Select((item, position) => (item, position)))
@@ -234,33 +246,18 @@ public static class Commands
         foreach (var command in All(shell).Where(command => command.HasShortcut))
         {
             var id = command.Id;
-            var accelerator = new KeyboardAccelerator { Key = command.Key, Modifiers = command.Modifiers };
-            accelerator.Invoked += (_, e) =>
+            foreach (var (key, modifiers) in command.AllShortcuts)
             {
-                var current = All(shell).FirstOrDefault(item => item.Id == id);
-                if (current is null || !current.IsEnabled()) return;
-                e.Handled = true;
-                current.Run();
-            };
-            root.KeyboardAccelerators.Add(accelerator);
+                var accelerator = new KeyboardAccelerator { Key = key, Modifiers = modifiers };
+                accelerator.Invoked += (_, e) =>
+                {
+                    var current = All(shell).FirstOrDefault(item => item.Id == id);
+                    if (current is null || !current.IsEnabled()) return;
+                    e.Handled = true;
+                    current.Run();
+                };
+                root.KeyboardAccelerators.Add(accelerator);
+            }
         }
-
-        // Arc-style & T3-style ergonomic shortcut aliases
-        void Alias(VirtualKey key, VirtualKeyModifiers modifiers, Func<bool> enabled, Action run)
-        {
-            var accelerator = new KeyboardAccelerator { Key = key, Modifiers = modifiers };
-            accelerator.Invoked += (_, e) =>
-            {
-                if (!enabled()) return;
-                e.Handled = true;
-                run();
-            };
-            root.KeyboardAccelerators.Add(accelerator);
-        }
-
-        Alias(VirtualKey.B, Ctrl, () => true, shell.Model.ToggleSidebar);
-        Alias(VirtualKey.P, CtrlShift, () => true, () => shell.Model.IsSearching = true);
-        Alias(VirtualKey.Tab, Ctrl, () => shell.Model.SpaceProject is not null, () => shell.Sidebar.ShowAdjacent(1));
-        Alias(VirtualKey.Tab, CtrlShift, () => shell.Model.SpaceProject is not null, () => shell.Sidebar.ShowAdjacent(-1));
     }
 }

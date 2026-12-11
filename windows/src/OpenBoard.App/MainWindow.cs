@@ -602,45 +602,26 @@ public sealed class MainWindow : Window
 
     public void ShowShortcuts()
     {
-        var sections = new (string Heading, (string Label, string Keys)[] Rows)[]
-        {
-            ("Command & View (Arc / T3)", new[]
-            {
-                ("Search or run command", "Ctrl+K / Ctrl+Shift+P"),
-                ("Toggle sidebar", "Ctrl+S / Ctrl+B"),
-                ("Toggle page frame", "Ctrl+Alt+F"),
-                ("Settings", "Ctrl+,"),
-                ("Keyboard shortcuts", "Ctrl+/"),
-            }),
-            ("Projects & Spaces (Arc)", new[]
-            {
-                ("Next / Previous project", "Ctrl+Tab / Ctrl+Shift+Tab"),
-                ("Next / Previous project (arrows)", "Ctrl+Alt+→ / Ctrl+Alt+←"),
-                ("Jump to project 1–9", "Alt+1 – Alt+9"),
-                ("All projects", "Ctrl+P"),
-                ("New project", "Ctrl+Shift+N"),
-                ("Edit project theme", "Ctrl+Shift+T"),
-            }),
-            ("Navigation", new[]
-            {
-                ("Home", "Ctrl+0"),
-                ("Switch project tab", "Ctrl+1 – Ctrl+4"),
-                ("Mouse back / forward", "Previous / Next project"),
-                ("Shift + scroll", "Switch projects"),
-            }),
-            ("Work Items", new[]
-            {
-                ("New work item", "Ctrl+N"),
-                ("Open work item sheet", "Ctrl+O"),
-                ("Rename work item", "Ctrl+Shift+R"),
-                ("Move to next / previous lane", "Ctrl+] / Ctrl+["),
-                ("Mark as Done", "Ctrl+Enter"),
-            }),
-        };
-
         var body = Ui.Column(12);
-        foreach (var (heading, rows) in sections)
+        foreach (var (heading, items) in Commands.Menus(this))
         {
+            var rows = new List<(string Label, string Keys)>();
+            var addedGoTo = false;
+            foreach (var command in items.OfType<AppCommand>().Where(c => c.HasShortcut))
+            {
+                if (command.Id.StartsWith("go-", StringComparison.Ordinal))
+                {
+                    if (!addedGoTo)
+                    {
+                        addedGoTo = true;
+                        rows.Add(("Go to Project 1–9", "Alt+1 – Alt+9"));
+                    }
+                    continue;
+                }
+                rows.Add((command.Title.TrimEnd('…'), command.AllShortcutsText));
+            }
+            if (rows.Count == 0) continue;
+
             var group = Ui.Column(4, Ui.BodyStrong(heading));
             foreach (var (label, keys) in rows)
             {
