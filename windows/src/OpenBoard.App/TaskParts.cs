@@ -109,6 +109,14 @@ public static class Parts
 
     public static Border ModuleChip(Module module) => Chip(Ui.Icon("", 11, Ui.TextSecondary), module.Name, tip: "Module");
 
+    public static Border AgentChip(string agent, string session)
+    {
+        var blocked = string.Equals(session, "blocked", StringComparison.OrdinalIgnoreCase);
+        var text = blocked ? $"{agent} · blocked" : agent;
+        var brush = blocked ? Ui.Caution : Ui.Accent;
+        return Chip(Ui.Icon("", 11, brush), text, brush, $"Claimed by {agent} ({(string.IsNullOrEmpty(session) ? "working" : session)})");
+    }
+
     public static FrameworkElement ProgressBar(double fraction, Brush tint, double height = 4)
     {
         var track = new Grid { Height = height, CornerRadius = new CornerRadius(height / 2), Background = Ui.Divider };

@@ -49,6 +49,8 @@ pub const TOOLS: &[Tool] = &[
                     "status": { "type": "string", "description": "Lane name or status: backlog, todo, doing, done" },
                     "label": { "type": "string" },
                     "module": { "type": "string" },
+                    "agent": { "type": "string", "description": "Filter by claiming agent name" },
+                    "session": { "type": "string", "enum": ["working", "blocked", "idle"], "description": "Filter by agent session state" },
                     "include_done": { "type": "boolean" },
                     "archived": { "type": "boolean", "description": "List the archived work items instead" }
                 },
@@ -112,7 +114,8 @@ pub const TOOLS: &[Tool] = &[
                     "labels": { "type": "array", "items": { "type": "string" } },
                     "add_labels": { "type": "array", "items": { "type": "string" } },
                     "remove_labels": { "type": "array", "items": { "type": "string" } },
-                    "module": { "type": "string", "description": "Module name, or empty to clear" }
+                    "module": { "type": "string", "description": "Module name, or empty to clear" },
+                    "agent_session": { "type": "string", "enum": ["working", "blocked", "idle"], "description": "Update agent session state" }
                 },
                 "required": ["id"]
             })
@@ -126,6 +129,25 @@ pub const TOOLS: &[Tool] = &[
     Tool {
         name: "restore_task",
         description: "Bring an archived work item back to the board, in the lane it left.",
+        schema: || json!({ "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] }),
+    },
+    Tool {
+        name: "claim_task",
+        description: "Claim a work item for an agent (atomic check, sets working, moves to In Progress). Refused if another agent holds it in working.",
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description": "Task id, like WEB-12" },
+                    "agent": { "type": "string", "description": "Short agent name, like claude or codex" }
+                },
+                "required": ["id", "agent"]
+            })
+        },
+    },
+    Tool {
+        name: "release_task",
+        description: "Release a claimed work item (sets session to idle) so another agent can take it.",
         schema: || json!({ "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] }),
     },
 ];
@@ -142,6 +164,8 @@ pub fn call(store: &Arc<ProjectStore>, tool: &str, args: &Value) -> Result<Value
         "update_task" => update_task(store, &args),
         "archive_task" => archive_task(store, &args),
         "restore_task" => restore_task(store, &args),
+        "claim_task" => claim_task(store, &args),
+        "release_task" => release_task(store, &args),
         "delete_task" => delete_task(store, &args),
         other => Err(CoreError::invalid(format!("Unknown tool '{other}'."))),
     }
@@ -215,6 +239,12 @@ impl Context {
         });
         if task.archived_at.is_some() {
             value["archived"] = json!(true);
+        }
+        if !task.agent.is_empty() {
+            value["agent"] = json!(task.agent);
+        }
+        if !task.agent_session.is_empty() {
+            value["agent_session"] = json!(task.agent_session);
         }
         if full {
             value["project"] = json!(self.project.name);
@@ -366,6 +396,8 @@ fn list_tasks(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     let label_names = args.text("label").filter(|s| !s.is_empty()).map(|s| vec![s]).or_else(|| args.list("labels"));
     let label = label_names.filter(|names| !names.is_empty()).map(|names| context.label_ids(&names)).transpose()?;
     let module = args.text("module").filter(|s| !s.is_empty()).map(|s| context.module_id(&s)).transpose()?.flatten();
+    let agent_filter = args.text("agent").filter(|s| !s.trim().is_empty()).map(|s| s.trim().to_lowercase());
+    let session_filter = args.text("session").filter(|s| !s.trim().is_empty()).map(|s| s.trim().to_lowercase());
     let include_done = args.flag("include_done")
         || lanes.as_ref().is_some_and(|ids| {
             context.lanes.iter().any(|lane| ids.contains(&lane.id) && lane.status == TaskStatus::Done)
@@ -385,6 +417,8 @@ fn list_tasks(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
         .filter(|task| lanes.as_ref().is_none_or(|ids| ids.contains(&task.lane_id)))
         .filter(|task| label.as_ref().is_none_or(|ids| ids.iter().all(|id| task.label_ids.contains(id))))
         .filter(|task| module.as_ref().is_none_or(|id| task.module_id.as_ref() == Some(id)))
+        .filter(|task| agent_filter.as_ref().is_none_or(|a| task.agent.to_lowercase() == *a))
+        .filter(|task| session_filter.as_ref().is_none_or(|s| task.agent_session.to_lowercase() == *s))
         .map(|task| context.task_json(task, false))
         .collect();
     Ok(json!(listed))
@@ -472,6 +506,9 @@ fn update_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     if let Some(module) = args.text("module") {
         task.module_id = context.module_id(&module)?;
     }
+    if let Some(session) = args.text("agent_session").or_else(|| args.text("session")) {
+        task.agent_session = session;
+    }
     let mut labels = task.label_ids.clone();
     if let Some(names) = args.list("labels") {
         labels = context.label_ids(&names)?;
@@ -510,6 +547,17 @@ fn archive_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
 fn restore_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     let (context, task) = find_task(store, &args.required("id")?)?;
     Ok(context.task_json(&store.restore_task(task.id)?, true))
+}
+
+fn claim_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
+    let (context, task) = find_task(store, &args.required("id")?)?;
+    let agent = args.required("agent")?;
+    Ok(context.task_json(&store.claim_task(task.id, agent)?, true))
+}
+
+fn release_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
+    let (context, task) = find_task(store, &args.required("id")?)?;
+    Ok(context.task_json(&store.release_task(task.id)?, true))
 }
 
 fn delete_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
@@ -683,6 +731,16 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
             need(1, &format!("{command} <ID>"))?;
             options.insert("id".into(), json!(positional[0]));
             if command == "archive" { "archive_task" } else { "restore_task" }
+        }
+        "claim" => {
+            need(1, "claim <ID> --agent <NAME>")?;
+            options.insert("id".into(), json!(positional[0]));
+            "claim_task"
+        }
+        "release" => {
+            need(1, "release <ID>")?;
+            options.insert("id".into(), json!(positional[0]));
+            "release_task"
         }
         "delete" => {
             need(1, "delete <ID> --yes")?;
@@ -936,7 +994,9 @@ mod tests {
                 "create_task",
                 "update_task",
                 "archive_task",
-                "restore_task"
+                "restore_task",
+                "claim_task",
+                "release_task"
             ]
         );
 
@@ -965,5 +1025,22 @@ mod tests {
         assert_eq!(bad["result"]["isError"], true);
         let unknown = handle_mcp(&store, &json!({ "jsonrpc": "2.0", "id": 6, "method": "resources/list" })).unwrap();
         assert_eq!(unknown["error"]["code"], -32601);
+    }
+
+    #[test]
+    fn agents_claim_release_and_filter_tasks() {
+        let store = store();
+        run(&store, "create_task", json!({ "project": "WEB", "title": "Fix bug" })).unwrap();
+        let claimed = run(&store, "claim_task", json!({ "id": "WEB-1", "agent": "claude" })).unwrap();
+        assert_eq!(claimed["agent"], "claude");
+        assert_eq!(claimed["agent_session"], "working");
+        assert_eq!(claimed["status"], "doing");
+
+        let mine =
+            run(&store, "list_tasks", json!({ "project": "WEB", "agent": "claude", "session": "working" })).unwrap();
+        assert_eq!(mine.as_array().unwrap().len(), 1);
+
+        let released = run(&store, "release_task", json!({ "id": "WEB-1" })).unwrap();
+        assert_eq!(released["agent_session"], "idle");
     }
 }

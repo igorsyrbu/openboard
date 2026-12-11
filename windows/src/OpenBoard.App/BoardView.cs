@@ -317,6 +317,7 @@ public sealed class BoardView
         var showsDue = Settings.Bool(SettingKey.ShowDueDate) && task.DueDate is not null;
         var showsLabels = Settings.Bool(SettingKey.ShowLabels) && labels.Count > 0;
         var showsModule = Settings.Bool(SettingKey.ShowModule) && module is not null;
+        var showsAgent = !string.IsNullOrEmpty(task.Agent) && !string.Equals(task.AgentSession, "idle", StringComparison.OrdinalIgnoreCase);
         var isDone = task.Status == TaskStatus.Done;
 
         var column = new StackPanel { Spacing = density.Spacing() };
@@ -351,9 +352,10 @@ public sealed class BoardView
             }
             column.Children.Add(title);
         }
-        if (showsPriority || showsDue || showsLabels || showsModule)
+        if (showsAgent || showsPriority || showsDue || showsLabels || showsModule)
         {
             var chips = new FlowPanel { Spacing = 4 };
+            if (showsAgent) chips.Children.Add(Parts.AgentChip(task.Agent, task.AgentSession));
             if (showsPriority) chips.Children.Add(Parts.Chip(Parts.PriorityIcon(task.Priority, 11), task.Priority.Title()));
             if (showsLabels)
             {

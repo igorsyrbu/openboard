@@ -21,6 +21,7 @@ public sealed class TaskPanel
     private readonly ScrollViewer historyScroll = new() { HorizontalScrollMode = ScrollMode.Disabled };
     private readonly TextBlock breadcrumb = Ui.Caption("");
     private readonly TextBlock identifier = Ui.Text("", 12, FontWeights.SemiBold, null).Id("panel-id");
+    private readonly StackPanel agentHost = new() { Orientation = Orientation.Horizontal, Visibility = Visibility.Collapsed };
     private readonly TextBox title = new() { TextWrapping = TextWrapping.Wrap, FontSize = 17, FontWeight = FontWeights.SemiBold, PlaceholderText = "Title", AcceptsReturn = false };
     private readonly Button saveTitle;
     private readonly ComboBox status = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
@@ -139,6 +140,7 @@ public sealed class TaskPanel
 
         var head = Ui.Column(6,
             Ui.Columns("*,auto", Ui.Row(6, breadcrumb, Ui.Icon("", 9, Ui.TextTertiary), identifier), copy),
+            agentHost,
             Ui.Columns("*,auto", title, saveTitle));
         var properties = Ui.Column(6,
             Property("Status", "", status),
@@ -267,6 +269,16 @@ public sealed class TaskPanel
             }
             due.Date = Day.Date(task.DueDate) is { } date ? new DateTimeOffset(date) : null;
             clearDue.Visibility = task.DueDate is null ? Visibility.Collapsed : Visibility.Visible;
+            agentHost.Children.Clear();
+            if (!string.IsNullOrEmpty(task.Agent) && !string.Equals(task.AgentSession, "idle", StringComparison.OrdinalIgnoreCase))
+            {
+                agentHost.Children.Add(Parts.AgentChip(task.Agent, task.AgentSession));
+                agentHost.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                agentHost.Visibility = Visibility.Collapsed;
+            }
             RenderLabels(task);
             RenderDates(task);
             UpdateSaveButtons();

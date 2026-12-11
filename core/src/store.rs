@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use rusqlite::Connection;
+use rusqlite::{Connection, TransactionBehavior};
 
 use crate::db;
 use crate::error::CoreError;
@@ -370,6 +370,8 @@ impl ProjectStore {
             cycle_id: None,
             module_id: None,
             archived_at: None,
+            agent: String::new(),
+            agent_session: String::new(),
         }
         .with_status(lane.status);
         if at_top {
@@ -404,6 +406,7 @@ impl ProjectStore {
         {
             return Err(CoreError::invalid("A task can only join a module of its own project."));
         }
+        let session = validate_agent_session(&task.agent_session)?;
         let edited = TaskItem {
             title,
             notes: task.notes,
@@ -412,6 +415,8 @@ impl ProjectStore {
             due_date: task.due_date,
             cycle_id: task.cycle_id,
             module_id: task.module_id,
+            agent: task.agent.trim().to_string(),
+            agent_session: session,
             ..saved.clone()
         };
         db::upsert_task(&connection, &edited)?;
@@ -639,6 +644,46 @@ impl ProjectStore {
         db::task_changes(&self.connection(), Some(&task_id))
     }
 
+    /// Atomically claims a task for `agent`, sets `agent_session = "working"`, and moves it to the
+    /// first In Progress lane when not already in progress. Refuses if another agent holds it in `working`.
+    pub fn claim_task(&self, task_id: String, agent: String) -> Result<TaskItem, CoreError> {
+        let agent = required_text(&agent, "Agent name")?;
+        let mut connection = self.connection();
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let saved = db::task(&transaction, &task_id)?;
+        if saved.agent_session == "working" && !saved.agent.is_empty() {
+            if saved.agent.eq_ignore_ascii_case(&agent) {
+                return Ok(saved);
+            }
+            return Err(CoreError::invalid(format!("This work item is already claimed by '{}'.", saved.agent)));
+        }
+        let mut claimed = TaskItem { agent, agent_session: "working".into(), ..saved.clone() };
+        db::upsert_task(&transaction, &claimed)?;
+        record_edits(&transaction, &saved, &claimed)?;
+        if claimed.status != TaskStatus::Doing
+            && let Some(doing) = db::first_lane_with_status(&transaction, &claimed.project_id, TaskStatus::Doing)?
+        {
+            claimed = move_task(&transaction, &claimed.id, &doing.id, 0)?;
+        }
+        transaction.commit()?;
+        Ok(claimed)
+    }
+
+    /// Releases a claimed task (`agent_session = "idle"`) so another agent can take it.
+    pub fn release_task(&self, task_id: String) -> Result<TaskItem, CoreError> {
+        let mut connection = self.connection();
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let saved = db::task(&transaction, &task_id)?;
+        let released = TaskItem {
+            agent_session: if saved.agent.is_empty() { String::new() } else { "idle".into() },
+            ..saved.clone()
+        };
+        db::upsert_task(&transaction, &released)?;
+        record_edits(&transaction, &saved, &released)?;
+        transaction.commit()?;
+        Ok(released)
+    }
+
     /// Changes whenever another connection (the `openboard` command, an agent) commits to the store,
     /// so the app knows to reload. Its own writes don't change it.
     pub fn data_version(&self) -> Result<i64, CoreError> {
@@ -735,7 +780,29 @@ fn record_edits(connection: &Connection, saved: &TaskItem, edited: &TaskItem) ->
         };
         record(connection, id, "cycle", &name(&saved.cycle_id), &name(&edited.cycle_id))?;
     }
+    if saved.agent != edited.agent || saved.agent_session != edited.agent_session {
+        let format_claim = |agent: &str, session: &str| match (agent, session) {
+            ("", _) => String::new(),
+            (a, "") => a.to_string(),
+            (a, s) => format!("{a} ({s})"),
+        };
+        record(
+            connection,
+            id,
+            "agent",
+            &format_claim(&saved.agent, &saved.agent_session),
+            &format_claim(&edited.agent, &edited.agent_session),
+        )?;
+    }
     Ok(())
+}
+
+fn validate_agent_session(value: &str) -> Result<String, CoreError> {
+    let trimmed = value.trim().to_lowercase();
+    match trimmed.as_str() {
+        "" | "working" | "blocked" | "idle" => Ok(trimmed),
+        _ => Err(CoreError::invalid(format!("Agent session '{trimmed}' is not one of working, blocked, idle."))),
+    }
 }
 
 fn move_task(connection: &Connection, id: &str, lane_id: &str, index: u32) -> Result<TaskItem, CoreError> {
@@ -748,12 +815,23 @@ fn move_task(connection: &Connection, id: &str, lane_id: &str, index: u32) -> Re
         db::task_ids_in_lane(connection, &lane.id)?.into_iter().filter(|other| other != id).collect();
     order.insert((index as usize).min(order.len()), id.to_string());
     let from = task.lane_id.clone();
-    let moved = TaskItem { lane_id: lane.id.clone(), ..task }.with_status(lane.status);
+    let had_claim = !task.agent.is_empty() || !task.agent_session.is_empty();
+    let old_agent = task.agent.clone();
+    let old_session = task.agent_session.clone();
+    let mut moved = TaskItem { lane_id: lane.id.clone(), ..task }.with_status(lane.status);
+    if lane.status == TaskStatus::Done && had_claim {
+        moved.agent.clear();
+        moved.agent_session.clear();
+    }
     db::upsert_task(connection, &moved)?;
     db::set_task_order(connection, &order)?;
     if from != lane.id {
         let old = db::lane(connection, &from).map(|lane| lane.name).unwrap_or_default();
         record(connection, id, "status", &old, &lane.name)?;
+    }
+    if lane.status == TaskStatus::Done && had_claim {
+        let old = if old_session.is_empty() { old_agent } else { format!("{old_agent} ({old_session})") };
+        record(connection, id, "agent", &old, "")?;
     }
     db::task(connection, id)
 }
@@ -1515,5 +1593,39 @@ mod tests {
         assert_eq!(titles(store.tasks(project.id.clone()).unwrap()), ["Old idea", "Keep"]);
         let fields: Vec<String> = store.task_history(task.id.clone()).unwrap().into_iter().map(|c| c.field).collect();
         assert_eq!(&fields[..2], ["restored", "archived"]);
+    }
+
+    #[test]
+    fn agent_claim_prevents_collisions_and_clears_on_done() {
+        let store = store();
+        let project = store.create_project("Website".into()).unwrap();
+        let todo = lane(&store, &project, TaskStatus::Todo);
+        let done = lane(&store, &project, TaskStatus::Done);
+        let task = store.create_task(todo.id.clone(), "Build feature".into(), false).unwrap();
+
+        // Claiming moves to Doing and sets agent + working.
+        let claimed = store.claim_task(task.id.clone(), "claude".into()).unwrap();
+        assert_eq!(claimed.agent, "claude");
+        assert_eq!(claimed.agent_session, "working");
+        assert_eq!(claimed.status, TaskStatus::Doing);
+
+        // Claiming again with the same agent succeeds idempotently.
+        assert_eq!(store.claim_task(task.id.clone(), "claude".into()).unwrap().agent, "claude");
+
+        // Another agent is refused while working.
+        assert!(matches!(store.claim_task(task.id.clone(), "codex".into()), Err(CoreError::InvalidInput { .. })));
+
+        // Releasing sets idle so another agent can claim it.
+        let released = store.release_task(task.id.clone()).unwrap();
+        assert_eq!(released.agent_session, "idle");
+        let taken = store.claim_task(task.id.clone(), "codex".into()).unwrap();
+        assert_eq!(taken.agent, "codex");
+        assert_eq!(taken.agent_session, "working");
+
+        // Moving to Done clears the claim.
+        let finished = store.move_task(task.id.clone(), done.id.clone(), 0).unwrap();
+        assert_eq!(finished.agent, "");
+        assert_eq!(finished.agent_session, "");
+        assert!(store.task_history(task.id.clone()).unwrap().iter().any(|h| h.field == "agent"));
     }
 }

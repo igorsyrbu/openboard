@@ -69,6 +69,8 @@ public sealed class ProjectStore : IDisposable
     public TaskItem RestoreTask(string id) => Call<TaskItem>("restore_task", new { id });
     public List<TaskItem> ArchivedTasks(string projectId) => Call<List<TaskItem>>("archived_tasks", new { project_id = projectId });
     public List<TaskChange> TaskHistory(string taskId) => Call<List<TaskChange>>("task_history", new { task_id = taskId });
+    public TaskItem ClaimTask(string taskId, string agent) => Call<TaskItem>("claim_task", new { task_id = taskId, agent });
+    public TaskItem ReleaseTask(string taskId) => Call<TaskItem>("release_task", new { task_id = taskId });
 
 
     public SearchResults Search(string query, int limit) => Call<SearchResults>("search", new { query, limit = Index(limit) });

@@ -224,6 +224,12 @@ pub struct TaskItem {
     /// When the task was archived: hidden from the board, lists, and search, and kept until restored.
     #[serde(default)]
     pub archived_at: Option<i64>,
+    /// Short name of the agent holding this work item (e.g. `claude`, `codex`), or empty.
+    #[serde(default)]
+    pub agent: String,
+    /// Claim session state: `""`, `"working"`, `"blocked"`, or `"idle"`.
+    #[serde(default)]
+    pub agent_session: String,
 }
 
 /// One change to a task, for its history: which field, from what, to what, and when. Values are the
