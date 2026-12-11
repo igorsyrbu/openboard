@@ -4,6 +4,7 @@ pub mod agent;
 pub mod cli;
 mod db;
 mod error;
+mod external_import;
 pub mod ffi;
 mod git;
 mod model;

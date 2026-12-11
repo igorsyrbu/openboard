@@ -792,6 +792,10 @@ impl ProjectStore {
     pub fn import_json(&self, json: String, mode: ImportMode) -> Result<ImportSummary, CoreError> {
         transfer::import(&mut self.connection(), &json, mode)
     }
+
+    pub fn import_external(&self, project_id: String, content: String) -> Result<i64, CoreError> {
+        crate::external_import::import_external(self, &project_id, &content)
+    }
 }
 
 impl ProjectStore {
