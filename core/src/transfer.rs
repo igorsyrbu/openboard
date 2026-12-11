@@ -6,17 +6,19 @@ use serde::{Deserialize, Serialize};
 use crate::db;
 use crate::error::CoreError;
 use crate::model::{
-    Cycle, DEFAULT_PROJECT_ICON, Lane, Module, PROJECT_COLORS, Pin, Project, TaskChange, TaskItem, TaskLabel,
-    normalized_key, normalized_theme_colors, required_text, suggested_key, validate_cycle_dates, validate_date,
+    Cycle, DEFAULT_PROJECT_ICON, ItemLink, Lane, LinkKind, Module, PROJECT_COLORS, Pin, Project, TaskChange, TaskItem,
+    TaskLabel, normalized_key, normalized_theme_colors, required_text, suggested_key, validate_cycle_dates,
+    validate_date,
 };
 
 const FORMAT: &str = "openboard";
 /// Version 2 added lanes, version 3 project keys, task numbers, labels, and five priorities,
-/// version 4 task types, cycles, and modules, version 5 project themes, version 6 sidebar pins, version 7 task history, version 8 archived tasks.
+/// version 4 task types, cycles, and modules, version 5 project themes, version 6 sidebar pins,
+/// version 7 task history, version 8 archived tasks, version 9 work item links, version 10 parent/child tasks.
 /// Older files still import:
 /// tasks land in lanes by status and get keys and numbers on the way in, and projects get the
 /// default theme.
-const VERSION: u32 = 8;
+const VERSION: u32 = 10;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 #[serde(rename_all = "lowercase")]
@@ -52,6 +54,8 @@ struct ExportFile {
     pins: Vec<Pin>,
     #[serde(default)]
     history: Vec<TaskChange>,
+    #[serde(default)]
+    links: Vec<ItemLink>,
 }
 
 pub(crate) fn export(connection: &Connection) -> Result<String, CoreError> {
@@ -66,6 +70,20 @@ pub(crate) fn export_project(connection: &Connection, project_id: &str) -> Resul
 
 fn export_projects(connection: &Connection, only: Option<&str>) -> Result<String, CoreError> {
     let keep = |id: &str| only.is_none_or(|only| only == id);
+    let exported_tasks: Vec<TaskItem> =
+        db::all_tasks(connection)?.into_iter().filter(|t| keep(&t.project_id)).collect();
+    let exported_task_ids: HashSet<&str> = exported_tasks.iter().map(|t| t.id.as_str()).collect();
+    let history = db::task_changes(connection, None)?
+        .into_iter()
+        .filter(|c| exported_task_ids.contains(c.task_id.as_str()))
+        .collect();
+    let links = db::item_links(connection, None)?
+        .into_iter()
+        .filter(|l| {
+            exported_task_ids.contains(l.source_item.as_str())
+                && l.target_item.as_deref().is_none_or(|t| exported_task_ids.contains(t))
+        })
+        .collect();
     let file = ExportFile {
         format: FORMAT.into(),
         version: VERSION,
@@ -75,13 +93,10 @@ fn export_projects(connection: &Connection, only: Option<&str>) -> Result<String
         labels: db::all_labels(connection)?.into_iter().filter(|l| keep(&l.project_id)).collect(),
         cycles: db::cycles(connection, only)?,
         modules: db::modules(connection, only)?,
-        tasks: db::all_tasks(connection)?.into_iter().filter(|t| keep(&t.project_id)).collect(),
+        tasks: exported_tasks,
         pins: db::pins(connection, only)?,
-        history: {
-            let tasks: HashSet<String> =
-                db::all_tasks(connection)?.into_iter().filter(|t| keep(&t.project_id)).map(|t| t.id).collect();
-            db::task_changes(connection, None)?.into_iter().filter(|c| tasks.contains(&c.task_id)).collect()
-        },
+        history,
+        links,
     };
     serde_json::to_string_pretty(&file).map_err(|error| CoreError::Storage { message: error.to_string() })
 }
@@ -94,8 +109,8 @@ pub(crate) fn import(connection: &mut Connection, json: &str, mode: ImportMode) 
     let transaction = connection.transaction()?;
     if mode == ImportMode::Replace {
         transaction.execute_batch(
-            "DELETE FROM task_change; DELETE FROM pin; DELETE FROM task; DELETE FROM label; DELETE FROM cycle; DELETE FROM module; \
-             DELETE FROM lane; DELETE FROM project;",
+            "DELETE FROM item_link; DELETE FROM task_change; DELETE FROM pin; DELETE FROM task; DELETE FROM label; \
+             DELETE FROM cycle; DELETE FROM module; DELETE FROM lane; DELETE FROM project;",
         )?;
     }
     for (index, project) in file.projects.iter().enumerate() {
@@ -172,6 +187,17 @@ pub(crate) fn import(connection: &mut Connection, json: &str, mode: ImportMode) 
         let number = db::take_task_number(&transaction, &task.project_id)?;
         place_task(&transaction, task, number)?;
     }
+    // Second pass for parent_id so child tasks can appear before their parent in the file.
+    for task in &file.tasks {
+        if let Some(parent_id) = &task.parent_id
+            && parent_id != &task.id
+            && db::task(&transaction, parent_id).is_ok_and(|p| p.project_id == task.project_id)
+        {
+            let mut saved = db::task(&transaction, &task.id)?;
+            saved.parent_id = Some(parent_id.clone());
+            db::upsert_task(&transaction, &saved)?;
+        }
+    }
     // History of tasks in the file replaces what the store had for them.
     let with_history: HashSet<&str> = file.history.iter().map(|change| change.task_id.as_str()).collect();
     for task_id in &with_history {
@@ -196,6 +222,27 @@ pub(crate) fn import(connection: &mut Connection, json: &str, mode: ImportMode) 
             db::upsert_pin(&transaction, pin)?;
         }
     }
+    // Links whose source or target task is missing (or malformed) are dropped, not an error.
+    for link in &file.links {
+        if db::task(&transaction, &link.source_item).is_err() {
+            continue;
+        }
+        let valid = match link.kind {
+            LinkKind::Blocks | LinkKind::Relates => {
+                link.target_ref.is_none()
+                    && link
+                        .target_item
+                        .as_deref()
+                        .is_some_and(|target| target != link.source_item && db::task(&transaction, target).is_ok())
+            }
+            LinkKind::Evidence => {
+                link.target_item.is_none() && link.target_ref.as_deref().is_some_and(|r| !r.trim().is_empty())
+            }
+        };
+        if valid {
+            db::upsert_item_link(&transaction, link)?;
+        }
+    }
     transaction.commit()?;
 
     Ok(ImportSummary { projects: file.projects.len() as u32, tasks: file.tasks.len() as u32 })
@@ -214,7 +261,8 @@ fn place_task(connection: &Connection, task: &TaskItem, number: i64) -> Result<(
         task.cycle_id.clone().filter(|id| db::cycle(connection, id).is_ok_and(|c| in_project(&c.project_id)));
     let module_id =
         task.module_id.clone().filter(|id| db::module(connection, id).is_ok_and(|m| in_project(&m.project_id)));
-    let placed = TaskItem { lane_id: lane.id, number, cycle_id, module_id, ..task.clone() }.with_status(lane.status);
+    let placed = TaskItem { lane_id: lane.id, number, cycle_id, module_id, parent_id: None, ..task.clone() }
+        .with_status(lane.status);
     db::upsert_task(connection, &placed)?;
     let label_ids: Vec<String> = task
         .label_ids

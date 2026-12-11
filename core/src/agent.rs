@@ -5,12 +5,13 @@
 //! Agents name things the way people see them: projects by key (`WEB`), tasks by id (`WEB-12`), lanes
 //! by name or status ("In Progress", "doing"), labels and modules by name.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
 
 use crate::error::CoreError;
-use crate::model::{Lane, Module, Priority, Project, TaskItem, TaskKind, TaskLabel, TaskStatus};
+use crate::model::{ItemLink, Lane, LinkKind, Module, Priority, Project, TaskItem, TaskKind, TaskLabel, TaskStatus};
 use crate::store::ProjectStore;
 
 const AGENTS_MD: &str = include_str!("../../AGENTS.md");
@@ -49,8 +50,10 @@ pub const TOOLS: &[Tool] = &[
                     "status": { "type": "string", "description": "Lane name or status: backlog, todo, doing, done" },
                     "label": { "type": "string" },
                     "module": { "type": "string" },
+                    "parent": { "type": "string", "description": "Filter by parent task id, like WEB-12" },
                     "include_done": { "type": "boolean" },
-                    "archived": { "type": "boolean", "description": "List the archived work items instead" }
+                    "archived": { "type": "boolean", "description": "List the archived work items instead" },
+                    "blocked": { "type": "boolean", "description": "List only open items blocked by an unfinished item" }
                 },
                 "required": ["project"]
             })
@@ -88,6 +91,7 @@ pub const TOOLS: &[Tool] = &[
                     "due": { "type": "string", "description": "YYYY-MM-DD" },
                     "labels": { "type": "array", "items": { "type": "string" } },
                     "module": { "type": "string" },
+                    "parent": { "type": "string", "description": "Parent task id, like WEB-12" },
                     "top": { "type": "boolean", "description": "Put it at the top of the lane" }
                 },
                 "required": ["project", "title"]
@@ -112,7 +116,8 @@ pub const TOOLS: &[Tool] = &[
                     "labels": { "type": "array", "items": { "type": "string" } },
                     "add_labels": { "type": "array", "items": { "type": "string" } },
                     "remove_labels": { "type": "array", "items": { "type": "string" } },
-                    "module": { "type": "string", "description": "Module name, or empty to clear" }
+                    "module": { "type": "string", "description": "Module name, or empty to clear" },
+                    "parent": { "type": "string", "description": "Parent task id, like WEB-12, or empty to clear" }
                 },
                 "required": ["id"]
             })
@@ -148,6 +153,35 @@ pub const TOOLS: &[Tool] = &[
         description: "Bring an archived work item back to the board, in the lane it left.",
         schema: || json!({ "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] }),
     },
+    Tool {
+        name: "link_task",
+        description: "Link a work item to another item (blocks, relates) or to an evidence URL or file path (evidence).",
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description": "Source task id, like WEB-12" },
+                    "kind": { "type": "string", "enum": ["blocks", "relates", "evidence"] },
+                    "target": { "type": "string", "description": "Target task id (for blocks/relates) or URL/path (for evidence)" }
+                },
+                "required": ["id", "kind", "target"]
+            })
+        },
+    },
+    Tool {
+        name: "unlink_task",
+        description: "Remove a link from a work item by its link id.",
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description": "Task id, like WEB-12" },
+                    "link_id": { "type": "string", "description": "Link id from get_task" }
+                },
+                "required": ["id", "link_id"]
+            })
+        },
+    },
 ];
 
 /// Runs one tool. `delete_task` is here too, for the command; MCP clients don't see it.
@@ -162,6 +196,8 @@ pub fn call(store: &Arc<ProjectStore>, tool: &str, args: &Value) -> Result<Value
         "update_task" => update_task(store, &args),
         "archive_task" => archive_task(store, &args),
         "restore_task" => restore_task(store, &args),
+        "link_task" => link_task(store, &args),
+        "unlink_task" => unlink_task(store, &args),
         "log_time" => log_time(store, &args),
         "list_time" => list_time(store, &args),
         "start_timer" => start_timer(store, &args),
@@ -390,6 +426,11 @@ fn list_tasks(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     let label_names = args.text("label").filter(|s| !s.is_empty()).map(|s| vec![s]).or_else(|| args.list("labels"));
     let label = label_names.filter(|names| !names.is_empty()).map(|names| context.label_ids(&names)).transpose()?;
     let module = args.text("module").filter(|s| !s.is_empty()).map(|s| context.module_id(&s)).transpose()?.flatten();
+    let parent = args
+        .text("parent")
+        .filter(|s| !s.trim().is_empty())
+        .map(|id| find_task(store, &id).map(|(_, t)| t.id))
+        .transpose()?;
     let include_done = args.flag("include_done")
         || lanes.as_ref().is_some_and(|ids| {
             context.lanes.iter().any(|lane| ids.contains(&lane.id) && lane.status == TaskStatus::Done)
@@ -400,16 +441,31 @@ fn list_tasks(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     }
     // Board order: lane by lane, then each lane's order.
     let mut tasks = store.tasks(context.project.id.clone())?;
+    let blocked_ids: HashSet<String> = store.blocked_task_ids(Some(context.project.id.clone()))?.into_iter().collect();
+    let only_blocked = args.flag("blocked");
     tasks.sort_by_key(|task| {
         (context.lanes.iter().position(|lane| lane.id == task.lane_id).unwrap_or(usize::MAX), task.sort_order)
     });
     let listed: Vec<Value> = tasks
         .iter()
         .filter(|task| include_done || task.status != TaskStatus::Done)
+        .filter(|task| !only_blocked || blocked_ids.contains(&task.id))
         .filter(|task| lanes.as_ref().is_none_or(|ids| ids.contains(&task.lane_id)))
         .filter(|task| label.as_ref().is_none_or(|ids| ids.iter().all(|id| task.label_ids.contains(id))))
         .filter(|task| module.as_ref().is_none_or(|id| task.module_id.as_ref() == Some(id)))
-        .map(|task| context.task_json(task, false))
+        .filter(|task| parent.as_ref().is_none_or(|id| task.parent_id.as_ref() == Some(id)))
+        .map(|task| {
+            let mut item = context.task_json(task, false);
+            if blocked_ids.contains(&task.id) {
+                item["blocked"] = json!(true);
+            }
+            if let Some(pid) = &task.parent_id
+                && let Some(p) = tasks.iter().find(|t| &t.id == pid)
+            {
+                item["parent"] = json!(format!("{}-{}", context.project.key, p.number));
+            }
+            item
+        })
         .collect();
     Ok(json!(listed))
 }
@@ -417,6 +473,24 @@ fn list_tasks(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
 fn get_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     let (context, task) = find_task(store, &args.required("id")?)?;
     let mut value = context.task_json(&task, true);
+    let blocked_ids: HashSet<String> = store.blocked_task_ids(Some(context.project.id.clone()))?.into_iter().collect();
+    if blocked_ids.contains(&task.id) {
+        value["blocked"] = json!(true);
+    }
+    let links = store.item_links(Some(task.id.clone()))?;
+    value["links"] =
+        json!(links.iter().map(|link| format_link_json(store, &task.id, link)).collect::<Result<Vec<_>, _>>()?);
+    if let Some(pid) = &task.parent_id {
+        let all = store
+            .tasks(context.project.id.clone())?
+            .into_iter()
+            .chain(store.archived_tasks(context.project.id.clone())?);
+        if let Some(p) = all.into_iter().find(|t| &t.id == pid) {
+            value["parent"] = json!(format!("{}-{}", context.project.key, p.number));
+        }
+    }
+    value["subtasks"] =
+        json!(store.subtasks(task.id.clone())?.iter().map(|child| context.task_json(child, false)).collect::<Vec<_>>());
     value["history"] = json!(
         store
             .task_history(task.id.clone())?
@@ -449,6 +523,17 @@ fn create_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     // Check everything before creating, so a bad label leaves no half-made task behind.
     let labels = args.list("labels").map(|names| context.label_ids(&names)).transpose()?;
     let module = args.text("module").map(|name| context.module_id(&name)).transpose()?.flatten();
+    let parent = args
+        .text("parent")
+        .filter(|p| !p.trim().is_empty())
+        .map(|id| {
+            let (_, p) = find_task(store, &id)?;
+            if p.project_id != context.project.id {
+                return Err(CoreError::invalid("A parent work item must be in the same project."));
+            }
+            Ok(p.id)
+        })
+        .transpose()?;
     let priority = args.text("priority").map(|p| parse_priority(&p)).transpose()?;
     let kind = args.text("type").map(|k| parse_kind(&k)).transpose()?;
     let due = args.text("due").filter(|d| !d.trim().is_empty());
@@ -463,6 +548,7 @@ fn create_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
         kind: kind.unwrap_or(created.kind),
         due_date: due,
         module_id: module,
+        parent_id: parent,
         ..created.clone()
     };
     let mut task = if task != created { store.update_task(task)? } else { task };
@@ -495,6 +581,14 @@ fn update_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     }
     if let Some(module) = args.text("module") {
         task.module_id = context.module_id(&module)?;
+    }
+    if let Some(parent) = args.text("parent") {
+        task.parent_id = if parent.trim().is_empty() {
+            None
+        } else {
+            let (_, p) = find_task(store, &parent)?;
+            Some(p.id)
+        };
     }
     let mut labels = task.label_ids.clone();
     if let Some(names) = args.list("labels") {
@@ -534,6 +628,69 @@ fn archive_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
 fn restore_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     let (context, task) = find_task(store, &args.required("id")?)?;
     Ok(context.task_json(&store.restore_task(task.id)?, true))
+}
+
+fn format_link_json(store: &ProjectStore, perspective_task_id: &str, link: &ItemLink) -> Result<Value, CoreError> {
+    let outgoing = link.source_item == perspective_task_id;
+    let target = match link.kind {
+        LinkKind::Blocks | LinkKind::Relates => {
+            let other_id = if outgoing { link.target_item.as_deref().unwrap_or("") } else { &link.source_item };
+            task_key_by_id(store, other_id)?
+        }
+        LinkKind::Evidence => link.target_ref.clone().unwrap_or_default(),
+    };
+    let relation = match (link.kind, outgoing) {
+        (LinkKind::Blocks, true) => "blocks",
+        (LinkKind::Blocks, false) => "blocked_by",
+        (LinkKind::Relates, _) => "relates",
+        (LinkKind::Evidence, _) => "evidence",
+    };
+    Ok(json!({
+        "id": link.id,
+        "kind": link.kind.as_str(),
+        "relation": relation,
+        "target": target,
+        "created_at": link.created_at,
+    }))
+}
+
+fn task_key_by_id(store: &ProjectStore, task_id: &str) -> Result<String, CoreError> {
+    for project in store.projects(true)? {
+        for task in store.tasks(project.id.clone())?.into_iter().chain(store.archived_tasks(project.id)?) {
+            if task.id == task_id {
+                return Ok(format!("{}-{}", project.key, task.number));
+            }
+        }
+    }
+    Ok(task_id.to_string())
+}
+
+fn link_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
+    let (_, source) = find_task(store, &args.required("id")?)?;
+    let kind_str = args.required("kind")?.trim().to_lowercase();
+    let kind = LinkKind::parse(&kind_str).ok_or_else(|| {
+        CoreError::invalid(format!("Link kind '{kind_str}' is not one of blocks, relates, evidence."))
+    })?;
+    let target_arg = args.required("target")?;
+    let link = match kind {
+        LinkKind::Blocks | LinkKind::Relates => {
+            let (_, target) = find_task(store, &target_arg)?;
+            store.create_item_link(source.id.clone(), kind, Some(target.id), None)?
+        }
+        LinkKind::Evidence => store.create_item_link(source.id.clone(), kind, None, Some(target_arg))?,
+    };
+    format_link_json(store, &source.id, &link)
+}
+
+fn unlink_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
+    let (_, task) = find_task(store, &args.required("id")?)?;
+    let link_id = args.required("link_id")?;
+    let links = store.item_links(Some(task.id.clone()))?;
+    if !links.iter().any(|l| l.id == link_id) {
+        return Err(CoreError::not_found(&link_id));
+    }
+    store.delete_item_link(link_id.clone())?;
+    Ok(json!({ "unlinked": link_id }))
 }
 
 fn parse_duration_seconds(raw: &str) -> Result<i64, CoreError> {
@@ -678,7 +835,7 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
         if let Some(name) = arg.strip_prefix("--") {
             let key = name.replace('-', "_");
             match key.as_str() {
-                "all" | "top" | "yes" | "archived" => {
+                "all" | "top" | "yes" | "archived" | "blocked" => {
                     options.insert(key, json!(true));
                 }
                 "no_due" => {
@@ -686,6 +843,9 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
                 }
                 "no_module" => {
                     options.insert("module".into(), json!(""));
+                }
+                "no_parent" => {
+                    options.insert("parent".into(), json!(""));
                 }
                 _ => {
                     let value =
@@ -793,6 +953,19 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
             need(1, &format!("{command} <ID>"))?;
             options.insert("id".into(), json!(positional[0]));
             if command == "archive" { "archive_task" } else { "restore_task" }
+        }
+        "link" => {
+            need(3, "link <ID> <blocks|relates|evidence> <TARGET>")?;
+            options.insert("id".into(), json!(positional[0]));
+            options.insert("kind".into(), json!(positional[1]));
+            options.insert("target".into(), json!(positional[2..].join(" ")));
+            "link_task"
+        }
+        "unlink" => {
+            need(2, "unlink <ID> <LINK_ID>")?;
+            options.insert("id".into(), json!(positional[0]));
+            options.insert("link_id".into(), json!(positional[1]));
+            "unlink_task"
         }
         "delete" => {
             need(1, "delete <ID> --yes")?;
@@ -1048,7 +1221,9 @@ mod tests {
                 "archive_task",
                 "log_time",
                 "list_time",
-                "restore_task"
+                "restore_task",
+                "link_task",
+                "unlink_task"
             ]
         );
 
@@ -1077,6 +1252,58 @@ mod tests {
         assert_eq!(bad["result"]["isError"], true);
         let unknown = handle_mcp(&store, &json!({ "jsonrpc": "2.0", "id": 6, "method": "resources/list" })).unwrap();
         assert_eq!(unknown["error"]["code"], -32601);
+    }
+
+    #[test]
+    fn agents_link_unlink_and_filter_blocked_tasks() {
+        let store = store();
+        run(&store, "create_task", json!({ "project": "WEB", "title": "First" })).unwrap();
+        run(&store, "create_task", json!({ "project": "WEB", "title": "Second" })).unwrap();
+
+        let cmd = parse_command(&["link".into(), "WEB-1".into(), "blocks".into(), "WEB-2".into()]).unwrap();
+        let Command::Tool(tool, args) = cmd else { panic!("expected link_task") };
+        let link = run(&store, tool, args).unwrap();
+        assert_eq!(link["relation"], "blocks");
+        assert_eq!(link["target"], "WEB-2");
+
+        let ev =
+            run(&store, "link_task", json!({ "id": "WEB-1", "kind": "evidence", "target": "https://example.com" }))
+                .unwrap();
+        assert_eq!(ev["kind"], "evidence");
+
+        let blocked = run(&store, "list_tasks", json!({ "project": "WEB", "blocked": true })).unwrap();
+        assert_eq!(blocked.as_array().unwrap().len(), 1);
+        assert_eq!(blocked[0]["id"], "WEB-2");
+        assert_eq!(blocked[0]["blocked"], true);
+
+        let shown = run(&store, "get_task", json!({ "id": "WEB-2" })).unwrap();
+        assert_eq!(shown["blocked"], true);
+        assert_eq!(shown["links"][0]["relation"], "blocked_by");
+        assert_eq!(shown["links"][0]["target"], "WEB-1");
+
+        let unlink_id = link["id"].as_str().unwrap().to_string();
+        run(&store, "unlink_task", json!({ "id": "WEB-2", "link_id": unlink_id })).unwrap();
+        let blocked_after = run(&store, "list_tasks", json!({ "project": "WEB", "blocked": true })).unwrap();
+        assert!(blocked_after.as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn agents_manage_parent_child_tasks() {
+        let store = store();
+        run(&store, "create_task", json!({ "project": "WEB", "title": "Epic" })).unwrap();
+        run(&store, "create_task", json!({ "project": "WEB", "title": "Subtask", "parent": "WEB-1" })).unwrap();
+
+        let shown = run(&store, "get_task", json!({ "id": "WEB-1" })).unwrap();
+        assert_eq!(shown["subtasks"].as_array().unwrap().len(), 1);
+        assert_eq!(shown["subtasks"][0]["id"], "WEB-2");
+
+        let children = run(&store, "list_tasks", json!({ "project": "WEB", "parent": "WEB-1" })).unwrap();
+        assert_eq!(children.as_array().unwrap().len(), 1);
+        assert_eq!(children[0]["parent"], "WEB-1");
+
+        run(&store, "update_task", json!({ "id": "WEB-2", "parent": "" })).unwrap();
+        let after = run(&store, "get_task", json!({ "id": "WEB-1" })).unwrap();
+        assert!(after["subtasks"].as_array().unwrap().is_empty());
     }
 
     #[test]
