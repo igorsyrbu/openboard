@@ -257,6 +257,9 @@ pub struct TaskItem {
     /// nothing holds the task. Never exported: a claim in a file is stale.
     #[serde(default, skip_serializing)]
     pub agent_claim: String,
+    /// Optional parent work item in the same project.
+    #[serde(default)]
+    pub parent_id: Option<String>,
 }
 
 /// One change to a task, for its history: which field, from what, to what, and when. Values are the

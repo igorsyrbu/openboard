@@ -24,6 +24,7 @@ const MIGRATIONS: &[Migration] = &[
     add_task_commit_metadata,
     add_project_repository,
     add_history_actor,
+    add_task_parent,
 ];
 
 pub(crate) const DEFAULT_LANES: [(&str, TaskStatus); 4] = [
@@ -41,7 +42,7 @@ const LANE_COLUMNS: &str = "id, project_id, name, status, sort_order";
 const TASK_COLUMNS: &str = "t.id, t.project_id, t.lane_id, t.title, t.notes, t.status, t.priority, t.due_date, \
      t.sort_order, t.created_at, t.completed_at, t.number, \
      (SELECT group_concat(tl.label_id, ',') FROM task_label tl WHERE tl.task_id = t.id), \
-     t.kind, t.cycle_id, t.module_id, t.archived_at, t.agent, t.agent_session, t.agent_claim, t.commit_id, t.commit_date";
+     t.kind, t.cycle_id, t.module_id, t.archived_at, t.agent, t.agent_session, t.agent_claim, t.commit_id, t.commit_date, t.parent_id";
 
 pub(crate) fn prepare(conn: &Connection) -> Result<(), CoreError> {
     // The app and the `openboard` command can write at once; wait for the other instead of failing.
@@ -299,6 +300,14 @@ fn add_task_agent_claim(conn: &Connection) -> Result<(), CoreError> {
     Ok(())
 }
 
+/// Optional parent/child hierarchy between tasks in the same project.
+fn add_task_parent(conn: &Connection) -> Result<(), CoreError> {
+    conn.execute_batch(
+        "ALTER TABLE task ADD COLUMN parent_id TEXT REFERENCES task(id) ON DELETE SET NULL;
+         CREATE INDEX task_by_parent ON task (parent_id);",
+    )?;
+    Ok(())
+}
 /// Each task keeps a list of its changes.
 fn add_task_history(conn: &Connection) -> Result<(), CoreError> {
     conn.execute_batch(
@@ -577,6 +586,7 @@ fn task_from_row(row: &Row) -> rusqlite::Result<TaskItem> {
         agent_claim: row.get(19)?,
         commit_id: row.get(20)?,
         commit_date: row.get(21)?,
+        parent_id: row.get(22)?,
     })
 }
 
@@ -897,6 +907,15 @@ pub(crate) fn archived_tasks_in_project(conn: &Connection, project_id: &str) -> 
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
+pub(crate) fn subtasks_of(conn: &Connection, parent_id: &str) -> Result<Vec<TaskItem>, CoreError> {
+    let sql = format!(
+        "SELECT {TASK_COLUMNS} FROM task t WHERE t.parent_id = ?1 AND t.archived_at IS NULL ORDER BY t.sort_order, t.created_at"
+    );
+    let mut statement = conn.prepare_cached(&sql)?;
+    let rows = statement.query_map([parent_id], task_from_row)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
 pub(crate) fn task_ids_in_lane(conn: &Connection, lane_id: &str) -> Result<Vec<String>, CoreError> {
     let mut statement = conn.prepare_cached("SELECT id FROM task WHERE lane_id = ?1 ORDER BY sort_order")?;
     let rows = statement.query_map([lane_id], |row| row.get(0))?;
@@ -927,8 +946,8 @@ pub(crate) fn upsert_task(conn: &Connection, task: &TaskItem) -> Result<(), Core
     conn.prepare_cached(
         "INSERT INTO task (id, project_id, lane_id, title, notes, status, priority, due_date, sort_order,
                            created_at, completed_at, number, kind, cycle_id, module_id, archived_at,
-                           agent, agent_session, commit_id, commit_date)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)
+                           agent, agent_session, commit_id, commit_date, parent_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)
          ON CONFLICT (id) DO UPDATE SET
              project_id = excluded.project_id, lane_id = excluded.lane_id, title = excluded.title,
              notes = excluded.notes, status = excluded.status, priority = excluded.priority,
@@ -936,7 +955,7 @@ pub(crate) fn upsert_task(conn: &Connection, task: &TaskItem) -> Result<(), Core
              created_at = excluded.created_at, completed_at = excluded.completed_at,
              number = excluded.number, kind = excluded.kind, cycle_id = excluded.cycle_id,
              module_id = excluded.module_id, archived_at = excluded.archived_at,
-             commit_id = excluded.commit_id, commit_date = excluded.commit_date",
+             commit_id = excluded.commit_id, commit_date = excluded.commit_date, parent_id = excluded.parent_id",
     )?
     .execute(params![
         task.id,
@@ -958,7 +977,8 @@ pub(crate) fn upsert_task(conn: &Connection, task: &TaskItem) -> Result<(), Core
         task.agent,
         task.agent_session,
         task.commit_id,
-        task.commit_date
+        task.commit_date,
+        task.parent_id
     ])?;
     Ok(())
 }
