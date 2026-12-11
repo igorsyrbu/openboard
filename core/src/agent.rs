@@ -576,10 +576,8 @@ fn create_tasks(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
         .ok_or_else(|| CoreError::invalid("'tasks' must be a non-empty array."))?;
     let mut created = Vec::with_capacity(items.len());
     for item in items {
-        let mut map = item
-            .as_object()
-            .cloned()
-            .ok_or_else(|| CoreError::invalid("Each entry in 'tasks' must be an object."))?;
+        let mut map =
+            item.as_object().cloned().ok_or_else(|| CoreError::invalid("Each entry in 'tasks' must be an object."))?;
         map.entry("project".to_string()).or_insert_with(|| json!(project_key));
         created.push(create_task(store, &Args(map))?);
     }
@@ -1087,20 +1085,28 @@ mod tests {
         let store = ProjectStore::open(":memory:".into()).unwrap();
         store.create_project("Web".into()).unwrap();
 
-        let label = call(&store, "create_label", &json!({ "project": "WEB", "name": "Perf", "color": "orange" })).unwrap();
+        let label =
+            call(&store, "create_label", &json!({ "project": "WEB", "name": "Perf", "color": "orange" })).unwrap();
         assert_eq!(label["name"], "Perf");
         assert_eq!(label["color"], "orange");
 
-        let module = call(&store, "create_module", &json!({ "project": "WEB", "name": "Checkout", "description": "Cart flow" })).unwrap();
+        let module =
+            call(&store, "create_module", &json!({ "project": "WEB", "name": "Checkout", "description": "Cart flow" }))
+                .unwrap();
         assert_eq!(module["name"], "Checkout");
 
-        let batch = call(&store, "create_tasks", &json!({
-            "project": "WEB",
-            "tasks": [
-                { "title": "Profile bundle", "labels": ["Perf"], "module": "Checkout", "priority": "high" },
-                { "title": "Lazy load chart", "status": "backlog" }
-            ]
-        })).unwrap();
+        let batch = call(
+            &store,
+            "create_tasks",
+            &json!({
+                "project": "WEB",
+                "tasks": [
+                    { "title": "Profile bundle", "labels": ["Perf"], "module": "Checkout", "priority": "high" },
+                    { "title": "Lazy load chart", "status": "backlog" }
+                ]
+            }),
+        )
+        .unwrap();
         let list = batch.as_array().unwrap();
         assert_eq!(list.len(), 2);
         assert_eq!(list[0]["id"], "WEB-1");
