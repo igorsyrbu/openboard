@@ -5,7 +5,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use crate::error::CoreError;
 use crate::model::{
     AgentSession, Cycle, DEFAULT_PROJECT_ICON, ItemLink, Lane, LinkKind, Module, PROJECT_COLORS, Pin, PinKind, Project,
-    TaskChange, TaskItem, TaskLabel, TaskStatus, suggested_key,
+    TaskChange, TaskItem, TaskLabel, TaskStatus, TimeEntry, suggested_key,
 };
 
 type Migration = fn(&Connection) -> Result<(), CoreError>;
@@ -492,6 +492,36 @@ pub(crate) fn delete_change(conn: &Connection, seq: i64) -> Result<(), CoreError
 }
 
 /// A task's changes, newest first; `None` gives every task's, oldest first, for export.
+/// Every logged time entry, oldest first, for export.
+pub(crate) fn all_time_entries(conn: &Connection) -> Result<Vec<TimeEntry>, CoreError> {
+    let mut statement = conn.prepare_cached(
+        "SELECT id, task_id, started_at, ended_at, seconds, note FROM task_time_entry ORDER BY started_at ASC, id ASC",
+    )?;
+    let rows = statement.query_map([], |row| {
+        Ok(TimeEntry {
+            id: row.get(0)?,
+            task_id: row.get(1)?,
+            started_at: row.get(2)?,
+            ended_at: row.get(3)?,
+            seconds: row.get(4)?,
+            note: row.get(5)?,
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+pub(crate) fn upsert_time_entry(conn: &Connection, entry: &TimeEntry) -> Result<(), CoreError> {
+    conn.prepare_cached(
+        "INSERT INTO task_time_entry (id, task_id, started_at, ended_at, seconds, note)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT (id) DO UPDATE SET
+             task_id = excluded.task_id, started_at = excluded.started_at, ended_at = excluded.ended_at,
+             seconds = excluded.seconds, note = excluded.note",
+    )?
+    .execute(params![entry.id, entry.task_id, entry.started_at, entry.ended_at, entry.seconds, entry.note])?;
+    Ok(())
+}
+
 pub(crate) fn task_changes(conn: &Connection, task_id: Option<&str>) -> Result<Vec<TaskChange>, CoreError> {
     let order = if task_id.is_some() { "DESC" } else { "ASC" };
     let sql = format!(
