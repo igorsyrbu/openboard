@@ -33,6 +33,10 @@ openboard edit WEB-12 [--title …] [--notes …] [--append-notes …] [--status
               [--label …]… [--add-label …] [--remove-label …] [--module … | --no-module]
 openboard move WEB-12 "In Progress"                 same as edit --status
 openboard done WEB-12                               move to the Done lane
+openboard time WEB-12                               list logged time entries and total
+openboard time-log WEB-12 30m [--note …]            log time spent (30m, 1h30m, 90s)
+openboard time-start WEB-12 [--note …]              start a local timer on a work item
+openboard time-stop WEB-12                          stop the running timer on a work item
 openboard archive WEB-12                            hide it from the board; kept, with its history
 openboard restore WEB-12                            bring an archived item back to its lane
 openboard delete WEB-12 --yes                       delete for good (no undo); prefer archive

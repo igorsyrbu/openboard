@@ -7,8 +7,8 @@ use crate::db;
 use crate::error::CoreError;
 use crate::model::{
     Cycle, Lane, Module, NewProject, PROJECT_COLORS, Pin, PinKind, Priority, Project, TaskChange, TaskItem, TaskKind,
-    TaskLabel, TaskStatus, normalized_key, normalized_theme_colors, required_text, suggested_key, validate_cycle_dates,
-    validate_date,
+    TaskLabel, TaskStatus, TimeEntry, normalized_key, normalized_theme_colors, required_text, suggested_key,
+    validate_cycle_dates, validate_date,
 };
 use crate::search::{SearchIndex, SearchResults};
 use crate::transfer::{self, ImportMode, ImportSummary};
@@ -656,6 +656,110 @@ impl ProjectStore {
 
     pub fn import_json(&self, json: String, mode: ImportMode) -> Result<ImportSummary, CoreError> {
         transfer::import(&mut self.connection(), &json, mode)
+    }
+
+    pub fn start_timer(&self, task_id: String, note: String) -> Result<TimeEntry, CoreError> {
+        let mut connection = self.connection();
+        let tx = connection.transaction()?;
+        let exists: bool =
+            tx.query_row("SELECT EXISTS(SELECT 1 FROM task WHERE id = ?1)", [&task_id], |r| r.get(0))?;
+        if !exists {
+            return Err(CoreError::not_found("Task not found."));
+        }
+        let now = db::now_millis();
+        tx.execute(
+            "UPDATE task_time_entry SET ended_at = ?1, seconds = MAX(1, (?1 - started_at) / 1000) WHERE task_id = ?2 AND ended_at IS NULL",
+            rusqlite::params![now, &task_id],
+        )?;
+        let entry = TimeEntry {
+            id: db::new_id(),
+            task_id,
+            started_at: now,
+            ended_at: None,
+            seconds: 0,
+            note: note.trim().to_string(),
+        };
+        tx.execute(
+            "INSERT INTO task_time_entry (id, task_id, started_at, ended_at, seconds, note) VALUES (?1, ?2, ?3, NULL, 0, ?4)",
+            rusqlite::params![entry.id, entry.task_id, entry.started_at, entry.note],
+        )?;
+        tx.commit()?;
+        Ok(entry)
+    }
+
+    pub fn stop_timer(&self, task_id: String) -> Result<Option<TimeEntry>, CoreError> {
+        let mut connection = self.connection();
+        let tx = connection.transaction()?;
+        let running: Option<(String, i64, String)> = tx
+            .query_row(
+                "SELECT id, started_at, note FROM task_time_entry WHERE task_id = ?1 AND ended_at IS NULL ORDER BY started_at DESC LIMIT 1",
+                [&task_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .ok();
+        let Some((id, started_at, note)) = running else {
+            return Ok(None);
+        };
+        let now = db::now_millis();
+        let seconds = ((now - started_at) / 1000).max(1);
+        tx.execute(
+            "UPDATE task_time_entry SET ended_at = ?1, seconds = ?2 WHERE id = ?3",
+            rusqlite::params![now, seconds, &id],
+        )?;
+        tx.commit()?;
+        Ok(Some(TimeEntry { id, task_id, started_at, ended_at: Some(now), seconds, note }))
+    }
+
+    pub fn log_time(&self, task_id: String, seconds: i64, note: String) -> Result<TimeEntry, CoreError> {
+        if seconds <= 0 {
+            return Err(CoreError::invalid("Logged duration must be greater than zero."));
+        }
+        let connection = self.connection();
+        let exists: bool =
+            connection.query_row("SELECT EXISTS(SELECT 1 FROM task WHERE id = ?1)", [&task_id], |r| r.get(0))?;
+        if !exists {
+            return Err(CoreError::not_found("Task not found."));
+        }
+        let now = db::now_millis();
+        let started_at = now.saturating_sub(seconds * 1000);
+        let entry = TimeEntry {
+            id: db::new_id(),
+            task_id,
+            started_at,
+            ended_at: Some(now),
+            seconds,
+            note: note.trim().to_string(),
+        };
+        connection.execute(
+            "INSERT INTO task_time_entry (id, task_id, started_at, ended_at, seconds, note) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            rusqlite::params![entry.id, entry.task_id, entry.started_at, entry.ended_at, entry.seconds, entry.note],
+        )?;
+        Ok(entry)
+    }
+
+    pub fn time_entries(&self, task_id: String) -> Result<Vec<TimeEntry>, CoreError> {
+        let connection = self.connection();
+        let mut stmt = connection.prepare(
+            "SELECT id, task_id, started_at, ended_at, seconds, note FROM task_time_entry WHERE task_id = ?1 ORDER BY started_at DESC",
+        )?;
+        let rows = stmt
+            .query_map([&task_id], |row| {
+                Ok(TimeEntry {
+                    id: row.get(0)?,
+                    task_id: row.get(1)?,
+                    started_at: row.get(2)?,
+                    ended_at: row.get(3)?,
+                    seconds: row.get(4)?,
+                    note: row.get(5)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    pub fn delete_time_entry(&self, id: String) -> Result<(), CoreError> {
+        self.connection().execute("DELETE FROM task_time_entry WHERE id = ?1", [&id])?;
+        Ok(())
     }
 }
 

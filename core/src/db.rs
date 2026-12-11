@@ -19,6 +19,7 @@ const MIGRATIONS: &[Migration] = &[
     add_pins,
     add_task_history,
     add_task_archive,
+    add_task_time_entries,
 ];
 
 pub(crate) const DEFAULT_LANES: [(&str, TaskStatus); 4] = [
@@ -256,6 +257,21 @@ fn add_project_themes(conn: &Connection) -> Result<(), CoreError> {
 }
 
 /// Archived tasks leave the board but stay in the store, ready to restore.
+fn add_task_time_entries(conn: &Connection) -> Result<(), CoreError> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS task_time_entry (
+            id         TEXT PRIMARY KEY,
+            task_id    TEXT NOT NULL REFERENCES task(id) ON DELETE CASCADE,
+            started_at INTEGER NOT NULL,
+            ended_at   INTEGER,
+            seconds    INTEGER NOT NULL DEFAULT 0,
+            note       TEXT NOT NULL DEFAULT ''
+        );
+        CREATE INDEX IF NOT EXISTS idx_time_entry_task ON task_time_entry(task_id, started_at DESC);",
+    )?;
+    Ok(())
+}
+
 fn add_task_archive(conn: &Connection) -> Result<(), CoreError> {
     conn.execute_batch("ALTER TABLE task ADD COLUMN archived_at INTEGER;")?;
     Ok(())
