@@ -80,6 +80,12 @@ public sealed class MainWindow : Window
         SystemBackdrop = new MicaBackdrop { Kind = Microsoft.UI.Composition.SystemBackdrops.MicaKind.Base };
         AppIcon.Apply(this, Settings);
         RestoreBounds();
+        Ui.IsDark = Settings.Choice(SettingKey.Appearance, AppAppearance.System) switch
+        {
+            AppAppearance.Light => false,
+            AppAppearance.Dark => true,
+            _ => Application.Current.RequestedTheme == ApplicationTheme.Dark,
+        };
 
         Backdrop = new ThemeBackdrop(this);
         Sidebar = new SidebarView(this);
