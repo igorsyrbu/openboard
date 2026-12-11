@@ -24,6 +24,7 @@ const MIGRATIONS: &[Migration] = &[
     add_task_commit_metadata,
     add_project_repository,
     add_history_actor,
+    add_task_time_entries,
 ];
 
 pub(crate) const DEFAULT_LANES: [(&str, TaskStatus); 4] = [
@@ -274,6 +275,21 @@ fn add_project_repository(conn: &Connection) -> Result<(), CoreError> {
 
 fn add_task_commit_metadata(conn: &Connection) -> Result<(), CoreError> {
     conn.execute_batch("ALTER TABLE task ADD COLUMN commit_id TEXT; ALTER TABLE task ADD COLUMN commit_date TEXT;")?;
+    Ok(())
+}
+
+fn add_task_time_entries(conn: &Connection) -> Result<(), CoreError> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS task_time_entry (
+            id         TEXT PRIMARY KEY,
+            task_id    TEXT NOT NULL REFERENCES task(id) ON DELETE CASCADE,
+            started_at INTEGER NOT NULL,
+            ended_at   INTEGER,
+            seconds    INTEGER NOT NULL DEFAULT 0,
+            note       TEXT NOT NULL DEFAULT ''
+        );
+        CREATE INDEX IF NOT EXISTS idx_time_entry_task ON task_time_entry(task_id, started_at DESC);",
+    )?;
     Ok(())
 }
 
