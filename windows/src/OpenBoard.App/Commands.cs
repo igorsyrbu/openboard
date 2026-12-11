@@ -35,10 +35,12 @@ public sealed record AppCommand(
     {
         >= VirtualKey.Number0 and <= VirtualKey.Number9 => ((int)key - (int)VirtualKey.Number0).ToString(),
         VirtualKey.Enter => "Enter",
+        VirtualKey.Tab => "Tab",
         VirtualKey.Left => "Left",
         VirtualKey.Right => "Right",
         VirtualKey.Delete => "Del",
         Commands.Comma => ",",
+        Commands.Slash => "/",
         Commands.OpenBracket => "[",
         Commands.CloseBracket => "]",
         _ => key.ToString(),
@@ -48,6 +50,7 @@ public sealed record AppCommand(
 public static class Commands
 {
     public const VirtualKey Comma = (VirtualKey)188;
+    public const VirtualKey Slash = (VirtualKey)191;
     public const VirtualKey OpenBracket = (VirtualKey)219;
     public const VirtualKey CloseBracket = (VirtualKey)221;
     private const VirtualKeyModifiers Ctrl = VirtualKeyModifiers.Control;
@@ -156,6 +159,7 @@ public static class Commands
 
         var help = new List<AppCommand?>
         {
+            C("shortcuts", "Keyboard Shortcuts…", "", Slash, Ctrl, Always, () => shell.ShowShortcuts()),
             C("agent-guide", "Agents and the openboard Command…", "", VirtualKey.None, None, Always, () => shell.ShowAgentGuide()),
             C("about", "About OpenBoard", "", VirtualKey.None, None, Always, () => shell.ShowAbout()),
         };
@@ -240,5 +244,23 @@ public static class Commands
             };
             root.KeyboardAccelerators.Add(accelerator);
         }
+
+        // Arc-style & T3-style ergonomic shortcut aliases
+        void Alias(VirtualKey key, VirtualKeyModifiers modifiers, Func<bool> enabled, Action run)
+        {
+            var accelerator = new KeyboardAccelerator { Key = key, Modifiers = modifiers };
+            accelerator.Invoked += (_, e) =>
+            {
+                if (!enabled()) return;
+                e.Handled = true;
+                run();
+            };
+            root.KeyboardAccelerators.Add(accelerator);
+        }
+
+        Alias(VirtualKey.B, Ctrl, () => true, shell.Model.ToggleSidebar);
+        Alias(VirtualKey.P, CtrlShift, () => true, () => shell.Model.IsSearching = true);
+        Alias(VirtualKey.Tab, Ctrl, () => shell.Model.SpaceProject is not null, () => shell.Sidebar.ShowAdjacent(1));
+        Alias(VirtualKey.Tab, CtrlShift, () => shell.Model.SpaceProject is not null, () => shell.Sidebar.ShowAdjacent(-1));
     }
 }

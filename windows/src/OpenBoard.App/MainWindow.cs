@@ -600,6 +600,74 @@ public sealed class MainWindow : Window
         "claude mcp add openboard -- openboard mcp\n\nTurn on Settings › General › “Add openboard to PATH” to use it from any terminal. " +
         "Every change shows in the app within a second, and each edit is kept in the work item's History.");
 
+    public void ShowShortcuts()
+    {
+        var sections = new (string Heading, (string Label, string Keys)[] Rows)[]
+        {
+            ("Command & View (Arc / T3)", new[]
+            {
+                ("Search or run command", "Ctrl+K / Ctrl+Shift+P"),
+                ("Toggle sidebar", "Ctrl+S / Ctrl+B"),
+                ("Toggle page frame", "Ctrl+Alt+F"),
+                ("Settings", "Ctrl+,"),
+                ("Keyboard shortcuts", "Ctrl+/"),
+            }),
+            ("Projects & Spaces (Arc)", new[]
+            {
+                ("Next / Previous project", "Ctrl+Tab / Ctrl+Shift+Tab"),
+                ("Next / Previous project (arrows)", "Ctrl+Alt+→ / Ctrl+Alt+←"),
+                ("Jump to project 1–9", "Alt+1 – Alt+9"),
+                ("All projects", "Ctrl+P"),
+                ("New project", "Ctrl+Shift+N"),
+                ("Edit project theme", "Ctrl+Shift+T"),
+            }),
+            ("Navigation", new[]
+            {
+                ("Home", "Ctrl+0"),
+                ("Switch project tab", "Ctrl+1 – Ctrl+4"),
+                ("Mouse back / forward", "Previous / Next project"),
+                ("Shift + scroll", "Switch projects"),
+            }),
+            ("Work Items", new[]
+            {
+                ("New work item", "Ctrl+N"),
+                ("Open work item sheet", "Ctrl+O"),
+                ("Rename work item", "Ctrl+Shift+R"),
+                ("Move to next / previous lane", "Ctrl+] / Ctrl+["),
+                ("Mark as Done", "Ctrl+Enter"),
+            }),
+        };
+
+        var body = Ui.Column(12);
+        foreach (var (heading, rows) in sections)
+        {
+            var group = Ui.Column(4, Ui.BodyStrong(heading));
+            foreach (var (label, keys) in rows)
+            {
+                var badge = new Border
+                {
+                    Background = Ui.SubtleSecondary,
+                    BorderBrush = Ui.CardStroke,
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(4),
+                    Padding = new Thickness(6, 2, 6, 2),
+                    Child = Ui.Text(keys, 12, null, Ui.TextSecondary),
+                };
+                group.Children.Add(Ui.Columns("*,auto", Ui.Text(label, 13), badge));
+            }
+            body.Children.Add(group);
+        }
+
+        var dialog = new ContentDialog
+        {
+            Title = "Keyboard Shortcuts",
+            Content = new ScrollViewer { Content = body, MaxHeight = 460, Padding = new Thickness(0, 0, 12, 0) },
+            CloseButtonText = "Done",
+            DefaultButton = ContentDialogButton.Close,
+        };
+        _ = ShowDialog(dialog);
+    }
+
     public Task<bool> Confirm(string title, string message, string confirm, bool destructive = true) =>
         presenter.Confirm(title, message, confirm, destructive);
 
