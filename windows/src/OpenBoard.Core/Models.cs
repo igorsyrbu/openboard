@@ -14,6 +14,8 @@ public enum ThemeMode { Auto, Light, Dark }
 
 public enum PinKind { Task, Cycle, Module }
 
+public enum LinkKind { Blocks, Relates, Evidence }
+
 public enum ImportMode { Replace, Merge }
 
 public sealed record Project
@@ -42,6 +44,16 @@ public sealed record Pin
     public PinKind Kind { get; set; }
     public string ItemId { get; set; } = "";
     public long SortOrder { get; set; }
+}
+
+public sealed record ItemLink
+{
+    public string Id { get; set; } = "";
+    public string SourceItem { get; set; } = "";
+    public LinkKind Kind { get; set; }
+    public string? TargetItem { get; set; }
+    public string? TargetRef { get; set; }
+    public long CreatedAt { get; set; }
 }
 
 public sealed record Cycle
@@ -100,6 +112,7 @@ public sealed record TaskItem
     public string? CycleId { get; set; }
     public string? ModuleId { get; set; }
     public long? ArchivedAt { get; set; }
+    public string? ParentId { get; set; }
 
     public bool Same(TaskItem? other) => other is not null && Json.Same(this, other);
 }
