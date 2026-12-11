@@ -1,3 +1,4 @@
+use std::collections::{HashSet, VecDeque};
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -7,9 +8,9 @@ use crate::db;
 use crate::error::CoreError;
 use crate::git;
 use crate::model::{
-    CommitInfo, Cycle, Lane, Module, NewProject, PROJECT_COLORS, Pin, PinKind, Priority, Project, TaskChange, TaskItem,
-    TaskKind, TaskLabel, TaskStatus, normalized_key, normalized_theme_colors, required_text, suggested_key,
-    validate_cycle_dates, validate_date,
+    CommitInfo, Cycle, ItemLink, Lane, LinkKind, Module, NewProject, PROJECT_COLORS, Pin, PinKind, Priority, Project,
+    TaskChange, TaskItem, TaskKind, TaskLabel, TaskStatus, TimeEntry, normalized_key, normalized_theme_colors,
+    required_text, suggested_key, validate_cycle_dates, validate_date,
 };
 use crate::search::{SearchIndex, SearchResults};
 use crate::transfer::{self, ImportMode, ImportSummary};
@@ -20,6 +21,7 @@ pub const IN_MEMORY: &str = ":memory:";
 pub struct ProjectStore {
     connection: Mutex<Connection>,
     search_index: Mutex<SearchIndex>,
+    actor: Mutex<String>,
 }
 
 #[uniffi::export]
@@ -35,7 +37,11 @@ impl ProjectStore {
             Connection::open(&path)?
         };
         db::prepare(&connection)?;
-        Ok(Arc::new(Self { connection: Mutex::new(connection), search_index: Mutex::default() }))
+        Ok(Arc::new(Self {
+            connection: Mutex::new(connection),
+            search_index: Mutex::default(),
+            actor: Mutex::new(String::new()),
+        }))
     }
 
     pub fn projects(&self, include_archived: bool) -> Result<Vec<Project>, CoreError> {
@@ -212,7 +218,7 @@ impl ProjectStore {
         };
         let (before, after) = (names(&task.label_ids)?, names(&updated.label_ids)?);
         if before != after {
-            record(&transaction, &task_id, "labels", &before, &after)?;
+            record(&transaction, &task_id, "labels", &before, &after, &self.current_actor())?;
         }
         transaction.commit()?;
         Ok(updated)
@@ -334,7 +340,7 @@ impl ProjectStore {
             let task = db::task(&transaction, task_id)?;
             let moved = TaskItem { lane_id: target.id.clone(), ..task }.with_status(target.status);
             db::upsert_task(&transaction, &moved)?;
-            record(&transaction, task_id, "status", &lane.name, &target.name)?;
+            record(&transaction, task_id, "status", &lane.name, &target.name, &self.current_actor())?;
         }
         db::set_task_order(&transaction, &order)?;
         transaction.execute("DELETE FROM lane WHERE id = ?1", [&lane.id])?;
@@ -373,6 +379,7 @@ impl ProjectStore {
             cycle_id: None,
             module_id: None,
             archived_at: None,
+            parent_id: None,
             commit_hash: None,
             commit_at: None,
         }
@@ -384,7 +391,7 @@ impl ProjectStore {
         }
         db::upsert_task(&transaction, &task)?;
         db::set_task_order(&transaction, &order)?;
-        record(&transaction, &task.id, "created", "", &lane.name)?;
+        record(&transaction, &task.id, "created", "", &lane.name, &self.current_actor())?;
         let created = db::task(&transaction, &task.id)?;
         transaction.commit()?;
         Ok(created)
@@ -409,6 +416,9 @@ impl ProjectStore {
         {
             return Err(CoreError::invalid("A task can only join a module of its own project."));
         }
+        if let Some(parent_id) = &task.parent_id {
+            validate_parent(&connection, &saved.id, &saved.project_id, parent_id)?;
+        }
         let edited = TaskItem {
             title,
             notes: task.notes,
@@ -417,12 +427,13 @@ impl ProjectStore {
             due_date: task.due_date,
             cycle_id: task.cycle_id,
             module_id: task.module_id,
+            parent_id: task.parent_id,
             commit_hash: task.commit_hash,
             commit_at: task.commit_at,
             ..saved.clone()
         };
         db::upsert_task(&connection, &edited)?;
-        record_edits(&connection, &saved, &edited)?;
+        record_edits(&connection, &saved, &edited, &self.current_actor())?;
         Ok(edited)
     }
 
@@ -532,7 +543,7 @@ impl ProjectStore {
     pub fn move_task(&self, id: String, lane_id: String, index: u32) -> Result<TaskItem, CoreError> {
         let mut connection = self.connection();
         let transaction = connection.transaction()?;
-        let moved = move_task(&transaction, &id, &lane_id, index)?;
+        let moved = move_task(&transaction, &id, &lane_id, index, &self.current_actor())?;
         transaction.commit()?;
         Ok(moved)
     }
@@ -547,7 +558,7 @@ impl ProjectStore {
         let lane = db::first_lane_with_status(&connection, &task.project_id, status)?
             .ok_or_else(|| CoreError::invalid(format!("This project has no {} lane.", status.label())))?;
         let transaction = connection.transaction()?;
-        let moved = move_task(&transaction, &id, &lane.id, 0)?;
+        let moved = move_task(&transaction, &id, &lane.id, 0, &self.current_actor())?;
         transaction.commit()?;
         Ok(moved)
     }
@@ -616,7 +627,7 @@ impl ProjectStore {
         let archived = TaskItem { archived_at: Some(db::now_millis()), ..task };
         db::upsert_task(&transaction, &archived)?;
         db::delete_pin_for_item(&transaction, PinKind::Task, &id)?;
-        record(&transaction, &id, "archived", "", "")?;
+        record(&transaction, &id, "archived", "", "", &self.current_actor())?;
         transaction.commit()?;
         Ok(archived)
     }
@@ -631,7 +642,7 @@ impl ProjectStore {
         }
         let restored = TaskItem { archived_at: None, ..task };
         db::upsert_task(&transaction, &restored)?;
-        record(&transaction, &id, "restored", "", "")?;
+        record(&transaction, &id, "restored", "", "", &self.current_actor())?;
         transaction.commit()?;
         Ok(restored)
     }
@@ -644,6 +655,108 @@ impl ProjectStore {
     /// The task's changes, newest first.
     pub fn task_history(&self, task_id: String) -> Result<Vec<TaskChange>, CoreError> {
         db::task_changes(&self.connection(), Some(&task_id))
+    }
+
+    /// Links involving `task_id` (as source or target), or every link in the store when `None`.
+    pub fn item_links(&self, task_id: Option<String>) -> Result<Vec<ItemLink>, CoreError> {
+        db::item_links(&self.connection(), task_id.as_deref())
+    }
+
+    /// Creates a link from `source_item` to `target_item` (`blocks` or `relates`) or `target_ref` (`evidence`).
+    /// Refuses self-links, duplicates, and `blocks` cycles.
+    pub fn create_item_link(
+        &self,
+        source_item: String,
+        kind: LinkKind,
+        target_item: Option<String>,
+        target_ref: Option<String>,
+    ) -> Result<ItemLink, CoreError> {
+        let mut connection = self.connection();
+        let transaction = connection.transaction()?;
+        db::task(&transaction, &source_item)?;
+
+        let (target_item, target_ref, label) = match kind {
+            LinkKind::Blocks | LinkKind::Relates => {
+                if target_ref.as_deref().is_some_and(|r| !r.trim().is_empty()) {
+                    return Err(CoreError::invalid(format!(
+                        "A '{}' link points to a work item, not a URL or path.",
+                        kind.as_str()
+                    )));
+                }
+                let target_id = target_item
+                    .filter(|id| !id.trim().is_empty())
+                    .ok_or_else(|| CoreError::invalid("A target work item is required."))?;
+                if target_id == source_item {
+                    return Err(CoreError::invalid("A work item cannot link to itself."));
+                }
+                let target = db::task(&transaction, &target_id)?;
+                if db::item_link_exists(&transaction, &source_item, kind, Some(&target_id), None)? {
+                    return Err(CoreError::invalid("That link already exists."));
+                }
+                if kind == LinkKind::Blocks && creates_blocks_cycle(&transaction, &source_item, &target_id)? {
+                    return Err(CoreError::invalid("That link would create a blocking cycle."));
+                }
+                let label = format!("{} {}", kind.as_str(), task_key(&transaction, &target));
+                (Some(target_id), None, label)
+            }
+            LinkKind::Evidence => {
+                if target_item.as_deref().is_some_and(|id| !id.trim().is_empty()) {
+                    return Err(CoreError::invalid("An 'evidence' link takes a URL or file path, not a work item."));
+                }
+                let reference = required_text(target_ref.as_deref().unwrap_or(""), "Evidence reference")?;
+                if db::item_link_exists(&transaction, &source_item, kind, None, Some(&reference))? {
+                    return Err(CoreError::invalid("That link already exists."));
+                }
+                let label = format!("evidence {reference}");
+                (None, Some(reference), label)
+            }
+        };
+
+        let link = ItemLink {
+            id: db::new_id(),
+            source_item: source_item.clone(),
+            kind,
+            target_item,
+            target_ref,
+            created_at: db::now_millis(),
+        };
+        db::upsert_item_link(&transaction, &link)?;
+        record(&transaction, &source_item, "links", "", &label, &self.current_actor())?;
+        transaction.commit()?;
+        Ok(link)
+    }
+
+    /// Removes a link by id and notes it in the source task's history.
+    pub fn delete_item_link(&self, id: String) -> Result<(), CoreError> {
+        let mut connection = self.connection();
+        let transaction = connection.transaction()?;
+        let link = db::item_link(&transaction, &id)?;
+        let label = match link.kind {
+            LinkKind::Blocks | LinkKind::Relates => {
+                let target = link
+                    .target_item
+                    .as_deref()
+                    .and_then(|tid| db::task(&transaction, tid).ok())
+                    .map(|t| task_key(&transaction, &t))
+                    .unwrap_or_default();
+                format!("{} {target}", link.kind.as_str())
+            }
+            LinkKind::Evidence => format!("evidence {}", link.target_ref.as_deref().unwrap_or("")),
+        };
+        db::delete_item_link(&transaction, &id)?;
+        record(&transaction, &link.source_item, "links", &label, "", &self.current_actor())?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// Open (non-done, non-archived) task ids that have an unfinished, unarchived `blocks` source.
+    pub fn blocked_task_ids(&self, project_id: Option<String>) -> Result<Vec<String>, CoreError> {
+        db::blocked_task_ids(&self.connection(), project_id.as_deref())
+    }
+
+    /// Direct non-archived child tasks of `task_id`, in board order.
+    pub fn subtasks(&self, task_id: String) -> Result<Vec<TaskItem>, CoreError> {
+        db::subtasks_of(&self.connection(), &task_id)
     }
 
     /// Resolves `reference` against the project's local Git repository (when configured) or validates
@@ -663,7 +776,7 @@ impl ProjectStore {
         };
         let edited = TaskItem { commit_hash, commit_at, ..saved.clone() };
         db::upsert_task(&transaction, &edited)?;
-        record_edits(&transaction, &saved, &edited)?;
+        record_edits(&transaction, &saved, &edited, &self.current_actor())?;
         transaction.commit()?;
         Ok(edited)
     }
@@ -699,15 +812,158 @@ impl ProjectStore {
     pub fn import_json(&self, json: String, mode: ImportMode) -> Result<ImportSummary, CoreError> {
         transfer::import(&mut self.connection(), &json, mode)
     }
+
+    pub fn start_timer(&self, task_id: String, note: String) -> Result<TimeEntry, CoreError> {
+        let mut connection = self.connection();
+        let tx = connection.transaction()?;
+        let exists: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM task WHERE id = ?1)", [&task_id], |r| r.get(0))?;
+        if !exists {
+            return Err(CoreError::not_found("Task not found."));
+        }
+        let now = db::now_millis();
+        tx.execute(
+            "UPDATE task_time_entry SET ended_at = ?1, seconds = MAX(1, (?1 - started_at) / 1000) WHERE task_id = ?2 AND ended_at IS NULL",
+            rusqlite::params![now, &task_id],
+        )?;
+        let entry = TimeEntry {
+            id: db::new_id(),
+            task_id,
+            started_at: now,
+            ended_at: None,
+            seconds: 0,
+            note: note.trim().to_string(),
+        };
+        tx.execute(
+            "INSERT INTO task_time_entry (id, task_id, started_at, ended_at, seconds, note) VALUES (?1, ?2, ?3, NULL, 0, ?4)",
+            rusqlite::params![entry.id, entry.task_id, entry.started_at, entry.note],
+        )?;
+        tx.commit()?;
+        Ok(entry)
+    }
+
+    pub fn stop_timer(&self, task_id: String) -> Result<Option<TimeEntry>, CoreError> {
+        let mut connection = self.connection();
+        let tx = connection.transaction()?;
+        let running: Option<(String, i64, String)> = tx
+            .query_row(
+                "SELECT id, started_at, note FROM task_time_entry WHERE task_id = ?1 AND ended_at IS NULL ORDER BY started_at DESC LIMIT 1",
+                [&task_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .ok();
+        let Some((id, started_at, note)) = running else {
+            return Ok(None);
+        };
+        let now = db::now_millis();
+        let seconds = ((now - started_at) / 1000).max(1);
+        tx.execute(
+            "UPDATE task_time_entry SET ended_at = ?1, seconds = ?2 WHERE id = ?3",
+            rusqlite::params![now, seconds, &id],
+        )?;
+        tx.commit()?;
+        Ok(Some(TimeEntry { id, task_id, started_at, ended_at: Some(now), seconds, note }))
+    }
+
+    pub fn log_time(&self, task_id: String, seconds: i64, note: String) -> Result<TimeEntry, CoreError> {
+        if seconds <= 0 {
+            return Err(CoreError::invalid("Logged duration must be greater than zero."));
+        }
+        let connection = self.connection();
+        let exists: bool =
+            connection.query_row("SELECT EXISTS(SELECT 1 FROM task WHERE id = ?1)", [&task_id], |r| r.get(0))?;
+        if !exists {
+            return Err(CoreError::not_found("Task not found."));
+        }
+        let now = db::now_millis();
+        let started_at = now.saturating_sub(seconds * 1000);
+        let entry = TimeEntry {
+            id: db::new_id(),
+            task_id,
+            started_at,
+            ended_at: Some(now),
+            seconds,
+            note: note.trim().to_string(),
+        };
+        connection.execute(
+            "INSERT INTO task_time_entry (id, task_id, started_at, ended_at, seconds, note) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            rusqlite::params![entry.id, entry.task_id, entry.started_at, entry.ended_at, entry.seconds, entry.note],
+        )?;
+        Ok(entry)
+    }
+
+    pub fn time_entries(&self, task_id: String) -> Result<Vec<TimeEntry>, CoreError> {
+        let connection = self.connection();
+        let mut stmt = connection.prepare(
+            "SELECT id, task_id, started_at, ended_at, seconds, note FROM task_time_entry WHERE task_id = ?1 ORDER BY started_at DESC",
+        )?;
+        let rows = stmt
+            .query_map([&task_id], |row| {
+                Ok(TimeEntry {
+                    id: row.get(0)?,
+                    task_id: row.get(1)?,
+                    started_at: row.get(2)?,
+                    ended_at: row.get(3)?,
+                    seconds: row.get(4)?,
+                    note: row.get(5)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    pub fn delete_time_entry(&self, id: String) -> Result<(), CoreError> {
+        self.connection().execute("DELETE FROM task_time_entry WHERE id = ?1", [&id])?;
+        Ok(())
+    }
 }
 
 impl ProjectStore {
+    pub fn set_actor(&self, actor: impl Into<String>) {
+        *self.actor.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = actor.into().trim().to_string();
+    }
+
+    fn current_actor(&self) -> String {
+        self.actor.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
+    }
+
     fn connection(&self) -> MutexGuard<'_, Connection> {
         self.connection.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
 
-fn record(connection: &Connection, task_id: &str, field: &str, old: &str, new: &str) -> Result<(), CoreError> {
+fn task_key(connection: &Connection, task: &TaskItem) -> String {
+    db::project(connection, &task.project_id)
+        .map(|project| format!("{}-{}", project.key, task.number))
+        .unwrap_or_else(|_| task.title.clone())
+}
+
+/// Adding `source -> target` creates a cycle iff `source` is already reachable from `target` via `blocks`.
+fn creates_blocks_cycle(connection: &Connection, source: &str, target: &str) -> Result<bool, CoreError> {
+    let mut visited = HashSet::new();
+    let mut queue = VecDeque::new();
+    queue.push_back(target.to_string());
+    while let Some(current) = queue.pop_front() {
+        if current == source {
+            return Ok(true);
+        }
+        if !visited.insert(current.clone()) {
+            continue;
+        }
+        for next in db::blocks_targets(connection, &current)? {
+            queue.push_back(next);
+        }
+    }
+    Ok(false)
+}
+
+fn record(
+    connection: &Connection,
+    task_id: &str,
+    field: &str,
+    old: &str,
+    new: &str,
+    actor: &str,
+) -> Result<(), CoreError> {
     db::record_change(
         connection,
         &TaskChange {
@@ -716,6 +972,7 @@ fn record(connection: &Connection, task_id: &str, field: &str, old: &str, new: &
             field: field.into(),
             old_value: old.into(),
             new_value: new.into(),
+            actor: actor.into(),
         },
     )
 }
@@ -727,34 +984,42 @@ const TEXT_EDIT_WINDOW_MS: i64 = 60_000;
 /// Typing reaches the store as several saves. A title or notes change that follows the task's latest
 /// change, to the same field, within `TEXT_EDIT_WINDOW_MS` extends that entry instead of adding one,
 /// so History shows "before → after" once. Typed back to where it began, the entry goes away.
-fn record_text(connection: &Connection, task_id: &str, field: &str, old: &str, new: &str) -> Result<(), CoreError> {
+fn record_text(
+    connection: &Connection,
+    task_id: &str,
+    field: &str,
+    old: &str,
+    new: &str,
+    actor: &str,
+) -> Result<(), CoreError> {
     let now = db::now_millis();
-    if let Some((seq, at, last_field, first_value)) = db::latest_change(connection, task_id)?
-        && last_field == field
-        && now - at < TEXT_EDIT_WINDOW_MS
+    if let Some(last) = db::latest_change(connection, task_id)?
+        && last.field == field
+        && last.actor == actor
+        && now - last.at < TEXT_EDIT_WINDOW_MS
     {
-        return if first_value == new {
-            db::delete_change(connection, seq)
+        return if last.old_value == new {
+            db::delete_change(connection, last.seq)
         } else {
-            db::extend_change(connection, seq, new, now)
+            db::extend_change(connection, last.seq, new, now)
         };
     }
-    record(connection, task_id, field, old, new)
+    record(connection, task_id, field, old, new, actor)
 }
 
-fn record_edits(connection: &Connection, saved: &TaskItem, edited: &TaskItem) -> Result<(), CoreError> {
+fn record_edits(connection: &Connection, saved: &TaskItem, edited: &TaskItem, actor: &str) -> Result<(), CoreError> {
     let id = &edited.id;
     if saved.title != edited.title {
-        record_text(connection, id, "title", &saved.title, &edited.title)?;
+        record_text(connection, id, "title", &saved.title, &edited.title, actor)?;
     }
     if saved.notes != edited.notes {
-        record_text(connection, id, "notes", &saved.notes, &edited.notes)?;
+        record_text(connection, id, "notes", &saved.notes, &edited.notes, actor)?;
     }
     if saved.kind != edited.kind {
-        record(connection, id, "type", saved.kind.display(), edited.kind.display())?;
+        record(connection, id, "type", saved.kind.display(), edited.kind.display(), actor)?;
     }
     if saved.priority != edited.priority {
-        record(connection, id, "priority", saved.priority.display(), edited.priority.display())?;
+        record(connection, id, "priority", saved.priority.display(), edited.priority.display(), actor)?;
     }
     if saved.due_date != edited.due_date {
         record(
@@ -763,29 +1028,66 @@ fn record_edits(connection: &Connection, saved: &TaskItem, edited: &TaskItem) ->
             "due date",
             saved.due_date.as_deref().unwrap_or(""),
             edited.due_date.as_deref().unwrap_or(""),
+            actor,
         )?;
     }
     if saved.module_id != edited.module_id {
         let name = |id: &Option<String>| {
             id.as_deref().and_then(|id| db::module(connection, id).ok()).map(|m| m.name).unwrap_or_default()
         };
-        record(connection, id, "module", &name(&saved.module_id), &name(&edited.module_id))?;
+        record(connection, id, "module", &name(&saved.module_id), &name(&edited.module_id), actor)?;
     }
     if saved.cycle_id != edited.cycle_id {
         let name = |id: &Option<String>| {
             id.as_deref().and_then(|id| db::cycle(connection, id).ok()).map(|c| c.name).unwrap_or_default()
         };
-        record(connection, id, "cycle", &name(&saved.cycle_id), &name(&edited.cycle_id))?;
+        record(connection, id, "cycle", &name(&saved.cycle_id), &name(&edited.cycle_id), actor)?;
+    }
+    if saved.parent_id != edited.parent_id {
+        let key = |pid: &Option<String>| {
+            pid.as_deref()
+                .and_then(|pid| db::task(connection, pid).ok())
+                .map(|t| {
+                    db::project(connection, &t.project_id).map(|p| format!("{}-{}", p.key, t.number)).unwrap_or(t.title)
+                })
+                .unwrap_or_default()
+        };
+        record(connection, id, "parent", &key(&saved.parent_id), &key(&edited.parent_id), actor)?;
     }
     if saved.commit_hash != edited.commit_hash {
         let short =
             |hash: &Option<String>| hash.as_deref().map(|h| h.chars().take(7).collect::<String>()).unwrap_or_default();
-        record(connection, id, "commit", &short(&saved.commit_hash), &short(&edited.commit_hash))?;
+        record(connection, id, "commit", &short(&saved.commit_hash), &short(&edited.commit_hash), actor)?;
     }
     Ok(())
 }
 
-fn move_task(connection: &Connection, id: &str, lane_id: &str, index: u32) -> Result<TaskItem, CoreError> {
+const MAX_PARENT_DEPTH: usize = 64;
+
+fn validate_parent(connection: &Connection, task_id: &str, project_id: &str, parent_id: &str) -> Result<(), CoreError> {
+    if parent_id == task_id {
+        return Err(CoreError::invalid("A work item cannot be its own parent."));
+    }
+    let parent = db::task(connection, parent_id)?;
+    if parent.project_id != project_id {
+        return Err(CoreError::invalid("A parent work item must be in the same project."));
+    }
+    let mut depth = 1usize;
+    let mut current = parent.parent_id;
+    while let Some(ancestor_id) = current {
+        if ancestor_id == task_id {
+            return Err(CoreError::invalid("That parent would create a cycle."));
+        }
+        depth += 1;
+        if depth > MAX_PARENT_DEPTH {
+            return Err(CoreError::invalid(format!("Parent nesting cannot exceed {MAX_PARENT_DEPTH} levels.")));
+        }
+        current = db::task(connection, &ancestor_id).ok().and_then(|t| t.parent_id);
+    }
+    Ok(())
+}
+
+fn move_task(connection: &Connection, id: &str, lane_id: &str, index: u32, actor: &str) -> Result<TaskItem, CoreError> {
     let task = db::task(connection, id)?;
     let lane = db::lane(connection, lane_id)?;
     if lane.project_id != task.project_id {
@@ -800,7 +1102,7 @@ fn move_task(connection: &Connection, id: &str, lane_id: &str, index: u32) -> Re
     db::set_task_order(connection, &order)?;
     if from != lane.id {
         let old = db::lane(connection, &from).map(|lane| lane.name).unwrap_or_default();
-        record(connection, id, "status", &old, &lane.name)?;
+        record(connection, id, "status", &old, &lane.name, actor)?;
     }
     db::task(connection, id)
 }
@@ -1562,6 +1864,112 @@ mod tests {
         assert_eq!(titles(store.tasks(project.id.clone()).unwrap()), ["Old idea", "Keep"]);
         let fields: Vec<String> = store.task_history(task.id.clone()).unwrap().into_iter().map(|c| c.field).collect();
         assert_eq!(&fields[..2], ["restored", "archived"]);
+    }
+
+    #[test]
+    fn item_links_enforce_rules_track_blocked_state_and_export() {
+        let store = store();
+        let project = store.create_project("Website".into()).unwrap();
+        let todo = lane(&store, &project, TaskStatus::Todo);
+        let done = lane(&store, &project, TaskStatus::Done);
+        let a = store.create_task(todo.id.clone(), "A".into(), false).unwrap();
+        let b = store.create_task(todo.id.clone(), "B".into(), false).unwrap();
+        let c = store.create_task(todo.id.clone(), "C".into(), false).unwrap();
+
+        // Self-links are refused.
+        assert!(matches!(
+            store.create_item_link(a.id.clone(), LinkKind::Blocks, Some(a.id.clone()), None),
+            Err(CoreError::InvalidInput { .. })
+        ));
+
+        // A blocks B, B blocks C.
+        let ab = store.create_item_link(a.id.clone(), LinkKind::Blocks, Some(b.id.clone()), None).unwrap();
+        let _bc = store.create_item_link(b.id.clone(), LinkKind::Blocks, Some(c.id.clone()), None).unwrap();
+        let rel = store.create_item_link(a.id.clone(), LinkKind::Relates, Some(c.id.clone()), None).unwrap();
+        let ev = store
+            .create_item_link(a.id.clone(), LinkKind::Evidence, None, Some("https://example.com/pr/1".into()))
+            .unwrap();
+
+        // Duplicate links and reverse relates are refused.
+        assert!(matches!(
+            store.create_item_link(a.id.clone(), LinkKind::Blocks, Some(b.id.clone()), None),
+            Err(CoreError::InvalidInput { .. })
+        ));
+        assert!(matches!(
+            store.create_item_link(c.id.clone(), LinkKind::Relates, Some(a.id.clone()), None),
+            Err(CoreError::InvalidInput { .. })
+        ));
+        // Blocks cycle (C -> A) is refused.
+        assert!(matches!(
+            store.create_item_link(c.id.clone(), LinkKind::Blocks, Some(a.id.clone()), None),
+            Err(CoreError::InvalidInput { .. })
+        ));
+
+        // B and C are blocked while A and B are open.
+        let mut blocked = store.blocked_task_ids(Some(project.id.clone())).unwrap();
+        blocked.sort();
+        let mut expected = vec![b.id.clone(), c.id.clone()];
+        expected.sort();
+        assert_eq!(blocked, expected);
+
+        // Moving A to Done unblocks B, while C stays blocked by B.
+        store.move_task(a.id.clone(), done.id.clone(), 0).unwrap();
+        assert_eq!(store.blocked_task_ids(Some(project.id.clone())).unwrap(), vec![c.id.clone()]);
+
+        // Archiving keeps links; export/import preserves them.
+        store.archive_task(b.id.clone()).unwrap();
+        assert!(store.item_links(Some(b.id.clone())).unwrap().iter().any(|l| l.id == ab.id));
+        let copy = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        copy.import_json(store.export_json().unwrap(), ImportMode::Replace).unwrap();
+        assert_eq!(copy.item_links(None).unwrap().len(), 4);
+
+        // Deleting a link records history and removes it.
+        store.delete_item_link(rel.id.clone()).unwrap();
+        store.delete_item_link(ev.id.clone()).unwrap();
+        assert_eq!(store.item_links(Some(a.id.clone())).unwrap().len(), 1);
+        let history_fields: Vec<String> =
+            store.task_history(a.id.clone()).unwrap().into_iter().map(|h| h.field).collect();
+        assert!(history_fields.iter().any(|f| f == "links"));
+    }
+
+    #[test]
+    fn parent_child_tasks_validate_cycles_project_and_export() {
+        let store = store();
+        let web = store.create_project("Website".into()).unwrap();
+        let book = store.create_project("Book".into()).unwrap();
+        let todo = lane(&store, &web, TaskStatus::Todo);
+        let other_todo = lane(&store, &book, TaskStatus::Todo);
+
+        let parent = store.create_task(todo.id.clone(), "Parent".into(), false).unwrap();
+        let child = store.create_task(todo.id.clone(), "Child".into(), false).unwrap();
+        let foreign = store.create_task(other_todo.id.clone(), "Foreign".into(), false).unwrap();
+
+        // Self-parent and cross-project parent are refused.
+        assert!(matches!(
+            store.update_task(TaskItem { parent_id: Some(parent.id.clone()), ..parent.clone() }),
+            Err(CoreError::InvalidInput { .. })
+        ));
+        assert!(matches!(
+            store.update_task(TaskItem { parent_id: Some(foreign.id.clone()), ..child.clone() }),
+            Err(CoreError::InvalidInput { .. })
+        ));
+
+        // Setting valid parent works and shows in subtasks + history.
+        let child = store.update_task(TaskItem { parent_id: Some(parent.id.clone()), ..child }).unwrap();
+        assert_eq!(child.parent_id.as_deref(), Some(parent.id.as_str()));
+        assert_eq!(store.subtasks(parent.id.clone()).unwrap().len(), 1);
+        assert!(store.task_history(child.id.clone()).unwrap().iter().any(|h| h.field == "parent"));
+
+        // Creating a cycle (parent -> child) is refused.
+        assert!(matches!(
+            store.update_task(TaskItem { parent_id: Some(child.id.clone()), ..parent.clone() }),
+            Err(CoreError::InvalidInput { .. })
+        ));
+
+        // Parent/child survives export and import.
+        let copy = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        copy.import_json(store.export_json().unwrap(), ImportMode::Replace).unwrap();
+        assert_eq!(copy.subtasks(parent.id.clone()).unwrap().len(), 1);
     }
 
     #[test]

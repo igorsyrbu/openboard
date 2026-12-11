@@ -69,6 +69,13 @@ public sealed class ProjectStore : IDisposable
     public TaskItem RestoreTask(string id) => Call<TaskItem>("restore_task", new { id });
     public List<TaskItem> ArchivedTasks(string projectId) => Call<List<TaskItem>>("archived_tasks", new { project_id = projectId });
     public List<TaskChange> TaskHistory(string taskId) => Call<List<TaskChange>>("task_history", new { task_id = taskId });
+    public List<TaskItem> Subtasks(string taskId) => Call<List<TaskItem>>("subtasks", new { task_id = taskId });
+
+    public List<ItemLink> ItemLinks(string? taskId = null) => Call<List<ItemLink>>("item_links", new { task_id = taskId });
+    public ItemLink CreateItemLink(string sourceItem, LinkKind kind, string? targetItem, string? targetRef) =>
+        Call<ItemLink>("create_item_link", new { source_item = sourceItem, kind, target_item = targetItem, target_ref = targetRef });
+    public void DeleteItemLink(string id) => Run("delete_item_link", new { id });
+    public List<string> BlockedTaskIds(string? projectId = null) => Call<List<string>>("blocked_task_ids", new { project_id = projectId });
     public TaskItem LinkTaskCommit(string taskId, string reference) => Call<TaskItem>("link_task_commit", new { task_id = taskId, reference });
     public CommitInfo TaskCommitInfo(string taskId) => Call<CommitInfo>("task_commit_info", new { task_id = taskId });
 

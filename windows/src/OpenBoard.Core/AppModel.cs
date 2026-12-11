@@ -61,7 +61,7 @@ public sealed record PinnedItem(Pin Pin, TaskItem? Task, Module? Module);
 public enum Presentation
 {
     Search, NewTask, ThemeEditor, IconEditor, ManageProjects, Archive, ProjectSettings,
-    ProjectDeletion, LaneRename, LaneDeletion, TaskDeletion, ModuleEditor, NewModule, ProjectList,
+    ProjectDeletion, LaneRename, LaneDeletion, TaskDeletion, AddLink, ModuleEditor, NewModule, ProjectList,
 }
 
 public interface IPager
@@ -104,6 +104,7 @@ public sealed class AppModel : INotifyPropertyChanged
     public IReadOnlyList<TaskItem> Tasks { get; private set; } = Array.Empty<TaskItem>();
     private Dictionary<string, List<TaskItem>> tasksByLane = new();
     private Dictionary<string, List<Pin>> pinsByProject = new();
+    private HashSet<string> blockedTaskIds = new();
     private string? lastSpaceId;
     private long seenDataVersion;
 
@@ -267,10 +268,63 @@ public sealed class AppModel : INotifyPropertyChanged
 
     public List<TaskItem> TasksInModule(Module module) => Tasks.Where(task => task.ModuleId == module.Id).ToList();
 
+    public TaskItem? ParentOf(TaskItem task) =>
+        task.ParentId is { } id ? TasksFor(task.ProjectId).FirstOrDefault(other => other.Id == id) : null;
+
+    public List<TaskItem> SubtasksOf(TaskItem task) =>
+        TasksFor(task.ProjectId).Where(other => other.ParentId == task.Id).ToList();
+
+    public bool AddSubtask(TaskItem parent, string title)
+    {
+        var trimmed = title.Trim();
+        if (trimmed.Length == 0) return false;
+        var lanes = LanesFor(parent.ProjectId);
+        var lane = lanes.FirstOrDefault(l => l.Status == TaskStatus.Todo) ?? lanes.FirstOrDefault();
+        if (lane is null) return false;
+        if (Attempt(() => Store.CreateTask(lane.Id, trimmed, false)) is not { } created) return false;
+        Attempt(() => Store.UpdateTask(created with { ParentId = parent.Id }));
+        ReloadTasks();
+        return true;
+    }
+
     public List<TaskChange> History(TaskItem task)
     {
         try { return Store.TaskHistory(task.Id); }
         catch (CoreException) { return new List<TaskChange>(); }
+    }
+
+    public bool IsBlocked(string taskId) => blockedTaskIds.Contains(taskId);
+
+    public List<ItemLink> LinksFor(string taskId)
+    {
+        try { return Store.ItemLinks(taskId); }
+        catch (CoreException) { return new List<ItemLink>(); }
+    }
+
+    public TaskItem? FindTaskById(string taskId)
+    {
+        if (Tasks.FirstOrDefault(task => task.Id == taskId) is { } current) return current;
+        foreach (var project in Projects)
+        {
+            var found = (Attempt(() => Store.Tasks(project.Id)) ?? new List<TaskItem>())
+                .Concat(Attempt(() => Store.ArchivedTasks(project.Id)) ?? new List<TaskItem>())
+                .FirstOrDefault(task => task.Id == taskId);
+            if (found is not null) return found;
+        }
+        return null;
+    }
+
+    public bool CreateItemLink(string sourceItemId, LinkKind kind, string? targetItemId, string? targetRef)
+    {
+        if (Attempt(() => Store.CreateItemLink(sourceItemId, kind, targetItemId, targetRef)) is null) return false;
+        ReloadTasks();
+        return true;
+    }
+
+    public void DeleteItemLink(string linkId)
+    {
+        if (!Attempt(() => Store.DeleteItemLink(linkId))) return;
+        ReloadTasks();
     }
 
     public bool LinkTaskCommit(TaskItem task, string reference)
@@ -281,7 +335,6 @@ public sealed class AppModel : INotifyPropertyChanged
     }
 
     public CommitInfo? CommitInfoFor(TaskItem task) => Attempt(() => Store.TaskCommitInfo(task.Id));
-
 
     public IReadOnlyList<Pin> PinsFor(string projectId) =>
         pinsByProject.TryGetValue(projectId, out var pins) ? pins : Array.Empty<Pin>();
@@ -368,6 +421,7 @@ public sealed class AppModel : INotifyPropertyChanged
         LabelFilter = LabelFilter.Where(id => Labels.Any(label => label.Id == id)).ToHashSet();
         if (ModuleFilter is { } module && Modules.All(item => item.Id != module)) ModuleFilter = null;
         tasksByLane = Tasks.GroupBy(task => task.LaneId).ToDictionary(group => group.Key, group => group.ToList());
+        blockedTaskIds = (Attempt(() => Store.BlockedTaskIds(destination.ProjectId)) ?? new List<string>()).ToHashSet();
         if (selectedTaskId is { } selected && Tasks.All(task => task.Id != selected)) SelectedTaskId = null;
         Changed(nameof(Tasks));
         Changed(nameof(SelectedTask));
@@ -554,6 +608,13 @@ public sealed class AppModel : INotifyPropertyChanged
         set { if (Set(ref taskPendingDeletion, value) && value is not null) Opened(Presentation.TaskDeletion); }
     }
 
+    private TaskItem? taskAddingLink;
+    public TaskItem? TaskAddingLink
+    {
+        get => taskAddingLink;
+        set { if (Set(ref taskAddingLink, value) && value is not null) Opened(Presentation.AddLink); }
+    }
+
     private Module? moduleBeingEdited;
     public Module? ModuleBeingEdited
     {
@@ -583,6 +644,7 @@ public sealed class AppModel : INotifyPropertyChanged
         : LaneBeingRenamed is not null ? Presentation.LaneRename
         : LanePendingDeletion is not null ? Presentation.LaneDeletion
         : TaskPendingDeletion is not null ? Presentation.TaskDeletion
+        : TaskAddingLink is not null ? Presentation.AddLink
         : ModuleBeingEdited is not null ? Presentation.ModuleEditor
         : IsCreatingModule ? Presentation.NewModule
         : IsShowingProjectList ? Presentation.ProjectList
@@ -607,6 +669,7 @@ public sealed class AppModel : INotifyPropertyChanged
             if (kept != Presentation.LaneRename) LaneBeingRenamed = null;
             if (kept != Presentation.LaneDeletion) LanePendingDeletion = null;
             if (kept != Presentation.TaskDeletion) TaskPendingDeletion = null;
+            if (kept != Presentation.AddLink) TaskAddingLink = null;
             if (kept != Presentation.ModuleEditor) ModuleBeingEdited = null;
             if (kept != Presentation.NewModule) IsCreatingModule = false;
             if (kept != Presentation.ProjectList) IsShowingProjectList = false;
@@ -631,6 +694,7 @@ public sealed class AppModel : INotifyPropertyChanged
         LaneBeingRenamed = null;
         LanePendingDeletion = null;
         TaskPendingDeletion = null;
+        TaskAddingLink = null;
         ModuleBeingEdited = null;
         IsCreatingModule = false;
         IsShowingProjectList = false;
