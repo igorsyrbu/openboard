@@ -95,6 +95,67 @@ pub const TOOLS: &[Tool] = &[
         },
     },
     Tool {
+        name: "create_tasks",
+        description: "Create multiple work items in one project in a single call. Each entry accepts the same fields as create_task (title, notes, status, priority, type, due, labels, module, top).",
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "project": { "type": "string", "description": "Project key, like WEB" },
+                    "tasks": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "title": { "type": "string" },
+                                "notes": { "type": "string" },
+                                "status": { "type": "string" },
+                                "priority": { "type": "string", "enum": ["none", "low", "medium", "high", "urgent"] },
+                                "type": { "type": "string", "enum": ["task", "bug", "feature", "improvement"] },
+                                "due": { "type": "string" },
+                                "labels": { "type": "array", "items": { "type": "string" } },
+                                "module": { "type": "string" },
+                                "top": { "type": "boolean" }
+                            },
+                            "required": ["title"]
+                        }
+                    }
+                },
+                "required": ["project", "tasks"]
+            })
+        },
+    },
+    Tool {
+        name: "create_label",
+        description: "Create a label in a project (default color: blue). Returns the label if created.",
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "project": { "type": "string", "description": "Project key, like WEB" },
+                    "name": { "type": "string" },
+                    "color": { "type": "string", "description": "Palette color name or hex, e.g. blue, red, green, purple" }
+                },
+                "required": ["project", "name"]
+            })
+        },
+    },
+    Tool {
+        name: "create_module",
+        description: "Create a module in a project.",
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "project": { "type": "string", "description": "Project key, like WEB" },
+                    "name": { "type": "string" },
+                    "description": { "type": "string" }
+                },
+                "required": ["project", "name"]
+            })
+        },
+    },
+    Tool {
         name: "update_task",
         description: "Change a work item. Only the fields given change. due or module set to an empty string clears them. labels replaces all labels; add_labels and remove_labels change some. append_notes adds a paragraph to the notes.",
         schema: || {
@@ -139,6 +200,9 @@ pub fn call(store: &Arc<ProjectStore>, tool: &str, args: &Value) -> Result<Value
         "get_task" => get_task(store, &args),
         "search_tasks" => search_tasks(store, &args),
         "create_task" => create_task(store, &args),
+        "create_tasks" => create_tasks(store, &args),
+        "create_label" => create_label(store, &args),
+        "create_module" => create_module(store, &args),
         "update_task" => update_task(store, &args),
         "archive_task" => archive_task(store, &args),
         "restore_task" => restore_task(store, &args),
@@ -502,6 +566,42 @@ fn update_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     Ok(context.task_json(&task, true))
 }
 
+fn create_tasks(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
+    let project_key = args.required("project")?;
+    let items = args
+        .0
+        .get("tasks")
+        .and_then(Value::as_array)
+        .filter(|list| !list.is_empty())
+        .ok_or_else(|| CoreError::invalid("'tasks' must be a non-empty array."))?;
+    let mut created = Vec::with_capacity(items.len());
+    for item in items {
+        let mut map = item
+            .as_object()
+            .cloned()
+            .ok_or_else(|| CoreError::invalid("Each entry in 'tasks' must be an object."))?;
+        map.entry("project".to_string()).or_insert_with(|| json!(project_key));
+        created.push(create_task(store, &Args(map))?);
+    }
+    Ok(json!(created))
+}
+
+fn create_label(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
+    let project = project_by_key(store, &args.required("project")?)?;
+    let name = args.required("name")?;
+    let color = args.text("color").filter(|c| !c.trim().is_empty()).unwrap_or_else(|| "blue".to_string());
+    let label = store.create_label(project.id, name, color)?;
+    Ok(json!({ "id": label.id, "project": project.key, "name": label.name, "color": label.color }))
+}
+
+fn create_module(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
+    let project = project_by_key(store, &args.required("project")?)?;
+    let name = args.required("name")?;
+    let description = args.text("description").unwrap_or_default();
+    let module = store.create_module(project.id, name, description)?;
+    Ok(json!({ "id": module.id, "project": project.key, "name": module.name, "description": module.description }))
+}
+
 fn archive_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     let (context, task) = find_task(store, &args.required("id")?)?;
     Ok(context.task_json(&store.archive_task(task.id)?, true))
@@ -661,6 +761,18 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
             options.insert("project".into(), json!(positional[0]));
             options.insert("title".into(), json!(positional[1..].join(" ")));
             "create_task"
+        }
+        "label-add" => {
+            need(2, "label-add <PROJECT> <NAME> [--color blue]")?;
+            options.insert("project".into(), json!(positional[0]));
+            options.insert("name".into(), json!(positional[1..].join(" ")));
+            "create_label"
+        }
+        "module-add" => {
+            need(2, "module-add <PROJECT> <NAME> [--description …]")?;
+            options.insert("project".into(), json!(positional[0]));
+            options.insert("name".into(), json!(positional[1..].join(" ")));
+            "create_module"
         }
         "edit" => {
             need(1, "edit <ID> [--title …] [--notes …] [--append-notes …] [--status …] [--priority …] [--label …] …")?;
@@ -934,6 +1046,9 @@ mod tests {
                 "get_task",
                 "search_tasks",
                 "create_task",
+                "create_tasks",
+                "create_label",
+                "create_module",
                 "update_task",
                 "archive_task",
                 "restore_task"
@@ -965,5 +1080,32 @@ mod tests {
         assert_eq!(bad["result"]["isError"], true);
         let unknown = handle_mcp(&store, &json!({ "jsonrpc": "2.0", "id": 6, "method": "resources/list" })).unwrap();
         assert_eq!(unknown["error"]["code"], -32601);
+    }
+
+    #[test]
+    fn agents_can_create_labels_modules_and_batch_tasks() {
+        let store = ProjectStore::open(":memory:".into()).unwrap();
+        store.create_project("Web".into()).unwrap();
+
+        let label = call(&store, "create_label", &json!({ "project": "WEB", "name": "Perf", "color": "orange" })).unwrap();
+        assert_eq!(label["name"], "Perf");
+        assert_eq!(label["color"], "orange");
+
+        let module = call(&store, "create_module", &json!({ "project": "WEB", "name": "Checkout", "description": "Cart flow" })).unwrap();
+        assert_eq!(module["name"], "Checkout");
+
+        let batch = call(&store, "create_tasks", &json!({
+            "project": "WEB",
+            "tasks": [
+                { "title": "Profile bundle", "labels": ["Perf"], "module": "Checkout", "priority": "high" },
+                { "title": "Lazy load chart", "status": "backlog" }
+            ]
+        })).unwrap();
+        let list = batch.as_array().unwrap();
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0]["id"], "WEB-1");
+        assert_eq!(list[0]["module"], "Checkout");
+        assert_eq!(list[1]["id"], "WEB-2");
+        assert_eq!(list[1]["status"], "backlog");
     }
 }
