@@ -11,7 +11,7 @@ shows in the app within a second, and each edit is kept in the task's History.
 - Status is a lane. Use the lane name ("In Progress", "Review") or a status word:
   `backlog`, `todo`, `doing`, `done`. A project may have several lanes of one status.
 - Labels and modules are named per project. Unknown names are refused with the list of real ones;
-  run `openboard projects` to see them. Agents can't create labels or modules.
+  run `openboard projects` to see them, or create them with `label-add` / `module-add` (`create_label` / `create_module`).
 - Priority: `none`, `low`, `medium`, `high`, `urgent`. Type: `task`, `bug`, `feature`, `improvement`.
 - Due dates are `YYYY-MM-DD`.
 
@@ -31,6 +31,8 @@ openboard search "header bug" [--limit 20]          search every project
 openboard add WEB "Title" [--notes …] [--status todo] [--priority high] [--type bug]
               [--commit-id abc1234]
               [--due 2026-12-01] [--label Bug] [--label Design] [--module Launch] [--top]
+openboard label-add WEB "Perf" [--color orange]     create a label in a project
+openboard module-add WEB "Checkout" [--description …] create a module in a project
 openboard edit WEB-12 [--title …] [--notes …] [--append-notes …] [--status doing]
               [--priority …] [--type …] [--due 2026-12-01 | --no-due]
               [--commit-id abc1234 | --no-commit-id]
@@ -60,8 +62,8 @@ while MCP records the client's `clientInfo.name` and app edits record `""`.
 ## MCP
 
 Add it to Claude Code with `claude mcp add openboard -- openboard mcp`. Tools: `set_project_repository`, `list_projects`,
-`list_tasks`, `get_task`, `search_tasks`, `create_task`, `update_task`, `claim_task`,
-`release_task`, `archive_task`, `restore_task`. They take the same fields as the command, in
+`list_tasks`, `get_task`, `search_tasks`, `create_task`, `create_tasks`, `create_label`, `create_module`,
+`update_task`, `claim_task`, `release_task`, `archive_task`, `restore_task`. They take the same fields as the command, in
 snake_case (`append_notes`, `add_labels`, `include_done`, `archived`, `agent_session`). There is no delete tool: archive instead, which the user
 can undo in the app.
 
