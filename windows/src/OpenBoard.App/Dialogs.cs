@@ -237,4 +237,62 @@ public static class Dialogs
         };
         return dialog;
     }
+
+    public static ContentDialog AddLink(MainWindow shell, TaskItem task)
+    {
+        var model = shell.Model;
+        var kindBox = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
+        kindBox.Items.Add(new ComboBoxItem { Content = "Blocks (this item blocks another)", Tag = LinkKind.Blocks });
+        kindBox.Items.Add(new ComboBoxItem { Content = "Relates to (another work item)", Tag = LinkKind.Relates });
+        kindBox.Items.Add(new ComboBoxItem { Content = "Evidence (URL or file path)", Tag = LinkKind.Evidence });
+        kindBox.SelectedIndex = 0;
+
+        var candidates = model.Projects
+            .SelectMany(p => model.TasksFor(p.Id))
+            .Where(t => t.Id != task.Id)
+            .ToList();
+        var taskBox = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, PlaceholderText = "Choose a work item" };
+        foreach (var candidate in candidates)
+        {
+            taskBox.Items.Add(new ComboBoxItem { Content = $"{model.Identifier(candidate)} — {candidate.Title}", Tag = candidate.Id });
+        }
+        if (taskBox.Items.Count > 0) taskBox.SelectedIndex = 0;
+
+        var refBox = new TextBox { PlaceholderText = "https://… or C:\\path\\to\\file", Visibility = Visibility.Collapsed };
+        var dialog = new ContentDialog
+        {
+            Title = $"Add Link to {model.Identifier(task)}",
+            PrimaryButtonText = "Add",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary,
+            Content = Ui.Column(10, kindBox, taskBox, refBox).Width(380),
+        }.Id("add-link-dialog");
+
+        LinkKind CurrentKind() => kindBox.SelectedItem is ComboBoxItem { Tag: LinkKind k } ? k : LinkKind.Blocks;
+        void UpdateValidity()
+        {
+            var kind = CurrentKind();
+            var isEvidence = kind == LinkKind.Evidence;
+            taskBox.Visibility = isEvidence ? Visibility.Collapsed : Visibility.Visible;
+            refBox.Visibility = isEvidence ? Visibility.Visible : Visibility.Collapsed;
+            dialog.IsPrimaryButtonEnabled = isEvidence
+                ? refBox.Text.Trim().Length > 0
+                : taskBox.SelectedItem is ComboBoxItem { Tag: string };
+        }
+        kindBox.SelectionChanged += (_, _) => UpdateValidity();
+        taskBox.SelectionChanged += (_, _) => UpdateValidity();
+        refBox.TextChanged += (_, _) => UpdateValidity();
+        UpdateValidity();
+
+        dialog.PrimaryButtonClick += (_, args) =>
+        {
+            var kind = CurrentKind();
+            var ok = kind == LinkKind.Evidence
+                ? model.CreateItemLink(task.Id, kind, null, refBox.Text.Trim())
+                : taskBox.SelectedItem is ComboBoxItem { Tag: string targetId } && model.CreateItemLink(task.Id, kind, targetId, null);
+            if (!ok) args.Cancel = true;
+            else model.TaskAddingLink = null;
+        };
+        return dialog;
+    }
 }

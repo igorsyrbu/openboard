@@ -23,7 +23,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::error::CoreError;
-use crate::model::{Cycle, Module, NewProject, PinKind, Project, TaskItem, TaskLabel, TaskStatus};
+use crate::model::{Cycle, LinkKind, Module, NewProject, PinKind, Project, TaskItem, TaskLabel, TaskStatus};
 use crate::store::ProjectStore;
 use crate::transfer::ImportMode;
 
@@ -209,6 +209,16 @@ fn dispatch(store: &ProjectStore, method: &str, args: &Value) -> Result<Result<V
         "archived_tasks" => to_json(store.archived_tasks(a.get("project_id")?)),
         "task_history" => to_json(store.task_history(a.get("task_id")?)),
         "subtasks" => to_json(store.subtasks(a.get("task_id")?)),
+
+        "item_links" => to_json(store.item_links(a.get("task_id")?)),
+        "create_item_link" => to_json(store.create_item_link(
+            a.get("source_item")?,
+            a.get::<LinkKind>("kind")?,
+            a.get("target_item")?,
+            a.get("target_ref")?,
+        )),
+        "delete_item_link" => to_json(store.delete_item_link(a.get("id")?)),
+        "blocked_task_ids" => to_json(store.blocked_task_ids(a.get("project_id")?)),
 
         "search" => to_json(store.search(a.get("query")?, a.get("limit")?)),
         "search_tasks" => to_json(store.search_tasks(a.get("query")?, a.get("limit")?)),

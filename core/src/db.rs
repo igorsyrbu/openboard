@@ -4,8 +4,8 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::error::CoreError;
 use crate::model::{
-    Cycle, DEFAULT_PROJECT_ICON, Lane, Module, PROJECT_COLORS, Pin, PinKind, Project, TaskChange, TaskItem, TaskLabel,
-    TaskStatus, suggested_key,
+    Cycle, DEFAULT_PROJECT_ICON, ItemLink, Lane, LinkKind, Module, PROJECT_COLORS, Pin, PinKind, Project, TaskChange,
+    TaskItem, TaskLabel, TaskStatus, suggested_key,
 };
 
 type Migration = fn(&Connection) -> Result<(), CoreError>;
@@ -19,6 +19,7 @@ const MIGRATIONS: &[Migration] = &[
     add_pins,
     add_task_history,
     add_task_archive,
+    add_item_links,
     add_task_parent,
 ];
 
@@ -260,6 +261,133 @@ fn add_project_themes(conn: &Connection) -> Result<(), CoreError> {
 fn add_task_archive(conn: &Connection) -> Result<(), CoreError> {
     conn.execute_batch("ALTER TABLE task ADD COLUMN archived_at INTEGER;")?;
     Ok(())
+}
+
+/// Work item links: `blocks` and `relates` point at another task, `evidence` points at a URL or path.
+fn add_item_links(conn: &Connection) -> Result<(), CoreError> {
+    conn.execute_batch(
+        r"
+        CREATE TABLE item_link (
+            id          TEXT PRIMARY KEY,
+            source_item TEXT NOT NULL REFERENCES task(id) ON DELETE CASCADE,
+            kind        TEXT NOT NULL CHECK (kind IN ('blocks', 'relates', 'evidence')),
+            target_item TEXT REFERENCES task(id) ON DELETE CASCADE,
+            target_ref  TEXT,
+            created_at  INTEGER NOT NULL,
+            CHECK (
+                (kind IN ('blocks', 'relates') AND target_item IS NOT NULL AND target_ref IS NULL) OR
+                (kind = 'evidence' AND target_item IS NULL AND target_ref IS NOT NULL)
+            )
+        );
+        CREATE INDEX item_link_by_source ON item_link (source_item);
+        CREATE INDEX item_link_by_target ON item_link (target_item);
+        ",
+    )?;
+    Ok(())
+}
+
+fn item_link_from_row(row: &Row<'_>) -> rusqlite::Result<ItemLink> {
+    Ok(ItemLink {
+        id: row.get(0)?,
+        source_item: row.get(1)?,
+        kind: row.get(2)?,
+        target_item: row.get(3)?,
+        target_ref: row.get(4)?,
+        created_at: row.get(5)?,
+    })
+}
+
+pub(crate) fn item_links(conn: &Connection, task_id: Option<&str>) -> Result<Vec<ItemLink>, CoreError> {
+    let mut statement = conn.prepare_cached(
+        "SELECT id, source_item, kind, target_item, target_ref, created_at FROM item_link
+         WHERE ?1 IS NULL OR source_item = ?1 OR target_item = ?1
+         ORDER BY created_at ASC, id ASC",
+    )?;
+    let rows = statement.query_map([task_id], item_link_from_row)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+pub(crate) fn item_link(conn: &Connection, id: &str) -> Result<ItemLink, CoreError> {
+    conn.query_row(
+        "SELECT id, source_item, kind, target_item, target_ref, created_at FROM item_link WHERE id = ?1",
+        [id],
+        item_link_from_row,
+    )
+    .optional()?
+    .ok_or_else(|| CoreError::not_found(id))
+}
+
+pub(crate) fn upsert_item_link(conn: &Connection, link: &ItemLink) -> Result<(), CoreError> {
+    conn.prepare_cached(
+        "INSERT INTO item_link (id, source_item, kind, target_item, target_ref, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT (id) DO UPDATE SET
+             source_item = excluded.source_item, kind = excluded.kind,
+             target_item = excluded.target_item, target_ref = excluded.target_ref,
+             created_at = excluded.created_at",
+    )?
+    .execute(params![link.id, link.source_item, link.kind, link.target_item, link.target_ref, link.created_at])?;
+    Ok(())
+}
+
+pub(crate) fn delete_item_link(conn: &Connection, id: &str) -> Result<bool, CoreError> {
+    let deleted = conn.prepare_cached("DELETE FROM item_link WHERE id = ?1")?.execute([id])?;
+    Ok(deleted > 0)
+}
+
+pub(crate) fn blocks_targets(conn: &Connection, source_item: &str) -> Result<Vec<String>, CoreError> {
+    let mut statement = conn.prepare_cached(
+        "SELECT target_item FROM item_link WHERE source_item = ?1 AND kind = 'blocks' AND target_item IS NOT NULL",
+    )?;
+    let rows = statement.query_map([source_item], |row| row.get(0))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+pub(crate) fn item_link_exists(
+    conn: &Connection,
+    source_item: &str,
+    kind: LinkKind,
+    target_item: Option<&str>,
+    target_ref: Option<&str>,
+) -> Result<bool, CoreError> {
+    let count: i64 = match kind {
+        LinkKind::Blocks => conn.query_row(
+            "SELECT COUNT(*) FROM item_link WHERE source_item = ?1 AND kind = 'blocks' AND target_item = ?2",
+            params![source_item, target_item],
+            |row| row.get(0),
+        )?,
+        LinkKind::Relates => conn.query_row(
+            "SELECT COUNT(*) FROM item_link
+             WHERE kind = 'relates'
+               AND ((source_item = ?1 AND target_item = ?2) OR (source_item = ?2 AND target_item = ?1))",
+            params![source_item, target_item],
+            |row| row.get(0),
+        )?,
+        LinkKind::Evidence => conn.query_row(
+            "SELECT COUNT(*) FROM item_link WHERE source_item = ?1 AND kind = 'evidence' AND target_ref = ?2",
+            params![source_item, target_ref],
+            |row| row.get(0),
+        )?,
+    };
+    Ok(count > 0)
+}
+
+/// Open (non-done, non-archived) task ids that have at least one unfinished, unarchived blocker.
+pub(crate) fn blocked_task_ids(conn: &Connection, project_id: Option<&str>) -> Result<Vec<String>, CoreError> {
+    let mut statement = conn.prepare_cached(
+        "SELECT DISTINCT l.target_item
+           FROM item_link l
+           JOIN task blocker ON blocker.id = l.source_item
+           JOIN task target ON target.id = l.target_item
+          WHERE l.kind = 'blocks'
+            AND blocker.status != 'done'
+            AND blocker.archived_at IS NULL
+            AND target.status != 'done'
+            AND target.archived_at IS NULL
+            AND (?1 IS NULL OR target.project_id = ?1)",
+    )?;
+    let rows = statement.query_map([project_id], |row| row.get(0))?;
+    Ok(rows.collect::<Result<_, _>>()?)
 }
 
 /// Optional parent/child hierarchy between tasks in the same project.
