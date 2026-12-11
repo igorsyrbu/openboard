@@ -255,6 +255,7 @@ pub fn edit_project(app: &A, project: Option<Project>) {
         theme_mode: ThemeMode::Auto,
         theme_intensity: 50,
         theme_grain: 0,
+        repo_path: String::new(),
     })));
     let name = gtk::Entry::new();
     name.set_text(&draft.borrow().name);

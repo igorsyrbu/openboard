@@ -23,7 +23,7 @@ extension AppModel {
         projectDraft = Project(
             id: SpacePager.draftID, name: "", notes: "", archived: false, sortOrder: 0, createdAt: 0,
             key: "", icon: "folder", color: Palette.tokens[projects.count % Palette.tokens.count],
-            themeColors: [], themeMode: .auto, themeIntensity: 50, themeGrain: 0
+            themeColors: [], themeMode: .auto, themeIntensity: 50, themeGrain: 0, repoPath: ""
         )
         draftKeyEdited = false
     }
