@@ -93,7 +93,7 @@ macOS-only mechanisms are replaced by the Windows way of doing the same job; tho
 |---|---|---|---|
 | 7.1 | Breadcrumb: icon (click: icon picker), name (double-click rename), tab | Same | U |
 | 7.2 | Overview: header, stats (Open/In progress/Overdue/Done), progress bar by status, Due soon, Recently completed, Labels and Modules progress | Same | U |
-| 7.3 | Board: Layout (Kanban/List), Filters (type, priority, labels, module, clear), Display (card fields, backlog column, density, done window), Add work item | Same | U |
+| 7.3 | Board: Layout (Kanban/List), split Filters (type, priority, labels, module, per-filter clear), Display (card fields, backlog column, density, done window), Add work item | Same | U |
 | 7.4 | Module scope chip with clear | Same | U |
 | 7.5 | Modules tab: cards with progress, menu Edit/Delete/Pin, New Module, empty state | Same | U |
 | 7.6 | Labels tab: cards with progress, View on Board, empty state | Same | U |
@@ -192,6 +192,7 @@ macOS-only mechanisms are replaced by the Windows way of doing the same job; tho
 | 16.5 | Data | Data file path + Show in Explorer, daily automatic backups (14 kept), last backup, Show Backups, Back Up Now, Import, Export (Add `openboard` to PATH is under General) | C (backups), U |
 | 16.6 | Icon | Look light/dark, 10 styles | U |
 | 16.7 | Settings persisted; previous-name settings adopted; test runs use cleared settings and `APP_SET` | `%APPDATA%\OpenBoard\settings.json` | C |
+| 16.8 | Search settings (in Settings window and from ⌘K / Ctrl+K), jump and highlight | `SettingsCatalog` + sidebar search box + `Reveal` | C, U |
 
 ## 17. Menus and keyboard shortcuts
 
