@@ -93,6 +93,9 @@ extension SettingEntry {
     static let accent = SettingEntry(
         id: SettingKey.accent, pane: .appearance, title: "Accent color",
         keywords: "colour tint highlight " + options(AccentChoice.self, \.title))
+    static let interfaceStyle = SettingEntry(
+        id: SettingKey.interfaceStyle, pane: .appearance, title: "Interface style",
+        keywords: "buttons panels glass solid transparent " + options(SurfaceStyle.self, \.title))
     static let density = SettingEntry(
         id: SettingKey.density, pane: .appearance, title: "Card density",
         keywords: "spacing size " + options(CardDensity.self, \.title))
@@ -126,7 +129,7 @@ extension SettingEntry {
     // Board
     static let cardStyle = SettingEntry(
         id: SettingKey.cardStyle, pane: .board, title: "Cards",
-        keywords: "card style glass solid transparent " + options(CardStyle.self, \.title))
+        keywords: "card style glass solid transparent " + options(SurfaceStyle.self, \.title))
     static let showTaskID = SettingEntry(
         id: SettingKey.showTaskID, pane: .board, title: "Type and ID", section: showOnCardsSection,
         keywords: "card identifier kind")
@@ -173,7 +176,7 @@ extension SettingEntry {
         SettingEntry(id: paneID(pane), pane: pane, title: "\(pane.title) Settings", keywords: "preferences")
     } + [
         launchPage, newTaskPosition, confirmDeletes,
-        appearance, accent, density, pageFrame, pageFrameWidth, pageCornerRadius, pageFrameInFullScreen,
+        appearance, accent, interfaceStyle, density, pageFrame, pageFrameWidth, pageCornerRadius, pageFrameInFullScreen,
         sidebarAutoHides, themeTint, swipeBetweenProjects, sidebarShowsPlanning,
         cardStyle, showTaskID, showPriority, showLabels, showDueDate, showModule, showBacklogColumn, doneWindow,
         dataFile, automaticBackups, lastBackup, transfer,
