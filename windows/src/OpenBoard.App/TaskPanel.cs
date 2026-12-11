@@ -29,6 +29,10 @@ public sealed class TaskPanel
     private readonly ComboBox module = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly CalendarDatePicker due = new() { HorizontalAlignment = HorizontalAlignment.Stretch, PlaceholderText = "No due date" };
     private readonly Button clearDue;
+    private readonly TextBox commitBox = new() { PlaceholderText = "Hash or ref (Enter)", AcceptsReturn = false };
+    private readonly Button copyCommit;
+    private readonly Button inspectCommit;
+    private readonly Button clearCommit;
     private readonly FlowPanel labels = new() { Spacing = 4 };
     private readonly Button saveNotes;
     private readonly MarkdownEditor notes;
@@ -129,6 +133,41 @@ public sealed class TaskPanel
             if (day != task.DueDate) Model.Save(task with { DueDate = day });
         };
         clearDue = Ui.IconButton("", "No due date", () => due.Date = null, 10).Id("panel-clear-due");
+        commitBox.Id("panel-commit");
+        commitBox.KeyDown += (_, e) =>
+        {
+            if (e.Key != VirtualKey.Enter || Model.SelectedTask is not { } task) return;
+            e.Handled = true;
+            Model.LinkTaskCommit(task, commitBox.Text);
+        };
+        copyCommit = Ui.IconButton("", "Copy commit hash", () =>
+        {
+            if (Model.SelectedTask?.CommitHash is not { Length: > 0 } hash) return;
+            var package = new DataPackage();
+            package.SetText(hash);
+            Clipboard.SetContent(package);
+        }, 10).Id("panel-copy-commit");
+        inspectCommit = Ui.IconButton("", "View commit details", () =>
+        {
+            if (Model.SelectedTask is not { } task || Model.CommitInfoFor(task) is not { } info) return;
+            var body = string.IsNullOrWhiteSpace(info.Body) ? "" : $"\n\n{info.Body}";
+            var dialog = new ContentDialog
+            {
+                Title = $"Commit {info.ShortHash}",
+                Content = Ui.Column(6,
+                    Ui.Text(info.Subject, 14, FontWeights.SemiBold, wrap: true),
+                    Ui.Caption($"{info.Author} · {Day.Timestamp(info.CommittedAt)}"),
+                    Ui.Text($"{info.Hash}{body}", 12, null, Ui.TextSecondary, wrap: true)),
+                CloseButtonText = "Close",
+                XamlRoot = shell.Root.XamlRoot,
+                RequestedTheme = shell.Root.RequestedTheme,
+            };
+            _ = dialog.ShowAsync();
+        }, 10).Id("panel-inspect-commit");
+        clearCommit = Ui.IconButton("", "Remove commit link", () =>
+        {
+            if (Model.SelectedTask is { } task) Model.LinkTaskCommit(task, "");
+        }, 10).Id("panel-clear-commit");
         var copy = Ui.IconButton("", "Copy ID", () =>
         {
             if (Model.SelectedTask is not { } task) return;
@@ -146,7 +185,8 @@ public sealed class TaskPanel
             Property("Priority", "", priority),
             Property("Labels", "", labels),
             Property("Due date", "", Ui.Columns("*,auto", due, clearDue)),
-            Property("Module", "", module));
+            Property("Module", "", module),
+            Property("Commit", "", Ui.Columns("*,auto,auto,auto", commitBox, copyCommit, inspectCommit, clearCommit)));
         var notesGroup = Ui.Column(6,
             Ui.Columns("*,auto", Ui.BodyStrong("Notes"), saveNotes),
             notes.Element);
@@ -267,6 +307,12 @@ public sealed class TaskPanel
             }
             due.Date = Day.Date(task.DueDate) is { } date ? new DateTimeOffset(date) : null;
             clearDue.Visibility = task.DueDate is null ? Visibility.Collapsed : Visibility.Visible;
+            var hasCommit = !string.IsNullOrEmpty(task.CommitHash);
+            commitBox.Text = hasCommit ? task.CommitHash![..Math.Min(12, task.CommitHash!.Length)] : "";
+            copyCommit.Visibility = hasCommit ? Visibility.Visible : Visibility.Collapsed;
+            inspectCommit.Visibility = hasCommit && !string.IsNullOrWhiteSpace(Model.ProjectOf(task)?.RepoPath)
+                ? Visibility.Visible : Visibility.Collapsed;
+            clearCommit.Visibility = hasCommit ? Visibility.Visible : Visibility.Collapsed;
             RenderLabels(task);
             RenderDates(task);
             UpdateSaveButtons();

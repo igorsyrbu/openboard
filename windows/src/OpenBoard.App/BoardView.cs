@@ -317,6 +317,7 @@ public sealed class BoardView
         var showsDue = Settings.Bool(SettingKey.ShowDueDate) && task.DueDate is not null;
         var showsLabels = Settings.Bool(SettingKey.ShowLabels) && labels.Count > 0;
         var showsModule = Settings.Bool(SettingKey.ShowModule) && module is not null;
+        var showsCommit = !string.IsNullOrEmpty(task.CommitHash);
         var isDone = task.Status == TaskStatus.Done;
 
         var column = new StackPanel { Spacing = density.Spacing() };
@@ -351,9 +352,14 @@ public sealed class BoardView
             }
             column.Children.Add(title);
         }
-        if (showsPriority || showsDue || showsLabels || showsModule)
+        if (showsCommit || showsPriority || showsDue || showsLabels || showsModule)
         {
             var chips = new FlowPanel { Spacing = 4 };
+            if (showsCommit)
+            {
+                var shortHash = task.CommitHash![..Math.Min(7, task.CommitHash!.Length)];
+                chips.Children.Add(Parts.Chip(Ui.Icon("", 11, Ui.TextSecondary), shortHash, tip: $"Commit {task.CommitHash}"));
+            }
             if (showsPriority) chips.Children.Add(Parts.Chip(Parts.PriorityIcon(task.Priority, 11), task.Priority.Title()));
             if (showsLabels)
             {

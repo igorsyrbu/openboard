@@ -273,6 +273,15 @@ public sealed class AppModel : INotifyPropertyChanged
         catch (CoreException) { return new List<TaskChange>(); }
     }
 
+    public bool LinkTaskCommit(TaskItem task, string reference)
+    {
+        if (Attempt(() => Store.LinkTaskCommit(task.Id, reference)) is null) return false;
+        ReloadTasks();
+        return true;
+    }
+
+    public CommitInfo? CommitInfoFor(TaskItem task) => Attempt(() => Store.TaskCommitInfo(task.Id));
+
 
     public IReadOnlyList<Pin> PinsFor(string projectId) =>
         pinsByProject.TryGetValue(projectId, out var pins) ? pins : Array.Empty<Pin>();

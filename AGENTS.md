@@ -31,6 +31,7 @@ openboard add WEB "Title" [--notes …] [--status todo] [--priority high] [--typ
 openboard edit WEB-12 [--title …] [--notes …] [--append-notes …] [--status doing]
               [--priority …] [--type …] [--due 2026-12-01 | --no-due]
               [--label …]… [--add-label …] [--remove-label …] [--module … | --no-module]
+              [--commit <hash-or-ref> | --no-commit]
 openboard move WEB-12 "In Progress"                 same as edit --status
 openboard done WEB-12                               move to the Done lane
 openboard archive WEB-12                            hide it from the board; kept, with its history

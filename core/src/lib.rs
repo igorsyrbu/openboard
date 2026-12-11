@@ -5,6 +5,7 @@ pub mod cli;
 mod db;
 mod error;
 pub mod ffi;
+mod git;
 mod model;
 pub mod previous;
 mod search;
@@ -13,8 +14,8 @@ mod transfer;
 
 pub use error::CoreError;
 pub use model::{
-    Cycle, Lane, Module, NewProject, Pin, PinKind, Priority, Project, TaskChange, TaskItem, TaskKind, TaskLabel,
-    TaskStatus, ThemeMode,
+    CommitInfo, Cycle, Lane, Module, NewProject, Pin, PinKind, Priority, Project, TaskChange, TaskItem, TaskKind,
+    TaskLabel, TaskStatus, ThemeMode,
 };
 pub use search::SearchResults;
 pub use store::ProjectStore;

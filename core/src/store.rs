@@ -5,10 +5,11 @@ use rusqlite::Connection;
 
 use crate::db;
 use crate::error::CoreError;
+use crate::git;
 use crate::model::{
-    Cycle, Lane, Module, NewProject, PROJECT_COLORS, Pin, PinKind, Priority, Project, TaskChange, TaskItem, TaskKind,
-    TaskLabel, TaskStatus, normalized_key, normalized_theme_colors, required_text, suggested_key, validate_cycle_dates,
-    validate_date,
+    CommitInfo, Cycle, Lane, Module, NewProject, PROJECT_COLORS, Pin, PinKind, Priority, Project, TaskChange, TaskItem,
+    TaskKind, TaskLabel, TaskStatus, normalized_key, normalized_theme_colors, required_text, suggested_key,
+    validate_cycle_dates, validate_date,
 };
 use crate::search::{SearchIndex, SearchResults};
 use crate::transfer::{self, ImportMode, ImportSummary};
@@ -81,6 +82,7 @@ impl ProjectStore {
             theme_mode: draft.theme_mode,
             theme_intensity: draft.theme_intensity.clamp(0, 100),
             theme_grain: draft.theme_grain.clamp(0, 100),
+            repo_path: String::new(),
         };
         db::upsert_project(&transaction, &project)?;
         db::insert_default_lanes(&transaction, &project.id)?;
@@ -122,6 +124,7 @@ impl ProjectStore {
             theme_mode: project.theme_mode,
             theme_intensity: project.theme_intensity.clamp(0, 100),
             theme_grain: project.theme_grain.clamp(0, 100),
+            repo_path: project.repo_path.trim().to_string(),
             ..saved
         };
         db::upsert_project(&connection, &updated)?;
@@ -370,6 +373,8 @@ impl ProjectStore {
             cycle_id: None,
             module_id: None,
             archived_at: None,
+            commit_hash: None,
+            commit_at: None,
         }
         .with_status(lane.status);
         if at_top {
@@ -412,6 +417,8 @@ impl ProjectStore {
             due_date: task.due_date,
             cycle_id: task.cycle_id,
             module_id: task.module_id,
+            commit_hash: task.commit_hash,
+            commit_at: task.commit_at,
             ..saved.clone()
         };
         db::upsert_task(&connection, &edited)?;
@@ -639,6 +646,41 @@ impl ProjectStore {
         db::task_changes(&self.connection(), Some(&task_id))
     }
 
+    /// Resolves `reference` against the project's local Git repository (when configured) or validates
+    /// a raw hex hash, then links the commit to the task and records it in History.
+    pub fn link_task_commit(&self, task_id: String, reference: String) -> Result<TaskItem, CoreError> {
+        let mut connection = self.connection();
+        let transaction = connection.transaction()?;
+        let saved = db::task(&transaction, &task_id)?;
+        let project = db::project(&transaction, &saved.project_id)?;
+        let (commit_hash, commit_at) = if reference.trim().is_empty() {
+            (None, None)
+        } else if !project.repo_path.trim().is_empty() {
+            let info = git::resolve_commit(&project.repo_path, &reference)?;
+            (Some(info.hash), Some(info.committed_at))
+        } else {
+            (Some(git::normalize_hash(&reference)?), None)
+        };
+        let edited = TaskItem { commit_hash, commit_at, ..saved.clone() };
+        db::upsert_task(&transaction, &edited)?;
+        record_edits(&transaction, &saved, &edited)?;
+        transaction.commit()?;
+        Ok(edited)
+    }
+
+    /// Reads full commit details from the project's local Git repository for a task's linked commit.
+    pub fn task_commit_info(&self, task_id: String) -> Result<CommitInfo, CoreError> {
+        let connection = self.connection();
+        let task = db::task(&connection, &task_id)?;
+        let hash = task
+            .commit_hash
+            .as_deref()
+            .filter(|h| !h.is_empty())
+            .ok_or_else(|| CoreError::invalid("This work item has no linked Git commit."))?;
+        let project = db::project(&connection, &task.project_id)?;
+        git::resolve_commit(&project.repo_path, hash)
+    }
+
     /// Changes whenever another connection (the `openboard` command, an agent) commits to the store,
     /// so the app knows to reload. Its own writes don't change it.
     pub fn data_version(&self) -> Result<i64, CoreError> {
@@ -734,6 +776,11 @@ fn record_edits(connection: &Connection, saved: &TaskItem, edited: &TaskItem) ->
             id.as_deref().and_then(|id| db::cycle(connection, id).ok()).map(|c| c.name).unwrap_or_default()
         };
         record(connection, id, "cycle", &name(&saved.cycle_id), &name(&edited.cycle_id))?;
+    }
+    if saved.commit_hash != edited.commit_hash {
+        let short =
+            |hash: &Option<String>| hash.as_deref().map(|h| h.chars().take(7).collect::<String>()).unwrap_or_default();
+        record(connection, id, "commit", &short(&saved.commit_hash), &short(&edited.commit_hash))?;
     }
     Ok(())
 }
@@ -1515,5 +1562,34 @@ mod tests {
         assert_eq!(titles(store.tasks(project.id.clone()).unwrap()), ["Old idea", "Keep"]);
         let fields: Vec<String> = store.task_history(task.id.clone()).unwrap().into_iter().map(|c| c.field).collect();
         assert_eq!(&fields[..2], ["restored", "archived"]);
+    }
+
+    #[test]
+    fn linking_git_commits_validates_hashes_resolves_repo_and_keeps_repo_path_local() {
+        let store = store();
+        let project = store.create_project("Website".into()).unwrap();
+        let todo = lane(&store, &project, TaskStatus::Todo);
+        let task = store.create_task(todo.id.clone(), "Ship header".into(), false).unwrap();
+
+        // Without a repo_path, invalid hashes are refused and 7..=40 hex hashes are accepted.
+        assert!(matches!(
+            store.link_task_commit(task.id.clone(), "not-a-hash".into()),
+            Err(CoreError::InvalidInput { .. })
+        ));
+        let linked = store.link_task_commit(task.id.clone(), "ABCDEF1234".into()).unwrap();
+        assert_eq!(linked.commit_hash.as_deref(), Some("abcdef1234"));
+        assert!(store.task_history(task.id.clone()).unwrap().iter().any(|h| h.field == "commit"));
+
+        // Export strips machine-local repo_path but keeps commit_hash.
+        let project = store.update_project(Project { repo_path: "/tmp/local-repo".into(), ..project }).unwrap();
+        assert_eq!(project.repo_path, "/tmp/local-repo");
+        let exported = store.export_json().unwrap();
+        assert!(!exported.contains("/tmp/local-repo"));
+        assert!(exported.contains("abcdef1234"));
+
+        let copy = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        copy.import_json(exported, ImportMode::Replace).unwrap();
+        assert_eq!(copy.projects(false).unwrap()[0].repo_path, "");
+        assert_eq!(copy.tasks(project.id.clone()).unwrap()[0].commit_hash.as_deref(), Some("abcdef1234"));
     }
 }

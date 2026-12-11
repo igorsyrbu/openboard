@@ -112,7 +112,8 @@ pub const TOOLS: &[Tool] = &[
                     "labels": { "type": "array", "items": { "type": "string" } },
                     "add_labels": { "type": "array", "items": { "type": "string" } },
                     "remove_labels": { "type": "array", "items": { "type": "string" } },
-                    "module": { "type": "string", "description": "Module name, or empty to clear" }
+                    "module": { "type": "string", "description": "Module name, or empty to clear" },
+                    "commit": { "type": "string", "description": "Git commit hash or ref, or empty to clear" }
                 },
                 "required": ["id"]
             })
@@ -215,6 +216,12 @@ impl Context {
         });
         if task.archived_at.is_some() {
             value["archived"] = json!(true);
+        }
+        if let Some(hash) = &task.commit_hash {
+            value["commit"] = json!(hash);
+        }
+        if let Some(at) = task.commit_at {
+            value["commit_at"] = json!(at);
         }
         if full {
             value["project"] = json!(self.project.name);
@@ -499,6 +506,9 @@ fn update_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     if let Some(lane) = lane.filter(|lane| lane.id != task.lane_id) {
         task = store.move_task(task.id.clone(), lane.id, 0)?;
     }
+    if let Some(commit) = args.text("commit") {
+        task = store.link_task_commit(task.id.clone(), commit)?;
+    }
     Ok(context.task_json(&task, true))
 }
 
@@ -597,6 +607,9 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
                 }
                 "no_module" => {
                     options.insert("module".into(), json!(""));
+                }
+                "no_commit" => {
+                    options.insert("commit".into(), json!(""));
                 }
                 _ => {
                     let value =
@@ -965,5 +978,15 @@ mod tests {
         assert_eq!(bad["result"]["isError"], true);
         let unknown = handle_mcp(&store, &json!({ "jsonrpc": "2.0", "id": 6, "method": "resources/list" })).unwrap();
         assert_eq!(unknown["error"]["code"], -32601);
+    }
+
+    #[test]
+    fn agents_link_and_clear_git_commits() {
+        let store = store();
+        run(&store, "create_task", json!({ "project": "WEB", "title": "Release" })).unwrap();
+        let edited = run(&store, "update_task", json!({ "id": "WEB-1", "commit": "0123456789abcdef" })).unwrap();
+        assert_eq!(edited["commit"], "0123456789abcdef");
+        let cleared = run(&store, "update_task", json!({ "id": "WEB-1", "commit": "" })).unwrap();
+        assert!(cleared.get("commit").is_none());
     }
 }

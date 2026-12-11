@@ -57,6 +57,9 @@ pub struct Project {
     /// Grain texture over the theme, 0 (none) to 100.
     #[serde(default)]
     pub theme_grain: i64,
+    /// Optional machine-local path to a Git working tree; never included in JSON exports.
+    #[serde(default)]
+    pub repo_path: String,
 }
 
 pub const DEFAULT_THEME_INTENSITY: i64 = 50;
@@ -224,6 +227,23 @@ pub struct TaskItem {
     /// When the task was archived: hidden from the board, lists, and search, and kept until restored.
     #[serde(default)]
     pub archived_at: Option<i64>,
+    /// Linked Git commit hash (full 40-char hash when resolved against the project's repo).
+    #[serde(default)]
+    pub commit_hash: Option<String>,
+    /// Exact committer timestamp in epoch milliseconds when resolved from Git.
+    #[serde(default)]
+    pub commit_at: Option<i64>,
+}
+
+/// Resolved Git commit metadata for inspecting a linked commit in the app.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+pub struct CommitInfo {
+    pub hash: String,
+    pub short_hash: String,
+    pub subject: String,
+    pub body: String,
+    pub author: String,
+    pub committed_at: i64,
 }
 
 /// One change to a task, for its history: which field, from what, to what, and when. Values are the

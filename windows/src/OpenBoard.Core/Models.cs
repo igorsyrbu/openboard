@@ -31,6 +31,7 @@ public sealed record Project
     public ThemeMode ThemeMode { get; set; }
     public long ThemeIntensity { get; set; } = 50;
     public long ThemeGrain { get; set; }
+    public string RepoPath { get; set; } = "";
 
     public bool Same(Project? other) => other is not null && Json.Same(this, other);
 }
@@ -100,8 +101,20 @@ public sealed record TaskItem
     public string? CycleId { get; set; }
     public string? ModuleId { get; set; }
     public long? ArchivedAt { get; set; }
+    public string? CommitHash { get; set; }
+    public long? CommitAt { get; set; }
 
     public bool Same(TaskItem? other) => other is not null && Json.Same(this, other);
+}
+
+public sealed record CommitInfo
+{
+    public string Hash { get; set; } = "";
+    public string ShortHash { get; set; } = "";
+    public string Subject { get; set; } = "";
+    public string Body { get; set; } = "";
+    public string Author { get; set; } = "";
+    public long CommittedAt { get; set; }
 }
 
 public sealed record TaskChange

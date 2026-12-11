@@ -208,6 +208,8 @@ fn dispatch(store: &ProjectStore, method: &str, args: &Value) -> Result<Result<V
         "restore_task" => to_json(store.restore_task(a.get("id")?)),
         "archived_tasks" => to_json(store.archived_tasks(a.get("project_id")?)),
         "task_history" => to_json(store.task_history(a.get("task_id")?)),
+        "link_task_commit" => to_json(store.link_task_commit(a.get("task_id")?, a.get("reference")?)),
+        "task_commit_info" => to_json(store.task_commit_info(a.get("task_id")?)),
 
         "search" => to_json(store.search(a.get("query")?, a.get("limit")?)),
         "search_tasks" => to_json(store.search_tasks(a.get("query")?, a.get("limit")?)),

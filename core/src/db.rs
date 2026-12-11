@@ -19,6 +19,7 @@ const MIGRATIONS: &[Migration] = &[
     add_pins,
     add_task_history,
     add_task_archive,
+    add_git_commits,
 ];
 
 pub(crate) const DEFAULT_LANES: [(&str, TaskStatus); 4] = [
@@ -28,7 +29,7 @@ pub(crate) const DEFAULT_LANES: [(&str, TaskStatus); 4] = [
     ("Done", TaskStatus::Done),
 ];
 
-const PROJECT_COLUMNS: &str = "id, name, notes, archived, sort_order, created_at, key, icon, color, theme_colors, theme_mode, theme_intensity, theme_grain";
+const PROJECT_COLUMNS: &str = "id, name, notes, archived, sort_order, created_at, key, icon, color, theme_colors, theme_mode, theme_intensity, theme_grain, repo_path";
 const LABEL_COLUMNS: &str = "id, project_id, name, color, sort_order";
 const CYCLE_COLUMNS: &str = "id, project_id, name, start_date, end_date, sort_order";
 const MODULE_COLUMNS: &str = "id, project_id, name, description, sort_order";
@@ -36,7 +37,7 @@ const LANE_COLUMNS: &str = "id, project_id, name, status, sort_order";
 const TASK_COLUMNS: &str = "t.id, t.project_id, t.lane_id, t.title, t.notes, t.status, t.priority, t.due_date, \
      t.sort_order, t.created_at, t.completed_at, t.number, \
      (SELECT group_concat(tl.label_id, ',') FROM task_label tl WHERE tl.task_id = t.id), \
-     t.kind, t.cycle_id, t.module_id, t.archived_at";
+     t.kind, t.cycle_id, t.module_id, t.archived_at, t.commit_hash, t.commit_at";
 
 pub(crate) fn prepare(conn: &Connection) -> Result<(), CoreError> {
     // The app and the `openboard` command can write at once; wait for the other instead of failing.
@@ -261,6 +262,16 @@ fn add_task_archive(conn: &Connection) -> Result<(), CoreError> {
     Ok(())
 }
 
+/// Machine-local Git repository path per project and linked commit hash/timestamp per task.
+fn add_git_commits(conn: &Connection) -> Result<(), CoreError> {
+    conn.execute_batch(
+        "ALTER TABLE project ADD COLUMN repo_path TEXT NOT NULL DEFAULT '';
+         ALTER TABLE task ADD COLUMN commit_hash TEXT;
+         ALTER TABLE task ADD COLUMN commit_at INTEGER;",
+    )?;
+    Ok(())
+}
+
 /// Each task keeps a list of its changes.
 fn add_task_history(conn: &Connection) -> Result<(), CoreError> {
     conn.execute_batch(
@@ -458,6 +469,7 @@ fn project_from_row(row: &Row) -> rusqlite::Result<Project> {
         theme_mode: row.get(10)?,
         theme_intensity: row.get(11)?,
         theme_grain: row.get(12)?,
+        repo_path: row.get(13)?,
     })
 }
 
@@ -507,6 +519,8 @@ fn task_from_row(row: &Row) -> rusqlite::Result<TaskItem> {
         cycle_id: row.get(14)?,
         module_id: row.get(15)?,
         archived_at: row.get(16)?,
+        commit_hash: row.get(17)?,
+        commit_at: row.get(18)?,
     })
 }
 
@@ -616,15 +630,16 @@ pub(crate) fn next_project_order(conn: &Connection) -> Result<i64, CoreError> {
 pub(crate) fn upsert_project(conn: &Connection, project: &Project) -> Result<(), CoreError> {
     conn.prepare_cached(
         "INSERT INTO project (id, name, notes, archived, sort_order, created_at, key, icon, color,
-                              theme_colors, theme_mode, theme_intensity, theme_grain)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+                              theme_colors, theme_mode, theme_intensity, theme_grain, repo_path)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
          ON CONFLICT (id) DO UPDATE SET
              name = excluded.name, notes = excluded.notes, archived = excluded.archived,
              sort_order = excluded.sort_order, created_at = excluded.created_at,
              key = excluded.key, icon = excluded.icon, color = excluded.color,
              theme_colors = excluded.theme_colors, theme_mode = excluded.theme_mode,
              theme_intensity = excluded.theme_intensity,
-             theme_grain = excluded.theme_grain",
+             theme_grain = excluded.theme_grain,
+             repo_path = excluded.repo_path",
     )?
     .execute(params![
         project.id,
@@ -639,7 +654,8 @@ pub(crate) fn upsert_project(conn: &Connection, project: &Project) -> Result<(),
         project.theme_colors.join(","),
         project.theme_mode,
         project.theme_intensity,
-        project.theme_grain
+        project.theme_grain,
+        project.repo_path
     ])?;
     Ok(())
 }
@@ -856,15 +872,17 @@ pub(crate) fn task(conn: &Connection, id: &str) -> Result<TaskItem, CoreError> {
 pub(crate) fn upsert_task(conn: &Connection, task: &TaskItem) -> Result<(), CoreError> {
     conn.prepare_cached(
         "INSERT INTO task (id, project_id, lane_id, title, notes, status, priority, due_date, sort_order,
-                           created_at, completed_at, number, kind, cycle_id, module_id, archived_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+                           created_at, completed_at, number, kind, cycle_id, module_id, archived_at,
+                           commit_hash, commit_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
          ON CONFLICT (id) DO UPDATE SET
              project_id = excluded.project_id, lane_id = excluded.lane_id, title = excluded.title,
              notes = excluded.notes, status = excluded.status, priority = excluded.priority,
              due_date = excluded.due_date, sort_order = excluded.sort_order,
              created_at = excluded.created_at, completed_at = excluded.completed_at,
              number = excluded.number, kind = excluded.kind, cycle_id = excluded.cycle_id,
-             module_id = excluded.module_id, archived_at = excluded.archived_at",
+             module_id = excluded.module_id, archived_at = excluded.archived_at,
+             commit_hash = excluded.commit_hash, commit_at = excluded.commit_at",
     )?
     .execute(params![
         task.id,
@@ -882,7 +900,9 @@ pub(crate) fn upsert_task(conn: &Connection, task: &TaskItem) -> Result<(), Core
         task.kind,
         task.cycle_id,
         task.module_id,
-        task.archived_at
+        task.archived_at,
+        task.commit_hash,
+        task.commit_at
     ])?;
     Ok(())
 }

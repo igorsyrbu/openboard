@@ -37,6 +37,12 @@ public static class ProjectSettingsDialog
             MinHeight = 60,
             MaxHeight = 110,
         }.Id("project-settings-description");
+        var repoPath = new TextBox
+        {
+            Header = "Local Git repository (optional)",
+            PlaceholderText = @"C:\path\to\repo",
+            Text = draft.RepoPath,
+        }.Tip("Machine-local path used to resolve commit refs; never exported in JSON.").Id("project-settings-repo");
         name.TextChanged += (_, _) => draft.Name = name.Text;
         key.TextChanged += (_, _) =>
         {
@@ -44,6 +50,7 @@ public static class ProjectSettingsDialog
             keyHint.Text = $"Tasks show as {draft.Key.ToUpperInvariant()}-12";
         };
         notes.TextChanged += (_, _) => draft.Notes = notes.Text;
+        repoPath.TextChanged += (_, _) => draft.RepoPath = repoPath.Text;
 
         var icons = IconPicker.Build(shell, draft, icon =>
         {
@@ -114,6 +121,7 @@ public static class ProjectSettingsDialog
             Ui.Columns("auto,*", tile.Margin(0, 0, 12, 0), Ui.Column(4, name, keyHint)),
             key,
             notes,
+            repoPath,
             Section("Icon", icons),
             Section("Theme", Ui.Column(6, theme, Ui.Caption("Opens beside the sidebar: colors, light or dark, intensity, and grain, shown live."))),
             Section("Labels", labels));

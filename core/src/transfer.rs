@@ -12,11 +12,12 @@ use crate::model::{
 
 const FORMAT: &str = "openboard";
 /// Version 2 added lanes, version 3 project keys, task numbers, labels, and five priorities,
-/// version 4 task types, cycles, and modules, version 5 project themes, version 6 sidebar pins, version 7 task history, version 8 archived tasks.
+/// version 4 task types, cycles, and modules, version 5 project themes, version 6 sidebar pins,
+/// version 7 task history, version 8 archived tasks, version 9 linked Git commits.
 /// Older files still import:
 /// tasks land in lanes by status and get keys and numbers on the way in, and projects get the
 /// default theme.
-const VERSION: u32 = 8;
+const VERSION: u32 = 9;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 #[serde(rename_all = "lowercase")]
@@ -70,7 +71,11 @@ fn export_projects(connection: &Connection, only: Option<&str>) -> Result<String
         format: FORMAT.into(),
         version: VERSION,
         exported_at: db::now_millis(),
-        projects: db::projects(connection, true)?.into_iter().filter(|p| keep(&p.id)).collect(),
+        projects: db::projects(connection, true)?
+            .into_iter()
+            .filter(|p| keep(&p.id))
+            .map(|p| Project { repo_path: String::new(), ..p })
+            .collect(),
         lanes: db::all_lanes(connection)?.into_iter().filter(|l| keep(&l.project_id)).collect(),
         labels: db::all_labels(connection)?.into_iter().filter(|l| keep(&l.project_id)).collect(),
         cycles: db::cycles(connection, only)?,
@@ -100,6 +105,7 @@ pub(crate) fn import(connection: &mut Connection, json: &str, mode: ImportMode) 
     }
     for (index, project) in file.projects.iter().enumerate() {
         let wanted = normalized_key(&project.key).unwrap_or_else(|_| suggested_key(&project.name));
+        let existing_repo = db::project(&transaction, &project.id).ok().map(|p| p.repo_path).unwrap_or_default();
         let placed = Project {
             key: db::unique_key(&transaction, &wanted, &project.id)?,
             // Version 8 files can mean no icon by an empty one; older ones never left it empty on purpose.
@@ -113,6 +119,11 @@ pub(crate) fn import(connection: &mut Connection, json: &str, mode: ImportMode) 
                 .map_err(|_| CoreError::import(format!("Project '{}' has an invalid theme.", project.name)))?,
             theme_intensity: project.theme_intensity.clamp(0, 100),
             theme_grain: project.theme_grain.clamp(0, 100),
+            repo_path: if project.repo_path.trim().is_empty() {
+                existing_repo
+            } else {
+                project.repo_path.trim().to_string()
+            },
             ..project.clone()
         };
         db::upsert_project(&transaction, &placed)?;
