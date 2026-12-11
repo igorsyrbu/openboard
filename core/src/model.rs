@@ -272,6 +272,8 @@ pub struct TaskChange {
     pub old_value: String,
     #[serde(default)]
     pub new_value: String,
+    #[serde(default)]
+    pub actor: String,
 }
 
 /// Everything a project starts with, from the New Project form in the sidebar.
