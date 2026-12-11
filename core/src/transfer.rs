@@ -91,7 +91,7 @@ pub(crate) fn import(connection: &mut Connection, json: &str, mode: ImportMode) 
         .map_err(|error| CoreError::import(format!("This is not an OpenBoard export file ({error}).")))?;
     validate(&file)?;
 
-    let transaction = connection.transaction()?;
+    let transaction = db::write_tx(connection)?;
     if mode == ImportMode::Replace {
         transaction.execute_batch(
             "DELETE FROM task_change; DELETE FROM pin; DELETE FROM task; DELETE FROM label; DELETE FROM cycle; DELETE FROM module; \
