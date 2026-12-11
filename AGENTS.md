@@ -21,9 +21,9 @@ Every command prints JSON. Errors go to stderr with exit code 1 and say what to 
 
 ```
 openboard projects                                  projects, keys, lanes, labels, modules
-openboard tasks WEB [--status doing] [--label Bug] [--module Launch] [--all] [--archived]
-                                                    open work items in board order (--all adds done,
-                                                    --archived lists the archived ones instead)
+openboard tasks WEB [--status doing] [--label Bug] [--module Launch] [--blocked] [--all] [--archived]
+                                                    open work items in board order (--blocked shows only blocked items,
+                                                    --all adds done, --archived lists the archived ones instead)
 openboard show WEB-12                               one item with notes and change history
 openboard search "header bug" [--limit 20]          search every project
 openboard add WEB "Title" [--notes …] [--status todo] [--priority high] [--type bug]
@@ -35,6 +35,8 @@ openboard move WEB-12 "In Progress"                 same as edit --status
 openboard done WEB-12                               move to the Done lane
 openboard archive WEB-12                            hide it from the board; kept, with its history
 openboard restore WEB-12                            bring an archived item back to its lane
+openboard link WEB-12 blocks WEB-15                 link items (`blocks`, `relates`) or add `evidence` (<url-or-path>)
+openboard unlink WEB-12 <link-id>                   remove a link by its id from `show`
 openboard delete WEB-12 --yes                       delete for good (no undo); prefer archive
 openboard mcp                                       run as an MCP server on stdin and stdout
 ```
@@ -48,8 +50,8 @@ change some. `--append-notes` adds a paragraph to the notes; prefer it to rewrit
 
 Add it to Claude Code with `claude mcp add openboard -- openboard mcp`. Tools: `list_projects`,
 `list_tasks`, `get_task`, `search_tasks`, `create_task`, `update_task`, `archive_task`,
-`restore_task`. They take the same fields as the command, in snake_case (`append_notes`,
-`add_labels`, `include_done`, `archived`). There is no delete tool: archive instead, which the user
+`restore_task`, `link_task`, `unlink_task`. They take the same fields as the command, in snake_case (`append_notes`,
+`add_labels`, `include_done`, `archived`, `blocked`). There is no delete tool: archive instead, which the user
 can undo in the app.
 
 ## Good habits
