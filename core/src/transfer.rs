@@ -12,11 +12,11 @@ use crate::model::{
 
 const FORMAT: &str = "openboard";
 /// Version 2 added lanes, version 3 project keys, task numbers, labels, and five priorities,
-/// version 4 task types, cycles, and modules, version 5 project themes, version 6 sidebar pins, version 7 task history, version 8 archived tasks.
+/// version 4 task types, cycles, and modules, version 5 project themes, version 6 sidebar pins, version 7 task history, version 8 archived tasks, version 9 history actor.
 /// Older files still import:
 /// tasks land in lanes by status and get keys and numbers on the way in, and projects get the
 /// default theme.
-const VERSION: u32 = 8;
+const VERSION: u32 = 9;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 #[serde(rename_all = "lowercase")]
@@ -497,5 +497,35 @@ mod tests {
         assert_eq!(target.lanes(chosen.id.clone()).unwrap().len(), source.lanes(chosen.id.clone()).unwrap().len());
         assert_eq!(summary.projects, 1);
         assert!(source.export_project_json("missing".into()).is_err());
+    }
+
+    #[test]
+    fn history_actor_round_trips_and_older_exports_default_to_empty() {
+        let source = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        let project = source.create_project("Web".into()).unwrap();
+        let todo = source.lanes(project.id).unwrap().into_iter().find(|l| l.status == TaskStatus::Todo).unwrap();
+        source.set_actor("claude-code");
+        let task = source.create_task(todo.id, "Track actor".into(), false).unwrap();
+
+        let exported = source.export_json().unwrap();
+        let target = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        target.import_json(exported, ImportMode::Replace).unwrap();
+        let history = target.task_history(task.id.clone()).unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].actor, "claude-code");
+
+        // Version 8 export without actor field still imports cleanly with actor = "".
+        let legacy = r#"{
+            "format": "openboard", "version": 8, "exported_at": 1,
+            "projects": [{"id": "p1", "name": "Old", "key": "OLD", "sort_order": 1, "created_at": 1}],
+            "lanes": [{"id": "l1", "project_id": "p1", "name": "To Do", "status": "todo", "sort_order": 0}],
+            "tasks": [{"id": "t1", "project_id": "p1", "lane_id": "l1", "number": 1, "title": "A", "status": "todo", "priority": "none", "sort_order": 0, "created_at": 1}],
+            "history": [{"task_id": "t1", "at": 2, "field": "created", "old_value": "", "new_value": "To Do"}]
+        }"#;
+        let legacy_store = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        legacy_store.import_json(legacy.into(), ImportMode::Replace).unwrap();
+        let legacy_history = legacy_store.task_history("t1".into()).unwrap();
+        assert_eq!(legacy_history.len(), 1);
+        assert_eq!(legacy_history[0].actor, "");
     }
 }

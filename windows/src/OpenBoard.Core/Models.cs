@@ -111,6 +111,7 @@ public sealed record TaskChange
     public string Field { get; set; } = "";
     public string OldValue { get; set; } = "";
     public string NewValue { get; set; } = "";
+    public string Actor { get; set; } = "";
 }
 
 public sealed record NewProject

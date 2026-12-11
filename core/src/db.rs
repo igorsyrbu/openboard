@@ -19,6 +19,7 @@ const MIGRATIONS: &[Migration] = &[
     add_pins,
     add_task_history,
     add_task_archive,
+    add_history_actor,
 ];
 
 pub(crate) const DEFAULT_LANES: [(&str, TaskStatus); 4] = [
@@ -279,22 +280,48 @@ fn add_task_history(conn: &Connection) -> Result<(), CoreError> {
     Ok(())
 }
 
-pub(crate) fn record_change(conn: &Connection, change: &TaskChange) -> Result<(), CoreError> {
-    conn.prepare_cached(
-        "INSERT INTO task_change (task_id, at, field, old_value, new_value) VALUES (?1, ?2, ?3, ?4, ?5)",
-    )?
-    .execute(params![change.task_id, change.at, change.field, change.old_value, change.new_value])?;
+fn add_history_actor(conn: &Connection) -> Result<(), CoreError> {
+    conn.execute_batch("ALTER TABLE task_change ADD COLUMN actor TEXT NOT NULL DEFAULT '';")?;
     Ok(())
 }
 
-/// The task's most recent change: its row number, time, field, and old value.
-pub(crate) fn latest_change(conn: &Connection, task_id: &str) -> Result<Option<(i64, i64, String, String)>, CoreError> {
+pub(crate) fn record_change(conn: &Connection, change: &TaskChange) -> Result<(), CoreError> {
+    conn.prepare_cached(
+        "INSERT INTO task_change (task_id, at, field, old_value, new_value, actor) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+    )?
+    .execute(params![
+        change.task_id,
+        change.at,
+        change.field,
+        change.old_value,
+        change.new_value,
+        change.actor
+    ])?;
+    Ok(())
+}
+
+pub(crate) struct LatestChange {
+    pub seq: i64,
+    pub at: i64,
+    pub field: String,
+    pub old_value: String,
+    pub actor: String,
+}
+
+/// The task's most recent change: its row number, time, field, old value, and actor.
+pub(crate) fn latest_change(conn: &Connection, task_id: &str) -> Result<Option<LatestChange>, CoreError> {
     let mut statement = conn.prepare_cached(
-        "SELECT seq, at, field, old_value FROM task_change WHERE task_id = ?1 ORDER BY at DESC, seq DESC LIMIT 1",
+        "SELECT seq, at, field, old_value, actor FROM task_change WHERE task_id = ?1 ORDER BY at DESC, seq DESC LIMIT 1",
     )?;
     let mut rows = statement.query([task_id])?;
     Ok(match rows.next()? {
-        Some(row) => Some((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        Some(row) => Some(LatestChange {
+            seq: row.get(0)?,
+            at: row.get(1)?,
+            field: row.get(2)?,
+            old_value: row.get(3)?,
+            actor: row.get(4)?,
+        }),
         None => None,
     })
 }
@@ -315,7 +342,7 @@ pub(crate) fn delete_change(conn: &Connection, seq: i64) -> Result<(), CoreError
 pub(crate) fn task_changes(conn: &Connection, task_id: Option<&str>) -> Result<Vec<TaskChange>, CoreError> {
     let order = if task_id.is_some() { "DESC" } else { "ASC" };
     let sql = format!(
-        "SELECT task_id, at, field, old_value, new_value FROM task_change
+        "SELECT task_id, at, field, old_value, new_value, actor FROM task_change
          WHERE ?1 IS NULL OR task_id = ?1 ORDER BY at {order}, seq {order}"
     );
     let changes = conn
@@ -327,6 +354,7 @@ pub(crate) fn task_changes(conn: &Connection, task_id: Option<&str>) -> Result<V
                 field: row.get(2)?,
                 old_value: row.get(3)?,
                 new_value: row.get(4)?,
+                actor: row.get(5)?,
             })
         })?
         .collect::<Result<_, _>>()?;
