@@ -14,6 +14,8 @@ public enum ThemeMode { Auto, Light, Dark }
 
 public enum PinKind { Task, Cycle, Module }
 
+public enum LinkKind { Blocks, Relates, Evidence }
+
 public enum ImportMode { Replace, Merge }
 
 /// Where an agent is with a work item. Working and blocked hold it; the core writes `None` as "".
@@ -67,6 +69,16 @@ public sealed record Pin
     public PinKind Kind { get; set; }
     public string ItemId { get; set; } = "";
     public long SortOrder { get; set; }
+}
+
+public sealed record ItemLink
+{
+    public string Id { get; set; } = "";
+    public string SourceItem { get; set; } = "";
+    public LinkKind Kind { get; set; }
+    public string? TargetItem { get; set; }
+    public string? TargetRef { get; set; }
+    public long CreatedAt { get; set; }
 }
 
 public sealed record Cycle

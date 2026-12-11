@@ -1,3 +1,4 @@
+use std::collections::{HashSet, VecDeque};
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -6,8 +7,8 @@ use rusqlite::{Connection, TransactionBehavior};
 use crate::db;
 use crate::error::CoreError;
 use crate::model::{
-    AgentSession, Cycle, Lane, Module, NewProject, PROJECT_COLORS, Pin, PinKind, Priority, Project, TaskChange,
-    TaskItem, TaskKind, TaskLabel, TaskStatus, normalize_agent, normalize_claim_key, normalized_key,
+    AgentSession, Cycle, ItemLink, Lane, LinkKind, Module, NewProject, PROJECT_COLORS, Pin, PinKind, Priority, Project,
+    TaskChange, TaskItem, TaskKind, TaskLabel, TaskStatus, normalize_agent, normalize_claim_key, normalized_key,
     normalized_theme_colors, required_text, suggested_key, validate_cycle_dates, validate_date,
 };
 use crate::search::{SearchIndex, SearchResults};
@@ -809,6 +810,103 @@ impl ProjectStore {
         db::task_changes(&self.connection(), Some(&task_id))
     }
 
+    /// Links involving `task_id` (as source or target), or every link in the store when `None`.
+    pub fn item_links(&self, task_id: Option<String>) -> Result<Vec<ItemLink>, CoreError> {
+        db::item_links(&self.connection(), task_id.as_deref())
+    }
+
+    /// Creates a link from `source_item` to `target_item` (`blocks` or `relates`) or `target_ref` (`evidence`).
+    /// Refuses self-links, duplicates, and `blocks` cycles.
+    pub fn create_item_link(
+        &self,
+        source_item: String,
+        kind: LinkKind,
+        target_item: Option<String>,
+        target_ref: Option<String>,
+    ) -> Result<ItemLink, CoreError> {
+        let mut connection = self.connection();
+        let transaction = connection.transaction()?;
+        db::task(&transaction, &source_item)?;
+
+        let (target_item, target_ref, label) = match kind {
+            LinkKind::Blocks | LinkKind::Relates => {
+                if target_ref.as_deref().is_some_and(|r| !r.trim().is_empty()) {
+                    return Err(CoreError::invalid(format!(
+                        "A '{}' link points to a work item, not a URL or path.",
+                        kind.as_str()
+                    )));
+                }
+                let target_id = target_item
+                    .filter(|id| !id.trim().is_empty())
+                    .ok_or_else(|| CoreError::invalid("A target work item is required."))?;
+                if target_id == source_item {
+                    return Err(CoreError::invalid("A work item cannot link to itself."));
+                }
+                let target = db::task(&transaction, &target_id)?;
+                if db::item_link_exists(&transaction, &source_item, kind, Some(&target_id), None)? {
+                    return Err(CoreError::invalid("That link already exists."));
+                }
+                if kind == LinkKind::Blocks && creates_blocks_cycle(&transaction, &source_item, &target_id)? {
+                    return Err(CoreError::invalid("That link would create a blocking cycle."));
+                }
+                let label = format!("{} {}", kind.as_str(), task_key(&transaction, &target));
+                (Some(target_id), None, label)
+            }
+            LinkKind::Evidence => {
+                if target_item.as_deref().is_some_and(|id| !id.trim().is_empty()) {
+                    return Err(CoreError::invalid("An 'evidence' link takes a URL or file path, not a work item."));
+                }
+                let reference = required_text(target_ref.as_deref().unwrap_or(""), "Evidence reference")?;
+                if db::item_link_exists(&transaction, &source_item, kind, None, Some(&reference))? {
+                    return Err(CoreError::invalid("That link already exists."));
+                }
+                let label = format!("evidence {reference}");
+                (None, Some(reference), label)
+            }
+        };
+
+        let link = ItemLink {
+            id: db::new_id(),
+            source_item: source_item.clone(),
+            kind,
+            target_item,
+            target_ref,
+            created_at: db::now_millis(),
+        };
+        db::upsert_item_link(&transaction, &link)?;
+        record(&transaction, &source_item, "links", "", &label, &self.current_actor())?;
+        transaction.commit()?;
+        Ok(link)
+    }
+
+    /// Removes a link by id and notes it in the source task's history.
+    pub fn delete_item_link(&self, id: String) -> Result<(), CoreError> {
+        let mut connection = self.connection();
+        let transaction = connection.transaction()?;
+        let link = db::item_link(&transaction, &id)?;
+        let label = match link.kind {
+            LinkKind::Blocks | LinkKind::Relates => {
+                let target = link
+                    .target_item
+                    .as_deref()
+                    .and_then(|tid| db::task(&transaction, tid).ok())
+                    .map(|t| task_key(&transaction, &t))
+                    .unwrap_or_default();
+                format!("{} {target}", link.kind.as_str())
+            }
+            LinkKind::Evidence => format!("evidence {}", link.target_ref.as_deref().unwrap_or("")),
+        };
+        db::delete_item_link(&transaction, &id)?;
+        record(&transaction, &link.source_item, "links", &label, "", &self.current_actor())?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// Open (non-done, non-archived) task ids that have an unfinished, unarchived `blocks` source.
+    pub fn blocked_task_ids(&self, project_id: Option<String>) -> Result<Vec<String>, CoreError> {
+        db::blocked_task_ids(&self.connection(), project_id.as_deref())
+    }
+
     /// Changes whenever another connection (the `openboard` command, an agent) commits to the store,
     /// so the app knows to reload. Its own writes don't change it.
     pub fn data_version(&self) -> Result<i64, CoreError> {
@@ -850,6 +948,31 @@ impl ProjectStore {
     fn connection(&self) -> MutexGuard<'_, Connection> {
         self.connection.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
+}
+
+fn task_key(connection: &Connection, task: &TaskItem) -> String {
+    db::project(connection, &task.project_id)
+        .map(|project| format!("{}-{}", project.key, task.number))
+        .unwrap_or_else(|_| task.title.clone())
+}
+
+/// Adding `source -> target` creates a cycle iff `source` is already reachable from `target` via `blocks`.
+fn creates_blocks_cycle(connection: &Connection, source: &str, target: &str) -> Result<bool, CoreError> {
+    let mut visited = HashSet::new();
+    let mut queue = VecDeque::new();
+    queue.push_back(target.to_string());
+    while let Some(current) = queue.pop_front() {
+        if current == source {
+            return Ok(true);
+        }
+        if !visited.insert(current.clone()) {
+            continue;
+        }
+        for next in db::blocks_targets(connection, &current)? {
+            queue.push_back(next);
+        }
+    }
+    Ok(false)
 }
 
 fn record(
@@ -2350,5 +2473,71 @@ mod tests {
             .unwrap();
         assert_eq!(saved.name, "Site");
         assert_eq!(label_names(&web), ["Defect", "Design"]);
+    }
+
+    #[test]
+    fn item_links_enforce_rules_track_blocked_state_and_export() {
+        let store = store();
+        let project = store.create_project("Website".into()).unwrap();
+        let todo = lane(&store, &project, TaskStatus::Todo);
+        let done = lane(&store, &project, TaskStatus::Done);
+        let a = store.create_task(todo.id.clone(), "A".into(), false).unwrap();
+        let b = store.create_task(todo.id.clone(), "B".into(), false).unwrap();
+        let c = store.create_task(todo.id.clone(), "C".into(), false).unwrap();
+
+        // Self-links are refused.
+        assert!(matches!(
+            store.create_item_link(a.id.clone(), LinkKind::Blocks, Some(a.id.clone()), None),
+            Err(CoreError::InvalidInput { .. })
+        ));
+
+        // A blocks B, B blocks C.
+        let ab = store.create_item_link(a.id.clone(), LinkKind::Blocks, Some(b.id.clone()), None).unwrap();
+        let _bc = store.create_item_link(b.id.clone(), LinkKind::Blocks, Some(c.id.clone()), None).unwrap();
+        let rel = store.create_item_link(a.id.clone(), LinkKind::Relates, Some(c.id.clone()), None).unwrap();
+        let ev = store
+            .create_item_link(a.id.clone(), LinkKind::Evidence, None, Some("https://example.com/pr/1".into()))
+            .unwrap();
+
+        // Duplicate links and reverse relates are refused.
+        assert!(matches!(
+            store.create_item_link(a.id.clone(), LinkKind::Blocks, Some(b.id.clone()), None),
+            Err(CoreError::InvalidInput { .. })
+        ));
+        assert!(matches!(
+            store.create_item_link(c.id.clone(), LinkKind::Relates, Some(a.id.clone()), None),
+            Err(CoreError::InvalidInput { .. })
+        ));
+        // Blocks cycle (C -> A) is refused.
+        assert!(matches!(
+            store.create_item_link(c.id.clone(), LinkKind::Blocks, Some(a.id.clone()), None),
+            Err(CoreError::InvalidInput { .. })
+        ));
+
+        // B and C are blocked while A and B are open.
+        let mut blocked = store.blocked_task_ids(Some(project.id.clone())).unwrap();
+        blocked.sort();
+        let mut expected = vec![b.id.clone(), c.id.clone()];
+        expected.sort();
+        assert_eq!(blocked, expected);
+
+        // Moving A to Done unblocks B, while C stays blocked by B.
+        store.move_task(a.id.clone(), done.id.clone(), 0).unwrap();
+        assert_eq!(store.blocked_task_ids(Some(project.id.clone())).unwrap(), vec![c.id.clone()]);
+
+        // Archiving keeps links; export/import preserves them.
+        store.archive_task(b.id.clone()).unwrap();
+        assert!(store.item_links(Some(b.id.clone())).unwrap().iter().any(|l| l.id == ab.id));
+        let copy = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        copy.import_json(store.export_json().unwrap(), ImportMode::Replace).unwrap();
+        assert_eq!(copy.item_links(None).unwrap().len(), 4);
+
+        // Deleting a link records history and removes it.
+        store.delete_item_link(rel.id.clone()).unwrap();
+        store.delete_item_link(ev.id.clone()).unwrap();
+        assert_eq!(store.item_links(Some(a.id.clone())).unwrap().len(), 1);
+        let history_fields: Vec<String> =
+            store.task_history(a.id.clone()).unwrap().into_iter().map(|h| h.field).collect();
+        assert!(history_fields.iter().any(|f| f == "links"));
     }
 }

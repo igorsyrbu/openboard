@@ -38,6 +38,7 @@ public sealed class TaskPanel
     private FrameworkElement? agentRow;
     private readonly Button saveNotes;
     private readonly MarkdownEditor notes;
+    private readonly StackPanel links = new() { Spacing = 6 };
     private readonly StackPanel dates = new() { Spacing = 4 };
     private readonly DispatcherTimer pause = new() { Interval = TypingPause };
     private string? taskId;
@@ -157,7 +158,14 @@ public sealed class TaskPanel
         var notesGroup = Ui.Column(6,
             Ui.Columns("*,auto", notesHeading, saveNotes),
             notes.Element);
-        var details = Ui.Column(10, Group(head), Group(properties), Group(notesGroup), Group(dates));
+        var addLink = Ui.IconButton("", "Add Link… (Ctrl+L)", () =>
+        {
+            if (Model.SelectedTask is { } task) Model.TaskAddingLink = task;
+        }, 11).Id("panel-add-link");
+        var linksGroup = Ui.Column(6,
+            Ui.Columns("*,auto", Ui.BodyStrong("Links"), addLink),
+            links);
+        var details = Ui.Column(10, Group(head), Group(properties), Group(notesGroup), Group(linksGroup), Group(dates));
         details.Padding = new Thickness(0, 10, 0, 16);
         detailsScroll.Content = details;
         Grid.SetRow(detailsScroll, 1);
@@ -291,6 +299,7 @@ public sealed class TaskPanel
             clearDue.Visibility = task.DueDate is null ? Visibility.Collapsed : Visibility.Visible;
             RenderLabels(task);
             RenderAgent(task);
+            RenderLinks(task);
             var history = Model.History(task);
             RenderDates(task, history);
             UpdateSaveButtons();
@@ -336,6 +345,62 @@ public sealed class TaskPanel
         menu.Items.Add(Ui.Item("Manage Labels…", () => Model.ProjectBeingEdited = Model.ProjectOf(task), ""));
         add.Flyout = menu;
         labels.Children.Add(add);
+    }
+
+    private void RenderLinks(TaskItem task)
+    {
+        links.Children.Clear();
+        var items = Model.LinksFor(task.Id);
+        if (items.Count == 0)
+        {
+            links.Children.Add(Ui.Text("No links yet", 12, null, Ui.TextTertiary));
+            return;
+        }
+        foreach (var link in items)
+        {
+            var outgoing = link.SourceItem == task.Id;
+            var badge = (link.Kind, outgoing) switch
+            {
+                (LinkKind.Blocks, true) => "Blocks",
+                (LinkKind.Blocks, false) => "Blocked by",
+                (LinkKind.Relates, _) => "Relates to",
+                _ => "Evidence",
+            };
+            var labelText = link.Kind == LinkKind.Evidence
+                ? link.TargetRef ?? ""
+                : (link.TargetItem is { } tid && outgoing ? Model.FindTaskById(tid) : Model.FindTaskById(link.SourceItem)) is { } other
+                    ? $"{Model.Identifier(other)} · {other.Title}"
+                    : (outgoing ? link.TargetItem : link.SourceItem) ?? "";
+            var targetTask = link.Kind == LinkKind.Evidence
+                ? null
+                : Model.FindTaskById(outgoing ? link.TargetItem ?? "" : link.SourceItem);
+            var targetRef = link.TargetRef;
+
+            var openBtn = new Button
+            {
+                Content = Ui.Column(2,
+                    Ui.Caption(badge),
+                    Ui.Text(labelText, 12, null, link.Kind == LinkKind.Blocks && !outgoing ? Ui.Critical : Ui.TextPrimary)),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Left,
+                Background = Ui.Transparent,
+                BorderBrush = Ui.Transparent,
+                Padding = new Thickness(4, 2, 4, 2),
+            };
+            openBtn.Click += (_, _) =>
+            {
+                if (targetTask is not null) Model.Open(targetTask);
+                else if (!string.IsNullOrWhiteSpace(targetRef)
+                    && Uri.TryCreate(targetRef, UriKind.Absolute, out var uri)
+                    && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
+                {
+                    _ = Launcher.LaunchUriAsync(uri);
+                }
+            };
+            var linkId = link.Id;
+            var remove = Ui.IconButton("", "Remove link", () => Model.DeleteItemLink(linkId), 10);
+            links.Children.Add(Ui.Columns("*,auto", openBtn, remove));
+        }
     }
 
     private void RenderDates(TaskItem task, IReadOnlyList<TaskChange> history)
