@@ -540,11 +540,9 @@ fn next_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
         let context = Context::load(store, project)?;
         let label_id = match (&label_filter, single_project) {
             (Some(name), true) => context.label_ids(std::slice::from_ref(name))?.into_iter().next(),
-            (Some(name), false) => context
-                .labels
-                .iter()
-                .find(|l| l.name.eq_ignore_ascii_case(name.trim()))
-                .map(|l| l.id.clone()),
+            (Some(name), false) => {
+                context.labels.iter().find(|l| l.name.eq_ignore_ascii_case(name.trim())).map(|l| l.id.clone())
+            }
             (None, _) => None,
         };
         if label_filter.is_some() && label_id.is_none() {
@@ -552,22 +550,16 @@ fn next_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
         }
         let module_id = match (&module_filter, single_project) {
             (Some(name), true) => context.module_id(name)?,
-            (Some(name), false) => context
-                .modules
-                .iter()
-                .find(|m| m.name.eq_ignore_ascii_case(name.trim()))
-                .map(|m| m.id.clone()),
+            (Some(name), false) => {
+                context.modules.iter().find(|m| m.name.eq_ignore_ascii_case(name.trim())).map(|m| m.id.clone())
+            }
             (None, _) => None,
         };
         if module_filter.is_some() && module_id.is_none() {
             continue;
         }
-        let todo_lane_ids: Vec<&str> = context
-            .lanes
-            .iter()
-            .filter(|lane| lane.status == TaskStatus::Todo)
-            .map(|lane| lane.id.as_str())
-            .collect();
+        let todo_lane_ids: Vec<&str> =
+            context.lanes.iter().filter(|lane| lane.status == TaskStatus::Todo).map(|lane| lane.id.as_str()).collect();
         for task in store.tasks(context.project.id.clone())? {
             if task.archived_at.is_some() || !todo_lane_ids.contains(&task.lane_id.as_str()) {
                 continue;
@@ -1083,9 +1075,24 @@ mod tests {
         assert_eq!(call(&store, "next_task", &json!({ "project": "WEB" })).unwrap(), Value::Null);
 
         // Backlog, doing, done tasks are ignored
-        call(&store, "create_task", &json!({ "project": "WEB", "title": "Backlog urgent", "status": "backlog", "priority": "urgent" })).unwrap();
-        call(&store, "create_task", &json!({ "project": "WEB", "title": "Doing urgent", "status": "doing", "priority": "urgent" })).unwrap();
-        call(&store, "create_task", &json!({ "project": "WEB", "title": "Done urgent", "status": "done", "priority": "urgent" })).unwrap();
+        call(
+            &store,
+            "create_task",
+            &json!({ "project": "WEB", "title": "Backlog urgent", "status": "backlog", "priority": "urgent" }),
+        )
+        .unwrap();
+        call(
+            &store,
+            "create_task",
+            &json!({ "project": "WEB", "title": "Doing urgent", "status": "doing", "priority": "urgent" }),
+        )
+        .unwrap();
+        call(
+            &store,
+            "create_task",
+            &json!({ "project": "WEB", "title": "Done urgent", "status": "done", "priority": "urgent" }),
+        )
+        .unwrap();
         assert_eq!(call(&store, "next_task", &json!({ "project": "WEB" })).unwrap(), Value::Null);
 
         // Priority wins over due date
