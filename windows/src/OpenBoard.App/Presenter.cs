@@ -43,6 +43,7 @@ public sealed class Presenter
         Presentation.LaneRename => $"rename-lane:{Model.LaneBeingRenamed?.Id}",
         Presentation.LaneDeletion => $"delete-lane:{Model.LanePendingDeletion?.Id}",
         Presentation.TaskDeletion => $"delete-task:{Model.TaskPendingDeletion?.Id}",
+        Presentation.AddLink => $"add-link:{Model.TaskAddingLink?.Id}",
         Presentation.ModuleEditor => $"module:{Model.ModuleBeingEdited?.Id}",
         Presentation.NewModule => "new-module",
         _ => null,
@@ -74,6 +75,7 @@ public sealed class Presenter
         Presentation.LaneRename when Model.LaneBeingRenamed is { } lane => Dialogs.RenameLane(shell, lane),
         Presentation.LaneDeletion when Model.LanePendingDeletion is { } lane => Dialogs.DeleteLane(shell, lane),
         Presentation.TaskDeletion when Model.TaskPendingDeletion is { } task => Dialogs.DeleteTask(shell, task),
+        Presentation.AddLink when Model.TaskAddingLink is { } task => Dialogs.AddLink(shell, task),
         Presentation.ModuleEditor when Model.ModuleBeingEdited is { } module => Dialogs.ModuleEditor(shell, module, isNew: false),
         Presentation.NewModule when Model.SelectedProject is { } project =>
             Dialogs.ModuleEditor(shell, new Module { ProjectId = project.Id }, isNew: true),
@@ -110,6 +112,7 @@ public sealed class Presenter
             case "rename-lane": Model.LaneBeingRenamed = null; break;
             case "delete-lane": Model.LanePendingDeletion = null; break;
             case "delete-task": Model.TaskPendingDeletion = null; break;
+            case "add-link": Model.TaskAddingLink = null; break;
             case "module": Model.ModuleBeingEdited = null; break;
             case "new-module": Model.IsCreatingModule = false; break;
         }

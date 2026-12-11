@@ -4,8 +4,8 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::error::CoreError;
 use crate::model::{
-    Cycle, DEFAULT_PROJECT_ICON, Lane, Module, PROJECT_COLORS, Pin, PinKind, Project, TaskChange, TaskItem, TaskLabel,
-    TaskStatus, suggested_key,
+    Cycle, DEFAULT_PROJECT_ICON, ItemLink, Lane, LinkKind, Module, PROJECT_COLORS, Pin, PinKind, Project, TaskChange,
+    TaskItem, TaskLabel, TaskStatus, suggested_key,
 };
 
 type Migration = fn(&Connection) -> Result<(), CoreError>;
@@ -19,6 +19,8 @@ const MIGRATIONS: &[Migration] = &[
     add_pins,
     add_task_history,
     add_task_archive,
+    add_item_links,
+    add_task_parent,
 ];
 
 pub(crate) const DEFAULT_LANES: [(&str, TaskStatus); 4] = [
@@ -36,7 +38,7 @@ const LANE_COLUMNS: &str = "id, project_id, name, status, sort_order";
 const TASK_COLUMNS: &str = "t.id, t.project_id, t.lane_id, t.title, t.notes, t.status, t.priority, t.due_date, \
      t.sort_order, t.created_at, t.completed_at, t.number, \
      (SELECT group_concat(tl.label_id, ',') FROM task_label tl WHERE tl.task_id = t.id), \
-     t.kind, t.cycle_id, t.module_id, t.archived_at";
+     t.kind, t.cycle_id, t.module_id, t.archived_at, t.parent_id";
 
 pub(crate) fn prepare(conn: &Connection) -> Result<(), CoreError> {
     // The app and the `openboard` command can write at once; wait for the other instead of failing.
@@ -258,6 +260,142 @@ fn add_project_themes(conn: &Connection) -> Result<(), CoreError> {
 /// Archived tasks leave the board but stay in the store, ready to restore.
 fn add_task_archive(conn: &Connection) -> Result<(), CoreError> {
     conn.execute_batch("ALTER TABLE task ADD COLUMN archived_at INTEGER;")?;
+    Ok(())
+}
+
+/// Work item links: `blocks` and `relates` point at another task, `evidence` points at a URL or path.
+fn add_item_links(conn: &Connection) -> Result<(), CoreError> {
+    conn.execute_batch(
+        r"
+        CREATE TABLE item_link (
+            id          TEXT PRIMARY KEY,
+            source_item TEXT NOT NULL REFERENCES task(id) ON DELETE CASCADE,
+            kind        TEXT NOT NULL CHECK (kind IN ('blocks', 'relates', 'evidence')),
+            target_item TEXT REFERENCES task(id) ON DELETE CASCADE,
+            target_ref  TEXT,
+            created_at  INTEGER NOT NULL,
+            CHECK (
+                (kind IN ('blocks', 'relates') AND target_item IS NOT NULL AND target_ref IS NULL) OR
+                (kind = 'evidence' AND target_item IS NULL AND target_ref IS NOT NULL)
+            )
+        );
+        CREATE INDEX item_link_by_source ON item_link (source_item);
+        CREATE INDEX item_link_by_target ON item_link (target_item);
+        ",
+    )?;
+    Ok(())
+}
+
+fn item_link_from_row(row: &Row<'_>) -> rusqlite::Result<ItemLink> {
+    Ok(ItemLink {
+        id: row.get(0)?,
+        source_item: row.get(1)?,
+        kind: row.get(2)?,
+        target_item: row.get(3)?,
+        target_ref: row.get(4)?,
+        created_at: row.get(5)?,
+    })
+}
+
+pub(crate) fn item_links(conn: &Connection, task_id: Option<&str>) -> Result<Vec<ItemLink>, CoreError> {
+    let mut statement = conn.prepare_cached(
+        "SELECT id, source_item, kind, target_item, target_ref, created_at FROM item_link
+         WHERE ?1 IS NULL OR source_item = ?1 OR target_item = ?1
+         ORDER BY created_at ASC, id ASC",
+    )?;
+    let rows = statement.query_map([task_id], item_link_from_row)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+pub(crate) fn item_link(conn: &Connection, id: &str) -> Result<ItemLink, CoreError> {
+    conn.query_row(
+        "SELECT id, source_item, kind, target_item, target_ref, created_at FROM item_link WHERE id = ?1",
+        [id],
+        item_link_from_row,
+    )
+    .optional()?
+    .ok_or_else(|| CoreError::not_found(id))
+}
+
+pub(crate) fn upsert_item_link(conn: &Connection, link: &ItemLink) -> Result<(), CoreError> {
+    conn.prepare_cached(
+        "INSERT INTO item_link (id, source_item, kind, target_item, target_ref, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT (id) DO UPDATE SET
+             source_item = excluded.source_item, kind = excluded.kind,
+             target_item = excluded.target_item, target_ref = excluded.target_ref,
+             created_at = excluded.created_at",
+    )?
+    .execute(params![link.id, link.source_item, link.kind, link.target_item, link.target_ref, link.created_at])?;
+    Ok(())
+}
+
+pub(crate) fn delete_item_link(conn: &Connection, id: &str) -> Result<bool, CoreError> {
+    let deleted = conn.prepare_cached("DELETE FROM item_link WHERE id = ?1")?.execute([id])?;
+    Ok(deleted > 0)
+}
+
+pub(crate) fn blocks_targets(conn: &Connection, source_item: &str) -> Result<Vec<String>, CoreError> {
+    let mut statement = conn.prepare_cached(
+        "SELECT target_item FROM item_link WHERE source_item = ?1 AND kind = 'blocks' AND target_item IS NOT NULL",
+    )?;
+    let rows = statement.query_map([source_item], |row| row.get(0))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+pub(crate) fn item_link_exists(
+    conn: &Connection,
+    source_item: &str,
+    kind: LinkKind,
+    target_item: Option<&str>,
+    target_ref: Option<&str>,
+) -> Result<bool, CoreError> {
+    let count: i64 = match kind {
+        LinkKind::Blocks => conn.query_row(
+            "SELECT COUNT(*) FROM item_link WHERE source_item = ?1 AND kind = 'blocks' AND target_item = ?2",
+            params![source_item, target_item],
+            |row| row.get(0),
+        )?,
+        LinkKind::Relates => conn.query_row(
+            "SELECT COUNT(*) FROM item_link
+             WHERE kind = 'relates'
+               AND ((source_item = ?1 AND target_item = ?2) OR (source_item = ?2 AND target_item = ?1))",
+            params![source_item, target_item],
+            |row| row.get(0),
+        )?,
+        LinkKind::Evidence => conn.query_row(
+            "SELECT COUNT(*) FROM item_link WHERE source_item = ?1 AND kind = 'evidence' AND target_ref = ?2",
+            params![source_item, target_ref],
+            |row| row.get(0),
+        )?,
+    };
+    Ok(count > 0)
+}
+
+/// Open (non-done, non-archived) task ids that have at least one unfinished, unarchived blocker.
+pub(crate) fn blocked_task_ids(conn: &Connection, project_id: Option<&str>) -> Result<Vec<String>, CoreError> {
+    let mut statement = conn.prepare_cached(
+        "SELECT DISTINCT l.target_item
+           FROM item_link l
+           JOIN task blocker ON blocker.id = l.source_item
+           JOIN task target ON target.id = l.target_item
+          WHERE l.kind = 'blocks'
+            AND blocker.status != 'done'
+            AND blocker.archived_at IS NULL
+            AND target.status != 'done'
+            AND target.archived_at IS NULL
+            AND (?1 IS NULL OR target.project_id = ?1)",
+    )?;
+    let rows = statement.query_map([project_id], |row| row.get(0))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Optional parent/child hierarchy between tasks in the same project.
+fn add_task_parent(conn: &Connection) -> Result<(), CoreError> {
+    conn.execute_batch(
+        "ALTER TABLE task ADD COLUMN parent_id TEXT REFERENCES task(id) ON DELETE SET NULL;
+         CREATE INDEX task_by_parent ON task (parent_id);",
+    )?;
     Ok(())
 }
 
@@ -507,6 +645,7 @@ fn task_from_row(row: &Row) -> rusqlite::Result<TaskItem> {
         cycle_id: row.get(14)?,
         module_id: row.get(15)?,
         archived_at: row.get(16)?,
+        parent_id: row.get(17)?,
     })
 }
 
@@ -827,6 +966,15 @@ pub(crate) fn archived_tasks_in_project(conn: &Connection, project_id: &str) -> 
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
+pub(crate) fn subtasks_of(conn: &Connection, parent_id: &str) -> Result<Vec<TaskItem>, CoreError> {
+    let sql = format!(
+        "SELECT {TASK_COLUMNS} FROM task t WHERE t.parent_id = ?1 AND t.archived_at IS NULL ORDER BY t.sort_order, t.created_at"
+    );
+    let mut statement = conn.prepare_cached(&sql)?;
+    let rows = statement.query_map([parent_id], task_from_row)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
 pub(crate) fn task_ids_in_lane(conn: &Connection, lane_id: &str) -> Result<Vec<String>, CoreError> {
     let mut statement = conn.prepare_cached("SELECT id FROM task WHERE lane_id = ?1 ORDER BY sort_order")?;
     let rows = statement.query_map([lane_id], |row| row.get(0))?;
@@ -856,15 +1004,16 @@ pub(crate) fn task(conn: &Connection, id: &str) -> Result<TaskItem, CoreError> {
 pub(crate) fn upsert_task(conn: &Connection, task: &TaskItem) -> Result<(), CoreError> {
     conn.prepare_cached(
         "INSERT INTO task (id, project_id, lane_id, title, notes, status, priority, due_date, sort_order,
-                           created_at, completed_at, number, kind, cycle_id, module_id, archived_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+                           created_at, completed_at, number, kind, cycle_id, module_id, archived_at, parent_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
          ON CONFLICT (id) DO UPDATE SET
              project_id = excluded.project_id, lane_id = excluded.lane_id, title = excluded.title,
              notes = excluded.notes, status = excluded.status, priority = excluded.priority,
              due_date = excluded.due_date, sort_order = excluded.sort_order,
              created_at = excluded.created_at, completed_at = excluded.completed_at,
              number = excluded.number, kind = excluded.kind, cycle_id = excluded.cycle_id,
-             module_id = excluded.module_id, archived_at = excluded.archived_at",
+             module_id = excluded.module_id, archived_at = excluded.archived_at,
+             parent_id = excluded.parent_id",
     )?
     .execute(params![
         task.id,
@@ -882,7 +1031,8 @@ pub(crate) fn upsert_task(conn: &Connection, task: &TaskItem) -> Result<(), Core
         task.kind,
         task.cycle_id,
         task.module_id,
-        task.archived_at
+        task.archived_at,
+        task.parent_id
     ])?;
     Ok(())
 }
