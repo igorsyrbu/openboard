@@ -256,7 +256,7 @@ fn add_project_themes(conn: &Connection) -> Result<(), CoreError> {
     Ok(())
 }
 
-/// Archived tasks leave the board but stay in the store, ready to restore.
+/// Time logged against a task, by timer or by hand. Entries go with the task when it's deleted.
 fn add_task_time_entries(conn: &Connection) -> Result<(), CoreError> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS task_time_entry (
@@ -272,6 +272,7 @@ fn add_task_time_entries(conn: &Connection) -> Result<(), CoreError> {
     Ok(())
 }
 
+/// Archived tasks leave the board but stay in the store, ready to restore.
 fn add_task_archive(conn: &Connection) -> Result<(), CoreError> {
     conn.execute_batch("ALTER TABLE task ADD COLUMN archived_at INTEGER;")?;
     Ok(())

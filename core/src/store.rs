@@ -661,8 +661,7 @@ impl ProjectStore {
     pub fn start_timer(&self, task_id: String, note: String) -> Result<TimeEntry, CoreError> {
         let mut connection = self.connection();
         let tx = connection.transaction()?;
-        let exists: bool =
-            tx.query_row("SELECT EXISTS(SELECT 1 FROM task WHERE id = ?1)", [&task_id], |r| r.get(0))?;
+        let exists: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM task WHERE id = ?1)", [&task_id], |r| r.get(0))?;
         if !exists {
             return Err(CoreError::not_found("Task not found."));
         }

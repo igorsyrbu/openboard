@@ -583,7 +583,9 @@ fn list_time(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     let (context, task) = find_task(store, &args.required("id")?)?;
     let entries = store.time_entries(task.id)?;
     let total_seconds: i64 = entries.iter().map(|e| e.seconds).sum();
-    Ok(json!({ "task": format!("{}-{}", context.project.key, task.number), "total_seconds": total_seconds, "entries": entries }))
+    Ok(
+        json!({ "task": format!("{}-{}", context.project.key, task.number), "total_seconds": total_seconds, "entries": entries }),
+    )
 }
 
 fn start_timer(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
@@ -1083,7 +1085,8 @@ mod tests {
         store.create_project("Web".into()).unwrap();
         call(&store, "create_task", &json!({ "project": "WEB", "title": "Profile" })).unwrap();
 
-        let logged = call(&store, "log_time", &json!({ "id": "WEB-1", "duration": "1h30m", "note": "Deep dive" })).unwrap();
+        let logged =
+            call(&store, "log_time", &json!({ "id": "WEB-1", "duration": "1h30m", "note": "Deep dive" })).unwrap();
         assert_eq!(logged["entry"]["seconds"], 5400);
 
         call(&store, "start_timer", &json!({ "id": "WEB-1", "note": "Fix" })).unwrap();
