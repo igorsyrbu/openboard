@@ -139,11 +139,14 @@ jobs:
         shell: pwsh
         run: gh release upload "$env:GITHUB_REF_NAME" artifacts/*.zip --clobber
       - name: Submit to winget
-        if: ${{ secrets.WINGET_TOKEN != '' }}
         env:
           WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
         shell: pwsh
         run: |
+          if (-not $env:WINGET_TOKEN) {
+            Write-Host "WINGET_TOKEN secret is not configured; skipping winget submission."
+            exit 0
+          }
           $version = $env:GITHUB_REF_NAME.Substring(1)
           $x64Sha = (Get-FileHash "artifacts/OpenBoard-$version-windows-x64.zip" -Algorithm SHA256).Hash
           $arm64Sha = (Get-FileHash "artifacts/OpenBoard-$version-windows-arm64.zip" -Algorithm SHA256).Hash
