@@ -24,7 +24,7 @@ openboard projects                                  projects, keys, lanes, label
 openboard tasks WEB [--status doing] [--label Bug] [--module Launch] [--all] [--archived]
                                                     open work items in board order (--all adds done,
                                                     --archived lists the archived ones instead)
-openboard show WEB-12                               one item with notes and change history
+openboard show WEB-12                               one item with notes and change history (each entry includes `actor`)
 openboard search "header bug" [--limit 20]          search every project
 openboard add WEB "Title" [--notes …] [--status todo] [--priority high] [--type bug]
               [--due 2026-12-01] [--label Bug] [--label Design] [--module Launch] [--top]
@@ -43,6 +43,8 @@ Notes are Markdown (headings, lists, `- [ ]` checklists, quotes, code, bold, ita
 
 `--label` repeats; on `edit` it replaces all labels, while `--add-label` and `--remove-label`
 change some. `--append-notes` adds a paragraph to the notes; prefer it to rewriting `--notes`.
+Each change records an `actor` in History: set `OPENBOARD_ACTOR` on the CLI (defaults to `"cli"`),
+while MCP records the client's `clientInfo.name` and app edits record `""`.
 
 ## MCP
 
