@@ -27,11 +27,15 @@ public sealed class TaskPanel
     private readonly ComboBox kind = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly ComboBox priority = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly ComboBox module = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
+    private readonly ComboBox parent = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly CalendarDatePicker due = new() { HorizontalAlignment = HorizontalAlignment.Stretch, PlaceholderText = "No due date" };
     private readonly Button clearDue;
     private readonly FlowPanel labels = new() { Spacing = 4 };
     private readonly Button saveNotes;
     private readonly MarkdownEditor notes;
+    private readonly StackPanel subtasks = new() { Spacing = 4 };
+    private readonly TextBlock subtasksSummary = Ui.Caption("");
+    private readonly TextBox newSubtask = new() { PlaceholderText = "Add a subtask…", AcceptsReturn = false };
     private readonly StackPanel dates = new() { Spacing = 4 };
     private readonly DispatcherTimer pause = new() { Interval = TypingPause };
     private string? taskId;
@@ -122,6 +126,21 @@ public sealed class TaskPanel
             if (syncing || Model.SelectedTask is not { } task || module.SelectedItem is not ComboBoxItem item) return;
             Model.Save(task with { ModuleId = item.Tag as string });
         };
+        parent.Id("panel-parent");
+        parent.SelectionChanged += (_, _) =>
+        {
+            if (syncing || Model.SelectedTask is not { } task || parent.SelectedItem is not ComboBoxItem item) return;
+            var nextParent = item.Tag as string;
+            if (nextParent == task.ParentId) return;
+            Model.Save(task with { ParentId = nextParent });
+        };
+        newSubtask.Id("panel-new-subtask");
+        newSubtask.KeyDown += (_, e) =>
+        {
+            if (e.Key != VirtualKey.Enter || Model.SelectedTask is not { } task) return;
+            e.Handled = true;
+            if (Model.AddSubtask(task, newSubtask.Text)) newSubtask.Text = "";
+        };
         due.DateChanged += (_, _) =>
         {
             if (syncing || Model.SelectedTask is not { } task) return;
@@ -146,11 +165,16 @@ public sealed class TaskPanel
             Property("Priority", "", priority),
             Property("Labels", "", labels),
             Property("Due date", "", Ui.Columns("*,auto", due, clearDue)),
-            Property("Module", "", module));
+            Property("Module", "", module),
+            Property("Parent", "", parent));
         var notesGroup = Ui.Column(6,
             Ui.Columns("*,auto", Ui.BodyStrong("Notes"), saveNotes),
             notes.Element);
-        var details = Ui.Column(10, Group(head), Group(properties), Group(notesGroup), Group(dates));
+        var subtasksGroup = Ui.Column(6,
+            Ui.Columns("*,auto", Ui.BodyStrong("Subtasks"), subtasksSummary),
+            subtasks,
+            newSubtask);
+        var details = Ui.Column(10, Group(head), Group(properties), Group(notesGroup), Group(subtasksGroup), Group(dates));
         details.Padding = new Thickness(0, 10, 0, 16);
         detailsScroll.Content = details;
         Grid.SetRow(detailsScroll, 1);
@@ -265,9 +289,20 @@ public sealed class TaskPanel
                 module.Items.Add(item);
                 if (value.Id == task.ModuleId) module.SelectedItem = item;
             }
+            parent.Items.Clear();
+            var noParent = new ComboBoxItem { Content = "None", Tag = null };
+            parent.Items.Add(noParent);
+            parent.SelectedItem = noParent;
+            foreach (var candidate in Model.TasksFor(task.ProjectId).Where(t => t.Id != task.Id))
+            {
+                var item = new ComboBoxItem { Content = $"{Model.Identifier(candidate)} · {candidate.Title}", Tag = candidate.Id };
+                parent.Items.Add(item);
+                if (candidate.Id == task.ParentId) parent.SelectedItem = item;
+            }
             due.Date = Day.Date(task.DueDate) is { } date ? new DateTimeOffset(date) : null;
             clearDue.Visibility = task.DueDate is null ? Visibility.Collapsed : Visibility.Visible;
             RenderLabels(task);
+            RenderSubtasks(task);
             RenderDates(task);
             UpdateSaveButtons();
             if (showsHistory) RenderHistory(task);
@@ -297,6 +332,32 @@ public sealed class TaskPanel
         menu.Items.Add(Ui.Item("Manage Labels…", () => Model.ProjectBeingEdited = Model.ProjectOf(task), ""));
         add.Flyout = menu;
         labels.Children.Add(add);
+    }
+
+    private void RenderSubtasks(TaskItem task)
+    {
+        subtasks.Children.Clear();
+        var children = Model.SubtasksOf(task);
+        var doneCount = children.Count(c => c.Status == TaskStatus.Done);
+        subtasksSummary.Text = children.Count == 0 ? "" : $"{doneCount} of {children.Count} done";
+        foreach (var child in children)
+        {
+            var captured = child;
+            var row = new Button
+            {
+                Content = Ui.Row(6,
+                    Parts.StatusIcon(child.Status, 12),
+                    Ui.Text(Model.Identifier(child), 11, FontWeights.Medium, Ui.TextSecondary),
+                    Ui.Text(child.Title, 12, null, child.Status == TaskStatus.Done ? Ui.TextSecondary : Ui.TextPrimary)),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Left,
+                Background = Ui.Transparent,
+                BorderBrush = Ui.Transparent,
+                Padding = new Thickness(4, 2, 4, 2),
+            };
+            row.Click += (_, _) => Model.Open(captured);
+            subtasks.Children.Add(row);
+        }
     }
 
     private void RenderDates(TaskItem task)

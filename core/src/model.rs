@@ -224,6 +224,9 @@ pub struct TaskItem {
     /// When the task was archived: hidden from the board, lists, and search, and kept until restored.
     #[serde(default)]
     pub archived_at: Option<i64>,
+    /// Optional parent work item in the same project.
+    #[serde(default)]
+    pub parent_id: Option<String>,
 }
 
 /// One change to a task, for its history: which field, from what, to what, and when. Values are the

@@ -100,6 +100,7 @@ public sealed record TaskItem
     public string? CycleId { get; set; }
     public string? ModuleId { get; set; }
     public long? ArchivedAt { get; set; }
+    public string? ParentId { get; set; }
 
     public bool Same(TaskItem? other) => other is not null && Json.Same(this, other);
 }

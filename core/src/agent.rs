@@ -49,6 +49,7 @@ pub const TOOLS: &[Tool] = &[
                     "status": { "type": "string", "description": "Lane name or status: backlog, todo, doing, done" },
                     "label": { "type": "string" },
                     "module": { "type": "string" },
+                    "parent": { "type": "string", "description": "Filter by parent task id, like WEB-12" },
                     "include_done": { "type": "boolean" },
                     "archived": { "type": "boolean", "description": "List the archived work items instead" }
                 },
@@ -88,6 +89,7 @@ pub const TOOLS: &[Tool] = &[
                     "due": { "type": "string", "description": "YYYY-MM-DD" },
                     "labels": { "type": "array", "items": { "type": "string" } },
                     "module": { "type": "string" },
+                    "parent": { "type": "string", "description": "Parent task id, like WEB-12" },
                     "top": { "type": "boolean", "description": "Put it at the top of the lane" }
                 },
                 "required": ["project", "title"]
@@ -112,7 +114,8 @@ pub const TOOLS: &[Tool] = &[
                     "labels": { "type": "array", "items": { "type": "string" } },
                     "add_labels": { "type": "array", "items": { "type": "string" } },
                     "remove_labels": { "type": "array", "items": { "type": "string" } },
-                    "module": { "type": "string", "description": "Module name, or empty to clear" }
+                    "module": { "type": "string", "description": "Module name, or empty to clear" },
+                    "parent": { "type": "string", "description": "Parent task id, like WEB-12, or empty to clear" }
                 },
                 "required": ["id"]
             })
@@ -366,6 +369,11 @@ fn list_tasks(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     let label_names = args.text("label").filter(|s| !s.is_empty()).map(|s| vec![s]).or_else(|| args.list("labels"));
     let label = label_names.filter(|names| !names.is_empty()).map(|names| context.label_ids(&names)).transpose()?;
     let module = args.text("module").filter(|s| !s.is_empty()).map(|s| context.module_id(&s)).transpose()?.flatten();
+    let parent = args
+        .text("parent")
+        .filter(|s| !s.trim().is_empty())
+        .map(|id| find_task(store, &id).map(|(_, t)| t.id))
+        .transpose()?;
     let include_done = args.flag("include_done")
         || lanes.as_ref().is_some_and(|ids| {
             context.lanes.iter().any(|lane| ids.contains(&lane.id) && lane.status == TaskStatus::Done)
@@ -385,7 +393,16 @@ fn list_tasks(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
         .filter(|task| lanes.as_ref().is_none_or(|ids| ids.contains(&task.lane_id)))
         .filter(|task| label.as_ref().is_none_or(|ids| ids.iter().all(|id| task.label_ids.contains(id))))
         .filter(|task| module.as_ref().is_none_or(|id| task.module_id.as_ref() == Some(id)))
-        .map(|task| context.task_json(task, false))
+        .filter(|task| parent.as_ref().is_none_or(|id| task.parent_id.as_ref() == Some(id)))
+        .map(|task| {
+            let mut item = context.task_json(task, false);
+            if let Some(pid) = &task.parent_id
+                && let Some(p) = tasks.iter().find(|t| &t.id == pid)
+            {
+                item["parent"] = json!(format!("{}-{}", context.project.key, p.number));
+            }
+            item
+        })
         .collect();
     Ok(json!(listed))
 }
@@ -393,6 +410,17 @@ fn list_tasks(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
 fn get_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     let (context, task) = find_task(store, &args.required("id")?)?;
     let mut value = context.task_json(&task, true);
+    if let Some(pid) = &task.parent_id {
+        let all = store
+            .tasks(context.project.id.clone())?
+            .into_iter()
+            .chain(store.archived_tasks(context.project.id.clone())?);
+        if let Some(p) = all.into_iter().find(|t| &t.id == pid) {
+            value["parent"] = json!(format!("{}-{}", context.project.key, p.number));
+        }
+    }
+    value["subtasks"] =
+        json!(store.subtasks(task.id.clone())?.iter().map(|child| context.task_json(child, false)).collect::<Vec<_>>());
     value["history"] = json!(
         store
             .task_history(task.id.clone())?
@@ -425,6 +453,17 @@ fn create_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     // Check everything before creating, so a bad label leaves no half-made task behind.
     let labels = args.list("labels").map(|names| context.label_ids(&names)).transpose()?;
     let module = args.text("module").map(|name| context.module_id(&name)).transpose()?.flatten();
+    let parent = args
+        .text("parent")
+        .filter(|p| !p.trim().is_empty())
+        .map(|id| {
+            let (_, p) = find_task(store, &id)?;
+            if p.project_id != context.project.id {
+                return Err(CoreError::invalid("A parent work item must be in the same project."));
+            }
+            Ok(p.id)
+        })
+        .transpose()?;
     let priority = args.text("priority").map(|p| parse_priority(&p)).transpose()?;
     let kind = args.text("type").map(|k| parse_kind(&k)).transpose()?;
     let due = args.text("due").filter(|d| !d.trim().is_empty());
@@ -439,6 +478,7 @@ fn create_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
         kind: kind.unwrap_or(created.kind),
         due_date: due,
         module_id: module,
+        parent_id: parent,
         ..created.clone()
     };
     let mut task = if task != created { store.update_task(task)? } else { task };
@@ -471,6 +511,14 @@ fn update_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     }
     if let Some(module) = args.text("module") {
         task.module_id = context.module_id(&module)?;
+    }
+    if let Some(parent) = args.text("parent") {
+        task.parent_id = if parent.trim().is_empty() {
+            None
+        } else {
+            let (_, p) = find_task(store, &parent)?;
+            Some(p.id)
+        };
     }
     let mut labels = task.label_ids.clone();
     if let Some(names) = args.list("labels") {
@@ -597,6 +645,9 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
                 }
                 "no_module" => {
                     options.insert("module".into(), json!(""));
+                }
+                "no_parent" => {
+                    options.insert("parent".into(), json!(""));
                 }
                 _ => {
                     let value =
@@ -965,5 +1016,24 @@ mod tests {
         assert_eq!(bad["result"]["isError"], true);
         let unknown = handle_mcp(&store, &json!({ "jsonrpc": "2.0", "id": 6, "method": "resources/list" })).unwrap();
         assert_eq!(unknown["error"]["code"], -32601);
+    }
+
+    #[test]
+    fn agents_manage_parent_child_tasks() {
+        let store = store();
+        run(&store, "create_task", json!({ "project": "WEB", "title": "Epic" })).unwrap();
+        run(&store, "create_task", json!({ "project": "WEB", "title": "Subtask", "parent": "WEB-1" })).unwrap();
+
+        let shown = run(&store, "get_task", json!({ "id": "WEB-1" })).unwrap();
+        assert_eq!(shown["subtasks"].as_array().unwrap().len(), 1);
+        assert_eq!(shown["subtasks"][0]["id"], "WEB-2");
+
+        let children = run(&store, "list_tasks", json!({ "project": "WEB", "parent": "WEB-1" })).unwrap();
+        assert_eq!(children.as_array().unwrap().len(), 1);
+        assert_eq!(children[0]["parent"], "WEB-1");
+
+        run(&store, "update_task", json!({ "id": "WEB-2", "parent": "" })).unwrap();
+        let after = run(&store, "get_task", json!({ "id": "WEB-1" })).unwrap();
+        assert!(after["subtasks"].as_array().unwrap().is_empty());
     }
 }

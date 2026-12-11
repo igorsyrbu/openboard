@@ -267,6 +267,25 @@ public sealed class AppModel : INotifyPropertyChanged
 
     public List<TaskItem> TasksInModule(Module module) => Tasks.Where(task => task.ModuleId == module.Id).ToList();
 
+    public TaskItem? ParentOf(TaskItem task) =>
+        task.ParentId is { } id ? TasksFor(task.ProjectId).FirstOrDefault(other => other.Id == id) : null;
+
+    public List<TaskItem> SubtasksOf(TaskItem task) =>
+        TasksFor(task.ProjectId).Where(other => other.ParentId == task.Id).ToList();
+
+    public bool AddSubtask(TaskItem parent, string title)
+    {
+        var trimmed = title.Trim();
+        if (trimmed.Length == 0) return false;
+        var lanes = LanesFor(parent.ProjectId);
+        var lane = lanes.FirstOrDefault(l => l.Status == TaskStatus.Todo) ?? lanes.FirstOrDefault();
+        if (lane is null) return false;
+        if (Attempt(() => Store.CreateTask(lane.Id, trimmed, false)) is not { } created) return false;
+        Attempt(() => Store.UpdateTask(created with { ParentId = parent.Id }));
+        ReloadTasks();
+        return true;
+    }
+
     public List<TaskChange> History(TaskItem task)
     {
         try { return Store.TaskHistory(task.Id); }

@@ -21,16 +21,17 @@ Every command prints JSON. Errors go to stderr with exit code 1 and say what to 
 
 ```
 openboard projects                                  projects, keys, lanes, labels, modules
-openboard tasks WEB [--status doing] [--label Bug] [--module Launch] [--all] [--archived]
-                                                    open work items in board order (--all adds done,
-                                                    --archived lists the archived ones instead)
+openboard tasks WEB [--status doing] [--label Bug] [--module Launch] [--parent WEB-1] [--all] [--archived]
+                                                    open work items in board order (--parent filters subtasks,
+                                                    --all adds done, --archived lists the archived ones instead)
 openboard show WEB-12                               one item with notes and change history
 openboard search "header bug" [--limit 20]          search every project
 openboard add WEB "Title" [--notes …] [--status todo] [--priority high] [--type bug]
-              [--due 2026-12-01] [--label Bug] [--label Design] [--module Launch] [--top]
+              [--due 2026-12-01] [--label Bug] [--label Design] [--module Launch] [--parent WEB-1] [--top]
 openboard edit WEB-12 [--title …] [--notes …] [--append-notes …] [--status doing]
               [--priority …] [--type …] [--due 2026-12-01 | --no-due]
               [--label …]… [--add-label …] [--remove-label …] [--module … | --no-module]
+              [--parent WEB-1 | --no-parent]
 openboard move WEB-12 "In Progress"                 same as edit --status
 openboard done WEB-12                               move to the Done lane
 openboard archive WEB-12                            hide it from the board; kept, with its history
