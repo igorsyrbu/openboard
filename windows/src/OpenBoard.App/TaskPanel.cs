@@ -27,11 +27,16 @@ public sealed class TaskPanel
     private readonly ComboBox kind = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly ComboBox priority = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly ComboBox module = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
+    private readonly ComboBox parent = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly CalendarDatePicker due = new() { HorizontalAlignment = HorizontalAlignment.Stretch, PlaceholderText = "No due date" };
     private readonly Button clearDue;
     private readonly FlowPanel labels = new() { Spacing = 4 };
     private readonly Button saveNotes;
     private readonly MarkdownEditor notes;
+    private readonly StackPanel links = new() { Spacing = 6 };
+    private readonly StackPanel subtasks = new() { Spacing = 4 };
+    private readonly TextBlock subtasksSummary = Ui.Caption("");
+    private readonly TextBox newSubtask = new() { PlaceholderText = "Add a subtask…", AcceptsReturn = false };
     private readonly StackPanel dates = new() { Spacing = 4 };
     private readonly DispatcherTimer pause = new() { Interval = TypingPause };
     private string? taskId;
@@ -122,6 +127,21 @@ public sealed class TaskPanel
             if (syncing || Model.SelectedTask is not { } task || module.SelectedItem is not ComboBoxItem item) return;
             Model.Save(task with { ModuleId = item.Tag as string });
         };
+        parent.Id("panel-parent");
+        parent.SelectionChanged += (_, _) =>
+        {
+            if (syncing || Model.SelectedTask is not { } task || parent.SelectedItem is not ComboBoxItem item) return;
+            var nextParent = item.Tag as string;
+            if (nextParent == task.ParentId) return;
+            Model.Save(task with { ParentId = nextParent });
+        };
+        newSubtask.Id("panel-new-subtask");
+        newSubtask.KeyDown += (_, e) =>
+        {
+            if (e.Key != VirtualKey.Enter || Model.SelectedTask is not { } task) return;
+            e.Handled = true;
+            if (Model.AddSubtask(task, newSubtask.Text)) newSubtask.Text = "";
+        };
         due.DateChanged += (_, _) =>
         {
             if (syncing || Model.SelectedTask is not { } task) return;
@@ -146,11 +166,23 @@ public sealed class TaskPanel
             Property("Priority", "", priority),
             Property("Labels", "", labels),
             Property("Due date", "", Ui.Columns("*,auto", due, clearDue)),
-            Property("Module", "", module));
+            Property("Module", "", module),
+            Property("Parent", "", parent));
         var notesGroup = Ui.Column(6,
             Ui.Columns("*,auto", Ui.BodyStrong("Notes"), saveNotes),
             notes.Element);
-        var details = Ui.Column(10, Group(head), Group(properties), Group(notesGroup), Group(dates));
+        var addLink = Ui.IconButton("", "Add Link… (Ctrl+L)", () =>
+        {
+            if (Model.SelectedTask is { } task) Model.TaskAddingLink = task;
+        }, 11).Id("panel-add-link");
+        var linksGroup = Ui.Column(6,
+            Ui.Columns("*,auto", Ui.BodyStrong("Links"), addLink),
+            links);
+        var subtasksGroup = Ui.Column(6,
+            Ui.Columns("*,auto", Ui.BodyStrong("Subtasks"), subtasksSummary),
+            subtasks,
+            newSubtask);
+        var details = Ui.Column(10, Group(head), Group(properties), Group(notesGroup), Group(linksGroup), Group(subtasksGroup), Group(dates));
         details.Padding = new Thickness(0, 10, 0, 16);
         detailsScroll.Content = details;
         Grid.SetRow(detailsScroll, 1);
@@ -265,9 +297,21 @@ public sealed class TaskPanel
                 module.Items.Add(item);
                 if (value.Id == task.ModuleId) module.SelectedItem = item;
             }
+            parent.Items.Clear();
+            var noParent = new ComboBoxItem { Content = "None", Tag = null };
+            parent.Items.Add(noParent);
+            parent.SelectedItem = noParent;
+            foreach (var candidate in Model.TasksFor(task.ProjectId).Where(t => t.Id != task.Id))
+            {
+                var item = new ComboBoxItem { Content = $"{Model.Identifier(candidate)} · {candidate.Title}", Tag = candidate.Id };
+                parent.Items.Add(item);
+                if (candidate.Id == task.ParentId) parent.SelectedItem = item;
+            }
             due.Date = Day.Date(task.DueDate) is { } date ? new DateTimeOffset(date) : null;
             clearDue.Visibility = task.DueDate is null ? Visibility.Collapsed : Visibility.Visible;
             RenderLabels(task);
+            RenderLinks(task);
+            RenderSubtasks(task);
             RenderDates(task);
             UpdateSaveButtons();
             if (showsHistory) RenderHistory(task);
@@ -299,6 +343,86 @@ public sealed class TaskPanel
         labels.Children.Add(add);
     }
 
+    private void RenderLinks(TaskItem task)
+    {
+        links.Children.Clear();
+        var items = Model.LinksFor(task.Id);
+        if (items.Count == 0)
+        {
+            links.Children.Add(Ui.Text("No links yet", 12, null, Ui.TextTertiary));
+            return;
+        }
+        foreach (var link in items)
+        {
+            var outgoing = link.SourceItem == task.Id;
+            var badge = (link.Kind, outgoing) switch
+            {
+                (LinkKind.Blocks, true) => "Blocks",
+                (LinkKind.Blocks, false) => "Blocked by",
+                (LinkKind.Relates, _) => "Relates to",
+                _ => "Evidence",
+            };
+            var labelText = link.Kind == LinkKind.Evidence
+                ? link.TargetRef ?? ""
+                : (link.TargetItem is { } tid && outgoing ? Model.FindTaskById(tid) : Model.FindTaskById(link.SourceItem)) is { } other
+                    ? $"{Model.Identifier(other)} · {other.Title}"
+                    : (outgoing ? link.TargetItem : link.SourceItem) ?? "";
+            var targetTask = link.Kind == LinkKind.Evidence
+                ? null
+                : Model.FindTaskById(outgoing ? link.TargetItem ?? "" : link.SourceItem);
+            var targetRef = link.TargetRef;
+
+            var openBtn = new Button
+            {
+                Content = Ui.Column(2,
+                    Ui.Caption(badge),
+                    Ui.Text(labelText, 12, null, link.Kind == LinkKind.Blocks && !outgoing ? Ui.Critical : Ui.TextPrimary)),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Left,
+                Background = Ui.Transparent,
+                BorderBrush = Ui.Transparent,
+                Padding = new Thickness(4, 2, 4, 2),
+            };
+            openBtn.Click += (_, _) =>
+            {
+                if (targetTask is not null) Model.Open(targetTask);
+                else if (!string.IsNullOrWhiteSpace(targetRef) && Uri.TryCreate(targetRef, UriKind.Absolute, out var uri))
+                {
+                    _ = Launcher.LaunchUriAsync(uri);
+                }
+            };
+            var linkId = link.Id;
+            var remove = Ui.IconButton("", "Remove link", () => Model.DeleteItemLink(linkId), 10);
+            links.Children.Add(Ui.Columns("*,auto", openBtn, remove));
+        }
+    }
+
+    private void RenderSubtasks(TaskItem task)
+    {
+        subtasks.Children.Clear();
+        var children = Model.SubtasksOf(task);
+        var doneCount = children.Count(c => c.Status == TaskStatus.Done);
+        subtasksSummary.Text = children.Count == 0 ? "" : $"{doneCount} of {children.Count} done";
+        foreach (var child in children)
+        {
+            var captured = child;
+            var row = new Button
+            {
+                Content = Ui.Row(6,
+                    Parts.StatusIcon(child.Status, 12),
+                    Ui.Text(Model.Identifier(child), 11, FontWeights.Medium, Ui.TextSecondary),
+                    Ui.Text(child.Title, 12, null, child.Status == TaskStatus.Done ? Ui.TextSecondary : Ui.TextPrimary)),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Left,
+                Background = Ui.Transparent,
+                BorderBrush = Ui.Transparent,
+                Padding = new Thickness(4, 2, 4, 2),
+            };
+            row.Click += (_, _) => Model.Open(captured);
+            subtasks.Children.Add(row);
+        }
+    }
+
     private void RenderDates(TaskItem task)
     {
         dates.Children.Clear();
@@ -323,7 +447,8 @@ public sealed class TaskPanel
         foreach (var change in changes.OrderByDescending(change => change.At))
         {
             var heading = change.Field == "created" ? "Created" : char.ToUpperInvariant(change.Field[0]) + change.Field[1..];
-            var body = Ui.Column(4, Ui.Columns("*,auto", Ui.Text(heading, 13, FontWeights.SemiBold), Ui.Caption(Day.Relative(change.At)).Tip(Day.Timestamp(change.At))));
+            var actor = string.IsNullOrWhiteSpace(change.Actor) ? "" : $"{change.Actor} · ";
+            var body = Ui.Column(4, Ui.Columns("*,auto", Ui.Text(heading, 13, FontWeights.SemiBold), Ui.Caption($"{actor}{Day.Relative(change.At)}").Tip(Day.Timestamp(change.At))));
             if (change.Field == "created")
             {
                 body.Children.Add(Ui.Caption($"In {change.NewValue}"));

@@ -23,7 +23,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::error::CoreError;
-use crate::model::{Cycle, Module, NewProject, PinKind, Project, TaskItem, TaskLabel, TaskStatus};
+use crate::model::{Cycle, LinkKind, Module, NewProject, PinKind, Project, TaskItem, TaskLabel, TaskStatus};
 use crate::store::ProjectStore;
 use crate::transfer::ImportMode;
 
@@ -208,6 +208,17 @@ fn dispatch(store: &ProjectStore, method: &str, args: &Value) -> Result<Result<V
         "restore_task" => to_json(store.restore_task(a.get("id")?)),
         "archived_tasks" => to_json(store.archived_tasks(a.get("project_id")?)),
         "task_history" => to_json(store.task_history(a.get("task_id")?)),
+        "subtasks" => to_json(store.subtasks(a.get("task_id")?)),
+
+        "item_links" => to_json(store.item_links(a.get("task_id")?)),
+        "create_item_link" => to_json(store.create_item_link(
+            a.get("source_item")?,
+            a.get::<LinkKind>("kind")?,
+            a.get("target_item")?,
+            a.get("target_ref")?,
+        )),
+        "delete_item_link" => to_json(store.delete_item_link(a.get("id")?)),
+        "blocked_task_ids" => to_json(store.blocked_task_ids(a.get("project_id")?)),
 
         "search" => to_json(store.search(a.get("query")?, a.get("limit")?)),
         "search_tasks" => to_json(store.search_tasks(a.get("query")?, a.get("limit")?)),
@@ -233,6 +244,11 @@ fn dispatch(store: &ProjectStore, method: &str, args: &Value) -> Result<Result<V
         "export_json" => to_json(store.export_json()),
         "export_project_json" => to_json(store.export_project_json(a.get("project_id")?)),
         "import_json" => to_json(store.import_json(a.get("json")?, a.get::<ImportMode>("mode")?)),
+        "start_timer" => to_json(store.start_timer(a.get("task_id")?, a.get("note")?)),
+        "stop_timer" => to_json(store.stop_timer(a.get("task_id")?)),
+        "log_time" => to_json(store.log_time(a.get("task_id")?, a.get("seconds")?, a.get("note")?)),
+        "time_entries" => to_json(store.time_entries(a.get("task_id")?)),
+        "delete_time_entry" => to_json(store.delete_time_entry(a.get("id")?)),
         _ => return Err(format!("Unknown store method '{method}'.")),
     })
 }

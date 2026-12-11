@@ -21,21 +21,29 @@ Every command prints JSON. Errors go to stderr with exit code 1 and say what to 
 
 ```
 openboard projects                                  projects, keys, lanes, labels, modules
-openboard tasks WEB [--status doing] [--label Bug] [--module Launch] [--all] [--archived]
-                                                    open work items in board order (--all adds done,
-                                                    --archived lists the archived ones instead)
+openboard tasks WEB [--status doing] [--label Bug] [--module Launch] [--blocked] [--parent WEB-1] [--all] [--archived]
+                                                    open work items in board order (--blocked shows only blocked items,
+                                                    --parent filters subtasks,
+                                                    --all adds done, --archived lists the archived ones instead)
 openboard next [WEB] [--label Bug] [--module Launch] top open To Do item by priority, due date, and position
-openboard show WEB-12                               one item with notes and change history
+openboard show WEB-12                               one item with notes and change history (each entry includes `actor`)
 openboard search "header bug" [--limit 20]          search every project
 openboard add WEB "Title" [--notes …] [--status todo] [--priority high] [--type bug]
-              [--due 2026-12-01] [--label Bug] [--label Design] [--module Launch] [--top]
+              [--due 2026-12-01] [--label Bug] [--label Design] [--module Launch] [--parent WEB-1] [--top]
 openboard edit WEB-12 [--title …] [--notes …] [--append-notes …] [--status doing]
               [--priority …] [--type …] [--due 2026-12-01 | --no-due]
               [--label …]… [--add-label …] [--remove-label …] [--module … | --no-module]
+              [--parent WEB-1 | --no-parent]
 openboard move WEB-12 "In Progress"                 same as edit --status
 openboard done WEB-12                               move to the Done lane
+openboard time WEB-12                               list logged time entries and total
+openboard time-log WEB-12 30m [--note …]            log time spent (30m, 1h30m, 90s)
+openboard time-start WEB-12 [--note …]              start a local timer on a work item
+openboard time-stop WEB-12                          stop the running timer on a work item
 openboard archive WEB-12                            hide it from the board; kept, with its history
 openboard restore WEB-12                            bring an archived item back to its lane
+openboard link WEB-12 blocks WEB-15                 link items (`blocks`, `relates`) or add `evidence` (<url-or-path>)
+openboard unlink WEB-12 <link-id>                   remove a link by its id from `show`
 openboard delete WEB-12 --yes                       delete for good (no undo); prefer archive
 openboard mcp                                       run as an MCP server on stdin and stdout
 ```
@@ -44,13 +52,15 @@ Notes are Markdown (headings, lists, `- [ ]` checklists, quotes, code, bold, ita
 
 `--label` repeats; on `edit` it replaces all labels, while `--add-label` and `--remove-label`
 change some. `--append-notes` adds a paragraph to the notes; prefer it to rewriting `--notes`.
+Each change records an `actor` in History: set `OPENBOARD_ACTOR` on the CLI (defaults to `"cli"`),
+while MCP records the client's `clientInfo.name` and app edits record `""`.
 
 ## MCP
 
 Add it to Claude Code with `claude mcp add openboard -- openboard mcp`. Tools: `list_projects`,
 `list_tasks`, `next_task`, `get_task`, `search_tasks`, `create_task`, `update_task`, `archive_task`,
-`restore_task`. They take the same fields as the command, in snake_case (`append_notes`,
-`add_labels`, `include_done`, `archived`). There is no delete tool: archive instead, which the user
+`restore_task`, `link_task`, `unlink_task`. They take the same fields as the command, in snake_case (`append_notes`,
+`add_labels`, `include_done`, `archived`, `blocked`). There is no delete tool: archive instead, which the user
 can undo in the app.
 
 ## Good habits
