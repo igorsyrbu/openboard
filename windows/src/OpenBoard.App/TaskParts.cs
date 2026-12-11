@@ -83,18 +83,20 @@ public static class Parts
         return bars.Tip(priority.Title());
     }
 
-    public static Border Chip(UIElement? leading, string text, Brush? foreground = null, string? tip = null)
+    public static Border Chip(UIElement? leading, string text, Brush? foreground = null, string? tip = null, double maxTextWidth = 152)
     {
+        var label = Ui.Text(text, 11.5, null, foreground ?? Ui.TextSecondary);
+        label.MaxWidth = maxTextWidth;
         var chip = new Border
         {
-            BorderBrush = Ui.SurfaceStroke,
+            BorderBrush = Ui.Divider,
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(4),
-            Padding = new Thickness(6, 1, 6, 2),
-            Child = Ui.Row(4, leading, Ui.Text(text, 12, null, foreground ?? Ui.TextSecondary)),
+            Padding = new Thickness(5, 1, 5, 2),
+            Child = Ui.Row(4, leading, label),
             VerticalAlignment = VerticalAlignment.Center,
         };
-        if (tip is not null) chip.Tip(tip);
+        chip.Tip(tip ?? text);
         return chip;
     }
 

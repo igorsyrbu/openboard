@@ -362,7 +362,7 @@ public sealed class MainWindow : Window
             shownProjectId = projectId;
             Motion.Reveal(pageHost, x: Sidebar.Pager.Direction * 16, y: 0, milliseconds: 210);
         }
-        inspectorColumn.Width = new GridLength(Model.ShowsInspector ? 330 : 0);
+        inspectorColumn.Width = new GridLength(Model.ShowsInspector ? 356 : 0);
         taskPanel.Render();
         if (Model.ShowsInspector && !shownInspector) Motion.Reveal(taskPanel.Element, x: 18, y: 0);
         shownInspector = Model.ShowsInspector;
