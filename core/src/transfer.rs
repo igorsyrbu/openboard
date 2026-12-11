@@ -7,18 +7,18 @@ use crate::db;
 use crate::error::CoreError;
 use crate::model::{
     AgentSession, Cycle, DEFAULT_PROJECT_ICON, Lane, Module, PROJECT_COLORS, Pin, Project, TaskChange, TaskItem,
-    TaskLabel, TaskStatus, normalize_agent, normalized_key, normalized_theme_colors, required_text, suggested_key,
-    validate_cycle_dates, validate_date,
+    TaskLabel, TaskStatus, TimeEntry, normalize_agent, normalized_key, normalized_theme_colors, required_text,
+    suggested_key, validate_cycle_dates, validate_date,
 };
 
 const FORMAT: &str = "openboard";
 /// Version 2 added lanes, version 3 project keys, task numbers, labels, and five priorities,
 /// version 4 task types, cycles, and modules, version 5 project themes, version 6 sidebar pins, version 7 task history, version 8 archived tasks,
-/// version 9 the agent that holds a task, version 10 commit metadata, version 11 history actor.
+/// version 9 the agent that holds a task, version 10 commit metadata, version 11 history actor, version 12 logged time.
 /// Older files still import:
 /// tasks land in lanes by status and get keys and numbers on the way in, and projects get the
 /// default theme.
-const VERSION: u32 = 11;
+const VERSION: u32 = 12;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 #[serde(rename_all = "lowercase")]
@@ -54,6 +54,8 @@ struct ExportFile {
     pins: Vec<Pin>,
     #[serde(default)]
     history: Vec<TaskChange>,
+    #[serde(default)]
+    time_entries: Vec<TimeEntry>,
 }
 
 pub(crate) fn export(connection: &Connection) -> Result<String, CoreError> {
@@ -68,6 +70,17 @@ pub(crate) fn export_project(connection: &Connection, project_id: &str) -> Resul
 
 fn export_projects(connection: &Connection, only: Option<&str>) -> Result<String, CoreError> {
     let keep = |id: &str| only.is_none_or(|only| only == id);
+    let exported_tasks: Vec<TaskItem> =
+        db::all_tasks(connection)?.into_iter().filter(|t| keep(&t.project_id)).collect();
+    let exported_task_ids: HashSet<&str> = exported_tasks.iter().map(|t| t.id.as_str()).collect();
+    let history = db::task_changes(connection, None)?
+        .into_iter()
+        .filter(|c| exported_task_ids.contains(c.task_id.as_str()))
+        .collect();
+    let time_entries = db::all_time_entries(connection)?
+        .into_iter()
+        .filter(|e| exported_task_ids.contains(e.task_id.as_str()))
+        .collect();
     let file = ExportFile {
         format: FORMAT.into(),
         version: VERSION,
@@ -77,13 +90,10 @@ fn export_projects(connection: &Connection, only: Option<&str>) -> Result<String
         labels: db::all_labels(connection)?.into_iter().filter(|l| keep(&l.project_id)).collect(),
         cycles: db::cycles(connection, only)?,
         modules: db::modules(connection, only)?,
-        tasks: db::all_tasks(connection)?.into_iter().filter(|t| keep(&t.project_id)).collect(),
+        tasks: exported_tasks,
         pins: db::pins(connection, only)?,
-        history: {
-            let tasks: HashSet<String> =
-                db::all_tasks(connection)?.into_iter().filter(|t| keep(&t.project_id)).map(|t| t.id).collect();
-            db::task_changes(connection, None)?.into_iter().filter(|c| tasks.contains(&c.task_id)).collect()
-        },
+        history,
+        time_entries,
     };
     serde_json::to_string_pretty(&file).map_err(|error| CoreError::Storage { message: error.to_string() })
 }
@@ -96,8 +106,8 @@ pub(crate) fn import(connection: &mut Connection, json: &str, mode: ImportMode) 
     let transaction = connection.transaction()?;
     if mode == ImportMode::Replace {
         transaction.execute_batch(
-            "DELETE FROM task_change; DELETE FROM pin; DELETE FROM task; DELETE FROM label; DELETE FROM cycle; DELETE FROM module; \
-             DELETE FROM lane; DELETE FROM project;",
+            "DELETE FROM task_time_entry; DELETE FROM task_change; DELETE FROM pin; DELETE FROM task; DELETE FROM label; \
+             DELETE FROM cycle; DELETE FROM module; DELETE FROM lane; DELETE FROM project;",
         )?;
     }
     for (index, project) in file.projects.iter().enumerate() {
@@ -180,6 +190,12 @@ pub(crate) fn import(connection: &mut Connection, json: &str, mode: ImportMode) 
          OR lane_id IN (SELECT id FROM lane WHERE status = 'done'))",
         [],
     )?;
+    // Time entries come in by id; one whose task is missing, or with a negative duration, is dropped.
+    for entry in &file.time_entries {
+        if entry.seconds >= 0 && db::task(&transaction, &entry.task_id).is_ok() {
+            db::upsert_time_entry(&transaction, entry)?;
+        }
+    }
     // History of tasks in the file replaces what the store had for them.
     let with_history: HashSet<&str> = file.history.iter().map(|change| change.task_id.as_str()).collect();
     for task_id in &with_history {
@@ -404,6 +420,29 @@ mod tests {
 
         assert_eq!(summary, ImportSummary { projects: 2, tasks: 2 });
         assert_eq!(snapshot(&target), snapshot(&source));
+    }
+
+    #[test]
+    fn logged_time_survives_export_and_import() {
+        let source = seeded_store();
+        let website = source.projects(false).unwrap().remove(0);
+        let task = source.tasks(website.id).unwrap().remove(0);
+        source.log_time(task.id.clone(), 1800, "Hero".into()).unwrap();
+        source.log_time(task.id.clone(), 90, String::new()).unwrap();
+        let json = source.export_json().unwrap();
+        assert!(json.contains("\"time_entries\""));
+
+        let target = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        target.import_json(json.clone(), ImportMode::Replace).unwrap();
+        let mut before = source.time_entries(task.id.clone()).unwrap();
+        let mut after = target.time_entries(task.id.clone()).unwrap();
+        before.sort_by(|a, b| a.id.cmp(&b.id));
+        after.sort_by(|a, b| a.id.cmp(&b.id));
+        assert_eq!(after, before);
+
+        // Importing the same file again in merge mode doesn't double the time.
+        target.import_json(json, ImportMode::Merge).unwrap();
+        assert_eq!(target.time_entries(task.id).unwrap().len(), 2);
     }
 
     #[test]
