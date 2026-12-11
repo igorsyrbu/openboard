@@ -48,7 +48,8 @@ public sealed class MainWindow : Window
     private readonly ScrollViewer projectScrollSurface = new()
     {
         Background = Ui.Transparent,
-        Visibility = Visibility.Collapsed,
+        Opacity = 0,
+        IsHitTestVisible = false,
         HorizontalScrollMode = ScrollMode.Enabled,
         VerticalScrollMode = ScrollMode.Enabled,
         HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
@@ -217,9 +218,22 @@ public sealed class MainWindow : Window
         Grid.SetColumnSpan(projectScrollSurface, 2);
         Canvas.SetZIndex(projectScrollSurface, 7);
         body.Children.Add(projectScrollSurface);
+        projectScrollSurface.Loaded += (_, _) => ResetProjectScroll();
+        projectScrollSurface.SizeChanged += (_, _) =>
+        {
+            if (!projectScrollSurface.IsHitTestVisible) ResetProjectScroll();
+        };
+        projectScrollSurface.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler((_, e) =>
+        {
+            if (CanScrollProjects() && (e.KeyModifiers.HasFlag(VirtualKeyModifiers.Shift) || ShiftIsDown()))
+            {
+                Sidebar.Pager.OnWheel(e, Root);
+                e.Handled = true;
+            }
+        }), true);
         projectScrollSurface.ViewChanged += (_, e) =>
         {
-            if (projectScrollSurface.Visibility != Visibility.Visible) return;
+            if (!projectScrollSurface.IsHitTestVisible) return;
             var x = projectScrollSurface.HorizontalOffset - ScrollOrigin;
             var y = projectScrollSurface.VerticalOffset - ScrollOrigin;
             if (resettingProjectScroll)
@@ -227,8 +241,8 @@ public sealed class MainWindow : Window
                 if (!e.IsIntermediate && Math.Abs(x) < 1 && Math.Abs(y) < 1) resettingProjectScroll = false;
                 return;
             }
-            var delta = Math.Abs(x) > Math.Abs(y) ? x : y;
-            if (Math.Abs(delta) >= 30) Sidebar.Pager.CommitShiftScroll(Math.Sign(delta));
+            var delta = Math.Abs(x) >= Math.Abs(y) ? x : y;
+            if (Math.Abs(delta) >= 24) Sidebar.Pager.CommitShiftScroll(Math.Sign(delta));
             if (!e.IsIntermediate)
             {
                 Sidebar.Pager.EndShiftScroll();
@@ -245,14 +259,16 @@ public sealed class MainWindow : Window
         Root.AddHandler(UIElement.KeyUpEvent, new KeyEventHandler((_, _) => UpdateProjectScrollSurface(ShiftIsDown())), true);
         Root.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler((_, e) =>
         {
-            if (CanScrollProjects() && (e.KeyModifiers.HasFlag(VirtualKeyModifiers.Shift) ||
-                projectScrollSurface.Visibility == Visibility.Visible && ShiftIsDown()))
+            if (!e.Handled && CanScrollProjects() && (e.KeyModifiers.HasFlag(VirtualKeyModifiers.Shift) ||
+                projectScrollSurface.IsHitTestVisible && ShiftIsDown()))
                 Sidebar.Pager.OnWheel(e, Root);
         }), true);
     }
 
     private static bool ShiftIsDown() =>
-        InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(CoreVirtualKeyStates.Down);
+        InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(CoreVirtualKeyStates.Down) ||
+        InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.LeftShift).HasFlag(CoreVirtualKeyStates.Down) ||
+        InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.RightShift).HasFlag(CoreVirtualKeyStates.Down);
 
     private bool CanScrollProjects() => Settings.Bool(SettingKey.SwipeBetweenProjects) &&
         Model.OpenPresentation is null && !Model.IsDragging && !presenter.IsOpen && !projectView.IsFilterOpen &&
@@ -261,23 +277,34 @@ public sealed class MainWindow : Window
     private void UpdateProjectScrollSurface(bool shifted)
     {
         var active = shifted && CanScrollProjects();
-        var visibility = active ? Visibility.Visible : Visibility.Collapsed;
-        if (projectScrollSurface.Visibility == visibility) return;
-        projectScrollSurface.Visibility = visibility;
+        if (projectScrollSurface.IsHitTestVisible == active) return;
+        projectScrollSurface.IsHitTestVisible = active;
         if (active)
         {
-            resettingProjectScroll = true;
-            DispatcherQueue.TryEnqueue(ResetProjectScroll);
+            ResetProjectScroll();
         }
-        if (!active) Sidebar.Pager.EndShiftScroll();
+        else
+        {
+            Sidebar.Pager.EndShiftScroll();
+            ResetProjectScroll();
+        }
     }
 
     private void ResetProjectScroll()
     {
-        if (projectScrollSurface.Visibility != Visibility.Visible) return;
-        resettingProjectScroll = Math.Abs(projectScrollSurface.HorizontalOffset - ScrollOrigin) >= 1 ||
+        if (projectScrollSurface.ScrollableWidth <= 0 && projectScrollSurface.ScrollableHeight <= 0)
+        {
+            resettingProjectScroll = false;
+            return;
+        }
+        var needsReset = Math.Abs(projectScrollSurface.HorizontalOffset - ScrollOrigin) >= 1 ||
             Math.Abs(projectScrollSurface.VerticalOffset - ScrollOrigin) >= 1;
-        if (resettingProjectScroll) projectScrollSurface.ChangeView(ScrollOrigin, ScrollOrigin, null, true);
+        if (!needsReset)
+        {
+            resettingProjectScroll = false;
+            return;
+        }
+        resettingProjectScroll = projectScrollSurface.ChangeView(ScrollOrigin, ScrollOrigin, null, true);
     }
 
     private double SidebarWidth => Math.Clamp(Settings.Double(SettingKey.SidebarWidth), OpenBoard.Core.Sidebar.MinWidth, OpenBoard.Core.Sidebar.MaxWidth);
@@ -542,6 +569,12 @@ public sealed class MainWindow : Window
             settingsWindow.Closed += (_, _) => settingsWindow = null;
         }
         settingsWindow.Activate();
+    }
+
+    public void OpenSettings(SettingsTab tab, string? settingId = null)
+    {
+        OpenSettings();
+        settingsWindow?.Reveal(tab, settingId);
     }
 
     public void ShowAbout() => _ = presenter.Alert("About OpenBoard",
