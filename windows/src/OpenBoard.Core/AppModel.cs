@@ -876,6 +876,23 @@ public sealed class AppModel : INotifyPropertyChanged
         ReloadTasks();
     }
 
+    public void MoveTaskToLabel(TaskItem task, string? fromLabelId, string? toLabelId)
+    {
+        var ids = task.LabelIds.ToHashSet();
+        if (toLabelId is null)
+        {
+            ids.Clear();
+        }
+        else
+        {
+            if (fromLabelId is not null) ids.Remove(fromLabelId);
+            ids.Add(toLabelId);
+        }
+        if (ids.SetEquals(task.LabelIds)) return;
+        Attempt(() => Store.SetTaskLabels(task.Id, ids));
+        ReloadTasks();
+    }
+
 
     public bool SaveModule(Module module, bool isNew)
     {

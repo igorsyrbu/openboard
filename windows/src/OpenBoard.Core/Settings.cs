@@ -19,6 +19,7 @@ public static class SettingKey
     public const string ShowBacklogColumn = "showBacklogColumn";
     public const string WorkLayout = "workLayout";
     public const string DoneWindow = "doneWindow";
+    public const string Swimlanes = "swimlanes";
     public const string LaunchPage = "launchPage";
     public const string LastProjectId = "lastProjectID";
     public const string NewTaskPosition = "newTaskPosition";
@@ -73,6 +74,7 @@ public sealed class AppSettings
         [SettingKey.ShowBacklogColumn] = true,
         [SettingKey.WorkLayout] = "kanban",
         [SettingKey.DoneWindow] = "month",
+        [SettingKey.Swimlanes] = "none",
         [SettingKey.LaunchPage] = "lastProject",
         [SettingKey.NewTaskPosition] = "bottom",
         [SettingKey.ConfirmDeletes] = true,
@@ -230,6 +232,8 @@ public enum CardDensity { Comfortable, Compact }
 
 public enum DoneWindow { Week, Month, All }
 
+public enum SwimlaneGroup { None, Module, Priority, Label }
+
 public enum LaunchPage { Home, LastProject }
 
 public enum WorkLayout { Kanban, List }
@@ -262,6 +266,14 @@ public static class SettingTitles
     public static double Padding(this CardDensity value) => value == CardDensity.Compact ? 8 : 12;
     public static double Spacing(this CardDensity value) => value == CardDensity.Compact ? 6 : 8;
     public static string Title(this DoneWindow value) => value switch { DoneWindow.Week => "Last 7 days", DoneWindow.Month => "Last 30 days", _ => "All tasks" };
+
+    public static string Title(this SwimlaneGroup value) => value switch
+    {
+        SwimlaneGroup.Module => "Module",
+        SwimlaneGroup.Priority => "Priority",
+        SwimlaneGroup.Label => "Label",
+        _ => "None",
+    };
 
     public static long? CutoffMillis(this DoneWindow value) => value switch
     {
