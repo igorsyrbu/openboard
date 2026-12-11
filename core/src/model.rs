@@ -224,6 +224,62 @@ pub struct TaskItem {
     /// When the task was archived: hidden from the board, lists, and search, and kept until restored.
     #[serde(default)]
     pub archived_at: Option<i64>,
+    /// The task this one is a part of (a sub-item), in the same project.
+    #[serde(default)]
+    pub parent_id: Option<String>,
+    /// Planned work in minutes, next to the time logged against it.
+    #[serde(default)]
+    pub estimate_minutes: Option<i64>,
+}
+
+/// Time spent on a task: a running timer (`minutes` is `None`) or a finished or logged entry.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+pub struct TimeEntry {
+    pub id: String,
+    pub task_id: String,
+    /// The local calendar day the time counts for, `YYYY-MM-DD`.
+    pub spent_on: String,
+    pub started_at: i64,
+    #[serde(default)]
+    pub minutes: Option<i64>,
+    #[serde(default)]
+    pub note: String,
+    /// The OpenProject time entry this one was sent as, or came from.
+    #[serde(default)]
+    pub remote_id: Option<i64>,
+}
+
+/// `90` → `1h 30m`, `45` → `45m`.
+pub fn format_minutes(minutes: i64) -> String {
+    match (minutes / 60, minutes % 60) {
+        (0, m) => format!("{m}m"),
+        (h, 0) => format!("{h}h"),
+        (h, m) => format!("{h}h {m}m"),
+    }
+}
+
+/// `90`, `90m`, `1h30m`, `1h 30m`, `1.5h`, `1,5h` → minutes.
+pub fn parse_minutes(text: &str) -> Result<i64, CoreError> {
+    let bad = || CoreError::invalid(format!("'{text}' is not a duration. Use 90m, 1h30m or 1.5h."));
+    let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect::<String>().to_lowercase();
+    if let Ok(minutes) = compact.parse::<i64>() {
+        return if minutes > 0 { Ok(minutes) } else { Err(bad()) };
+    }
+    let (mut total, mut number) = (0.0, String::new());
+    for c in compact.chars() {
+        match c {
+            '0'..='9' | '.' => number.push(c),
+            ',' => number.push('.'),
+            'h' | 'm' => {
+                let value: f64 = number.parse().map_err(|_| bad())?;
+                total += if c == 'h' { value * 60.0 } else { value };
+                number.clear();
+            }
+            _ => return Err(bad()),
+        }
+    }
+    let minutes = total.round() as i64;
+    if !number.is_empty() || minutes <= 0 { Err(bad()) } else { Ok(minutes) }
 }
 
 /// One change to a task, for its history: which field, from what, to what, and when. Values are the
@@ -239,6 +295,10 @@ pub struct TaskChange {
     pub old_value: String,
     #[serde(default)]
     pub new_value: String,
+    /// Who made it, when not you here: "OpenProject · Dilek Çelik" for an edit sync brought in,
+    /// "OpenBoard → OpenProject" for what sync sent out. Empty for your own edits.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub actor: String,
 }
 
 /// Everything a project starts with, from the New Project form in the sidebar.
@@ -494,6 +554,19 @@ fn days_in_month(year: u32, month: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_and_writes_durations() {
+        for (text, minutes) in
+            [("90", 90), ("90m", 90), ("1h30m", 90), ("1h 30m", 90), ("1.5h", 90), ("1,5h", 90), ("2h", 120)]
+        {
+            assert_eq!(parse_minutes(text).unwrap(), minutes, "{text}");
+        }
+        for text in ["", "0", "abc", "1x", "1h30", "-5"] {
+            assert!(parse_minutes(text).is_err(), "{text}");
+        }
+        assert_eq!([format_minutes(45), format_minutes(60), format_minutes(90)], ["45m", "1h", "1h 30m"]);
+    }
 
     #[test]
     fn accepts_real_dates() {

@@ -7,8 +7,8 @@ use crate::db;
 use crate::error::CoreError;
 use crate::model::{
     Cycle, Lane, Module, NewProject, PROJECT_COLORS, Pin, PinKind, Priority, Project, TaskChange, TaskItem, TaskKind,
-    TaskLabel, TaskStatus, normalized_key, normalized_theme_colors, required_text, suggested_key, validate_cycle_dates,
-    validate_date,
+    TaskLabel, TaskStatus, TimeEntry, format_minutes, normalized_key, normalized_theme_colors, required_text,
+    suggested_key, validate_cycle_dates, validate_date,
 };
 use crate::search::{SearchIndex, SearchResults};
 use crate::transfer::{self, ImportMode, ImportSummary};
@@ -370,6 +370,8 @@ impl ProjectStore {
             cycle_id: None,
             module_id: None,
             archived_at: None,
+            parent_id: None,
+            estimate_minutes: None,
         }
         .with_status(lane.status);
         if at_top {
@@ -385,8 +387,8 @@ impl ProjectStore {
         Ok(created)
     }
 
-    /// Saves title, notes, type, priority, due date, cycle, and module. Lanes change through `move_task`,
-    /// labels through `set_task_labels`.
+    /// Saves title, notes, type, priority, due date, cycle, module, parent, and estimate. Lanes change
+    /// through `move_task`, labels through `set_task_labels`.
     pub fn update_task(&self, task: TaskItem) -> Result<TaskItem, CoreError> {
         let title = required_text(&task.title, "Task title")?;
         if let Some(due_date) = &task.due_date {
@@ -404,6 +406,12 @@ impl ProjectStore {
         {
             return Err(CoreError::invalid("A task can only join a module of its own project."));
         }
+        if let Some(parent_id) = &task.parent_id {
+            check_parent(&connection, &saved, parent_id)?;
+        }
+        if task.estimate_minutes.is_some_and(|minutes| minutes <= 0) {
+            return Err(CoreError::invalid("An estimate is a positive number of minutes."));
+        }
         let edited = TaskItem {
             title,
             notes: task.notes,
@@ -412,6 +420,8 @@ impl ProjectStore {
             due_date: task.due_date,
             cycle_id: task.cycle_id,
             module_id: task.module_id,
+            parent_id: task.parent_id,
+            estimate_minutes: task.estimate_minutes,
             ..saved.clone()
         };
         db::upsert_task(&connection, &edited)?;
@@ -635,8 +645,100 @@ impl ProjectStore {
     }
 
     /// The task's changes, newest first.
+    /// Starts timing `task_id`. A timer running on another task stops first: one runs at a time.
+    pub fn start_timer(&self, task_id: String) -> Result<TimeEntry, CoreError> {
+        let mut connection = self.connection();
+        let transaction = connection.transaction()?;
+        db::task(&transaction, &task_id)?;
+        if let Some(running) = db::running_timer(&transaction)?
+            && running.task_id == task_id
+        {
+            return Ok(running);
+        }
+        stop_running(&transaction)?;
+        let entry = TimeEntry {
+            id: db::new_id(),
+            task_id,
+            spent_on: db::today(&transaction)?,
+            started_at: db::now_millis(),
+            minutes: None,
+            note: String::new(),
+            remote_id: None,
+        };
+        db::upsert_time_entry(&transaction, &entry)?;
+        transaction.commit()?;
+        Ok(entry)
+    }
+
+    /// Stops the running timer and returns its entry; `None` when nothing was running.
+    pub fn stop_timer(&self) -> Result<Option<TimeEntry>, CoreError> {
+        let mut connection = self.connection();
+        let transaction = connection.transaction()?;
+        let stopped = stop_running(&transaction)?;
+        transaction.commit()?;
+        Ok(stopped)
+    }
+
+    pub fn running_timer(&self) -> Result<Option<TimeEntry>, CoreError> {
+        db::running_timer(&self.connection())
+    }
+
+    /// Logs finished work: `minutes` on `spent_on` (`YYYY-MM-DD`, empty for today).
+    pub fn log_time(
+        &self,
+        task_id: String,
+        minutes: i64,
+        spent_on: String,
+        note: String,
+    ) -> Result<TimeEntry, CoreError> {
+        if minutes <= 0 {
+            return Err(CoreError::invalid("Logged time is a positive number of minutes."));
+        }
+        let connection = self.connection();
+        db::task(&connection, &task_id)?;
+        let spent_on = if spent_on.trim().is_empty() { db::today(&connection)? } else { spent_on.trim().to_string() };
+        validate_date(&spent_on)?;
+        let entry = TimeEntry {
+            id: db::new_id(),
+            task_id,
+            spent_on,
+            started_at: db::now_millis(),
+            minutes: Some(minutes),
+            note: note.trim().to_string(),
+            remote_id: None,
+        };
+        db::upsert_time_entry(&connection, &entry)?;
+        record(&connection, &entry.task_id, "time", "", &format_minutes(minutes))?;
+        Ok(entry)
+    }
+
+    /// The task's time, newest first, the running timer included.
+    pub fn time_entries(&self, task_id: String) -> Result<Vec<TimeEntry>, CoreError> {
+        db::time_entries(&self.connection(), Some(&task_id))
+    }
+
+    pub fn delete_time_entry(&self, id: String) -> Result<(), CoreError> {
+        self.connection().execute("DELETE FROM time_entry WHERE id = ?1", [&id])?;
+        Ok(())
+    }
+
+    /// The task's sub-items, in board order.
+    pub fn subtasks(&self, task_id: String) -> Result<Vec<TaskItem>, CoreError> {
+        let connection = self.connection();
+        let task = db::task(&connection, &task_id)?;
+        Ok(db::tasks_in_project(&connection, &task.project_id)?
+            .into_iter()
+            .filter(|child| child.parent_id.as_deref() == Some(task_id.as_str()))
+            .collect())
+    }
+
     pub fn task_history(&self, task_id: String) -> Result<Vec<TaskChange>, CoreError> {
         db::task_changes(&self.connection(), Some(&task_id))
+    }
+
+    /// The latest `limit` changes to any work item of a project, archived ones included, newest first.
+    pub fn project_history(&self, project_id: String, limit: u32) -> Result<Vec<TaskChange>, CoreError> {
+        db::project_changes(&self.connection(), &project_id, limit)
     }
 
     /// Changes whenever another connection (the `openboard` command, an agent) commits to the store,
@@ -660,7 +762,7 @@ impl ProjectStore {
 }
 
 impl ProjectStore {
-    fn connection(&self) -> MutexGuard<'_, Connection> {
+    pub(crate) fn connection(&self) -> MutexGuard<'_, Connection> {
         self.connection.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
@@ -674,6 +776,7 @@ fn record(connection: &Connection, task_id: &str, field: &str, old: &str, new: &
             field: field.into(),
             old_value: old.into(),
             new_value: new.into(),
+            actor: String::new(),
         },
     )
 }
@@ -687,8 +790,10 @@ const TEXT_EDIT_WINDOW_MS: i64 = 60_000;
 /// so History shows "before → after" once. Typed back to where it began, the entry goes away.
 fn record_text(connection: &Connection, task_id: &str, field: &str, old: &str, new: &str) -> Result<(), CoreError> {
     let now = db::now_millis();
-    if let Some((seq, at, last_field, first_value)) = db::latest_change(connection, task_id)?
+    // Only your own run of edits folds: an edit from someone else stays its own entry.
+    if let Some((seq, at, last_field, first_value, actor)) = db::latest_change(connection, task_id)?
         && last_field == field
+        && actor == db::current_actor()
         && now - at < TEXT_EDIT_WINDOW_MS
     {
         return if first_value == new {
@@ -735,7 +840,51 @@ fn record_edits(connection: &Connection, saved: &TaskItem, edited: &TaskItem) ->
         };
         record(connection, id, "cycle", &name(&saved.cycle_id), &name(&edited.cycle_id))?;
     }
+    if saved.parent_id != edited.parent_id {
+        let name = |id: &Option<String>| id.as_deref().map(|id| task_name(connection, id)).unwrap_or_default();
+        record(connection, id, "parent", &name(&saved.parent_id), &name(&edited.parent_id))?;
+    }
+    if saved.estimate_minutes != edited.estimate_minutes {
+        let text = |minutes: Option<i64>| minutes.map(format_minutes).unwrap_or_default();
+        record(connection, id, "estimate", &text(saved.estimate_minutes), &text(edited.estimate_minutes))?;
+    }
     Ok(())
+}
+
+/// `WEB-12 Title`, as history shows a task it names.
+fn task_name(connection: &Connection, id: &str) -> String {
+    let Ok(task) = db::task(connection, id) else { return String::new() };
+    let key = db::project(connection, &task.project_id).map(|project| project.key).unwrap_or_default();
+    format!("{key}-{} {}", task.number, task.title)
+}
+
+/// A parent is another task of the same project, and not one of the task's own sub-items.
+fn check_parent(connection: &Connection, task: &TaskItem, parent_id: &str) -> Result<(), CoreError> {
+    let mut current = db::task(connection, parent_id)?;
+    if current.project_id != task.project_id {
+        return Err(CoreError::invalid("A sub-item belongs to a task of its own project."));
+    }
+    // Walk up from the new parent; meeting the task itself would make a loop.
+    for _ in 0..64 {
+        if current.id == task.id {
+            return Err(CoreError::invalid("A task can't be a sub-item of itself or of its own sub-items."));
+        }
+        match current.parent_id {
+            Some(next) => current = db::task(connection, &next)?,
+            None => return Ok(()),
+        }
+    }
+    Err(CoreError::invalid("Sub-items nest at most 64 deep."))
+}
+
+/// Ends the running timer, if any, rounding to whole minutes (at least one).
+fn stop_running(connection: &Connection) -> Result<Option<TimeEntry>, CoreError> {
+    let Some(running) = db::running_timer(connection)? else { return Ok(None) };
+    let minutes = ((db::now_millis() - running.started_at) as f64 / 60_000.0).round().max(1.0) as i64;
+    let stopped = TimeEntry { minutes: Some(minutes), ..running };
+    db::upsert_time_entry(connection, &stopped)?;
+    record(connection, &stopped.task_id, "time", "", &format_minutes(minutes))?;
+    Ok(Some(stopped))
 }
 
 fn move_task(connection: &Connection, id: &str, lane_id: &str, index: u32) -> Result<TaskItem, CoreError> {
@@ -1445,6 +1594,26 @@ mod tests {
     }
 
     #[test]
+    fn project_history_lists_every_item_newest_first_and_only_that_project() {
+        let store = store();
+        let (web, book) =
+            (store.create_project("Website".into()).unwrap(), store.create_project("Book".into()).unwrap());
+        let todo = lane(&store, &web, TaskStatus::Todo);
+        let first = store.create_task(todo.id.clone(), "Header".into(), false).unwrap();
+        let second = store.create_task(todo.id.clone(), "Footer".into(), false).unwrap();
+        store.update_task(TaskItem { title: "Header v2".into(), ..first.clone() }).unwrap();
+        store.create_task(lane(&store, &book, TaskStatus::Todo).id, "Chapter".into(), false).unwrap();
+
+        let history = store.project_history(web.id.clone(), 10).unwrap();
+        let rows: Vec<(&str, &str)> = history.iter().map(|c| (c.task_id.as_str(), c.field.as_str())).collect();
+        assert_eq!(
+            rows,
+            [(first.id.as_str(), "title"), (second.id.as_str(), "created"), (first.id.as_str(), "created")]
+        );
+        assert_eq!(store.project_history(web.id, 1).unwrap().len(), 1);
+    }
+
+    #[test]
     fn task_history_lists_each_change_newest_first() {
         let store = store();
         let project = store.create_project("Website".into()).unwrap();
@@ -1515,5 +1684,55 @@ mod tests {
         assert_eq!(titles(store.tasks(project.id.clone()).unwrap()), ["Old idea", "Keep"]);
         let fields: Vec<String> = store.task_history(task.id.clone()).unwrap().into_iter().map(|c| c.field).collect();
         assert_eq!(&fields[..2], ["restored", "archived"]);
+    }
+
+    #[test]
+    fn sub_items_stay_in_the_project_and_never_loop() {
+        let store = store();
+        let project = store.create_project("Website".into()).unwrap();
+        let todo = lane(&store, &project, TaskStatus::Todo);
+        let epic = store.create_task(todo.id.clone(), "Epic".into(), false).unwrap();
+        let child = store.create_task(todo.id.clone(), "Child".into(), false).unwrap();
+        let child = store.update_task(TaskItem { parent_id: Some(epic.id.clone()), ..child }).unwrap();
+        assert_eq!(store.subtasks(epic.id.clone()).unwrap(), std::slice::from_ref(&child));
+        // The parent can't become a sub-item of its own child.
+        assert!(store.update_task(TaskItem { parent_id: Some(child.id.clone()), ..epic.clone() }).is_err());
+        let other = store.create_project("Book".into()).unwrap();
+        let stranger = store.create_task(lane(&store, &other, TaskStatus::Todo).id, "Elsewhere".into(), false).unwrap();
+        assert!(store.update_task(TaskItem { parent_id: Some(stranger.id), ..child.clone() }).is_err());
+        assert_eq!(store.task_history(child.id.clone()).unwrap()[0].new_value, format!("{}-1 Epic", project.key));
+        // Deleting the parent keeps the child, now on its own.
+        store.delete_task(epic.id).unwrap();
+        assert_eq!(store.tasks(project.id).unwrap()[0].parent_id, None);
+    }
+
+    #[test]
+    fn one_timer_runs_at_a_time_and_logs_whole_minutes() {
+        let store = store();
+        let project = store.create_project("Website".into()).unwrap();
+        let todo = lane(&store, &project, TaskStatus::Todo);
+        let a = store.create_task(todo.id.clone(), "A".into(), false).unwrap();
+        let b = store.create_task(todo.id.clone(), "B".into(), false).unwrap();
+        store.start_timer(a.id.clone()).unwrap();
+        assert_eq!(store.start_timer(a.id.clone()).unwrap().task_id, a.id, "starting again keeps it");
+        store.start_timer(b.id.clone()).unwrap();
+        assert_eq!(store.time_entries(a.id.clone()).unwrap()[0].minutes, Some(1), "switching stops A");
+        assert_eq!(store.running_timer().unwrap().unwrap().task_id, b.id);
+        assert_eq!(store.stop_timer().unwrap().unwrap().minutes, Some(1));
+        assert!(store.stop_timer().unwrap().is_none());
+        let logged = store.log_time(a.id.clone(), 90, "2026-12-01".into(), " Review ".into()).unwrap();
+        assert_eq!((logged.spent_on.as_str(), logged.note.as_str()), ("2026-12-01", "Review"));
+        assert!(store.log_time(a.id.clone(), 0, String::new(), String::new()).is_err());
+        assert!(store.log_time(a.id.clone(), 5, "2026-13-01".into(), String::new()).is_err());
+        let history = store.task_history(a.id.clone()).unwrap();
+        assert_eq!((history[0].field.as_str(), history[0].new_value.as_str()), ("time", "1h 30m"));
+        // Export and import keep parents and time.
+        let child =
+            store.update_task(TaskItem { parent_id: Some(a.id.clone()), estimate_minutes: Some(120), ..b }).unwrap();
+        let copy = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        copy.import_json(store.export_json().unwrap(), crate::ImportMode::Merge).unwrap();
+        assert_eq!(copy.subtasks(a.id.clone()).unwrap()[0].estimate_minutes, Some(120));
+        assert_eq!(copy.time_entries(a.id).unwrap().len(), 2);
+        assert_eq!(copy.time_entries(child.id).unwrap().len(), 1);
     }
 }

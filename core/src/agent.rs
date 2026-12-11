@@ -10,7 +10,9 @@ use std::sync::Arc;
 use serde_json::{Map, Value, json};
 
 use crate::error::CoreError;
-use crate::model::{Lane, Module, Priority, Project, TaskItem, TaskKind, TaskLabel, TaskStatus};
+use crate::model::{
+    Lane, Module, Priority, Project, TaskItem, TaskKind, TaskLabel, TaskStatus, format_minutes, parse_minutes,
+};
 use crate::store::ProjectStore;
 
 const AGENTS_MD: &str = include_str!("../../AGENTS.md");
@@ -88,6 +90,8 @@ pub const TOOLS: &[Tool] = &[
                     "due": { "type": "string", "description": "YYYY-MM-DD" },
                     "labels": { "type": "array", "items": { "type": "string" } },
                     "module": { "type": "string" },
+                    "parent": { "type": "string", "description": "Make it a sub-item of this task, like WEB-3" },
+                    "estimate": { "type": "string", "description": "Planned time: 90m, 1h30m, 1.5h" },
                     "top": { "type": "boolean", "description": "Put it at the top of the lane" }
                 },
                 "required": ["project", "title"]
@@ -112,7 +116,9 @@ pub const TOOLS: &[Tool] = &[
                     "labels": { "type": "array", "items": { "type": "string" } },
                     "add_labels": { "type": "array", "items": { "type": "string" } },
                     "remove_labels": { "type": "array", "items": { "type": "string" } },
-                    "module": { "type": "string", "description": "Module name, or empty to clear" }
+                    "module": { "type": "string", "description": "Module name, or empty to clear" },
+                    "parent": { "type": "string", "description": "Parent task id (WEB-3), or empty to make it top-level" },
+                    "estimate": { "type": "string", "description": "Planned time (90m, 1h30m), or empty to clear" }
                 },
                 "required": ["id"]
             })
@@ -126,6 +132,37 @@ pub const TOOLS: &[Tool] = &[
     Tool {
         name: "restore_task",
         description: "Bring an archived work item back to the board, in the lane it left.",
+        schema: || json!({ "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] }),
+    },
+    Tool {
+        name: "start_timer",
+        description: "Start timing work on a task. A timer running on another task stops first; one runs at a time.",
+        schema: || json!({ "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] }),
+    },
+    Tool {
+        name: "stop_timer",
+        description: "Stop the running timer and log its time to its task.",
+        schema: || json!({ "type": "object", "properties": {} }),
+    },
+    Tool {
+        name: "log_time",
+        description: "Log time already spent on a task.",
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string" },
+                    "duration": { "type": "string", "description": "90m, 1h30m, 1.5h" },
+                    "date": { "type": "string", "description": "YYYY-MM-DD; today when left out" },
+                    "note": { "type": "string" }
+                },
+                "required": ["id", "duration"]
+            })
+        },
+    },
+    Tool {
+        name: "list_time",
+        description: "A task's logged time: entries, total, and estimate.",
         schema: || json!({ "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] }),
     },
 ];
@@ -143,6 +180,17 @@ pub fn call(store: &Arc<ProjectStore>, tool: &str, args: &Value) -> Result<Value
         "archive_task" => archive_task(store, &args),
         "restore_task" => restore_task(store, &args),
         "delete_task" => delete_task(store, &args),
+        "start_timer" => start_timer(store, &args),
+        "stop_timer" => stop_timer(store),
+        "log_time" => log_time(store, &args),
+        "list_time" => list_time(store, &args),
+        "op_status" => crate::openproject::status(store),
+        "op_unlink" => {
+            let project = project_by_key(store, &args.required("project")?)?;
+            crate::openproject::unlink_project(store, &project.id)?;
+            Ok(json!({ "unlinked": project.key }))
+        }
+        "op_setup" | "op_link" | "op_sync" => openproject_command(store, tool, &args),
         other => Err(CoreError::invalid(format!("Unknown tool '{other}'."))),
     }
 }
@@ -185,6 +233,8 @@ struct Context {
     lanes: Vec<Lane>,
     labels: Vec<TaskLabel>,
     modules: Vec<Module>,
+    /// Task id → number, to name parents and sub-items.
+    numbers: std::collections::HashMap<String, i64>,
 }
 
 impl Context {
@@ -193,6 +243,12 @@ impl Context {
             lanes: store.lanes(project.id.clone())?,
             labels: store.labels(project.id.clone())?,
             modules: store.modules(project.id.clone())?,
+            numbers: store
+                .tasks(project.id.clone())?
+                .into_iter()
+                .chain(store.archived_tasks(project.id.clone())?)
+                .map(|task| (task.id, task.number))
+                .collect(),
             project,
         })
     }
@@ -213,6 +269,12 @@ impl Context {
             "module": task.module_id.as_ref()
                 .and_then(|id| self.modules.iter().find(|module| &module.id == id).map(|module| module.name.clone())),
         });
+        if let Some(number) = task.parent_id.as_ref().and_then(|id| self.numbers.get(id)) {
+            value["parent"] = json!(format!("{}-{number}", self.project.key));
+        }
+        if let Some(minutes) = task.estimate_minutes {
+            value["estimate"] = json!(format_minutes(minutes));
+        }
         if task.archived_at.is_some() {
             value["archived"] = json!(true);
         }
@@ -393,6 +455,18 @@ fn list_tasks(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
 fn get_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     let (context, task) = find_task(store, &args.required("id")?)?;
     let mut value = context.task_json(&task, true);
+    let children: Vec<Value> =
+        store.subtasks(task.id.clone())?.iter().map(|child| context.task_json(child, false)).collect();
+    if !children.is_empty() {
+        value["subtasks"] = json!(children);
+    }
+    let spent: i64 = store.time_entries(task.id.clone())?.iter().filter_map(|e| e.minutes).sum();
+    if spent > 0 {
+        value["time_spent"] = json!(format_minutes(spent));
+    }
+    if let Some(remote) = crate::openproject::linked_tasks(store)?.get(&task.id) {
+        value["openproject"] = json!(remote);
+    }
     value["history"] = json!(
         store
             .task_history(task.id.clone())?
@@ -431,6 +505,9 @@ fn create_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     if let Some(due) = &due {
         crate::model::validate_date(due)?;
     }
+    let parent =
+        args.text("parent").filter(|p| !p.trim().is_empty()).map(|p| parent_id(store, &context, &p)).transpose()?;
+    let estimate = args.text("estimate").filter(|e| !e.trim().is_empty()).map(|e| parse_minutes(&e)).transpose()?;
 
     let created = store.create_task(lane.id.clone(), args.required("title")?, args.flag("top"))?;
     let task = TaskItem {
@@ -439,6 +516,8 @@ fn create_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
         kind: kind.unwrap_or(created.kind),
         due_date: due,
         module_id: module,
+        parent_id: parent,
+        estimate_minutes: estimate,
         ..created.clone()
     };
     let mut task = if task != created { store.update_task(task)? } else { task };
@@ -472,6 +551,12 @@ fn update_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     if let Some(module) = args.text("module") {
         task.module_id = context.module_id(&module)?;
     }
+    if let Some(parent) = args.text("parent") {
+        task.parent_id = if parent.trim().is_empty() { None } else { Some(parent_id(store, &context, &parent)?) };
+    }
+    if let Some(estimate) = args.text("estimate") {
+        task.estimate_minutes = if estimate.trim().is_empty() { None } else { Some(parse_minutes(&estimate)?) };
+    }
     let mut labels = task.label_ids.clone();
     if let Some(names) = args.list("labels") {
         labels = context.label_ids(&names)?;
@@ -500,6 +585,79 @@ fn update_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
         task = store.move_task(task.id.clone(), lane.id, 0)?;
     }
     Ok(context.task_json(&task, true))
+}
+
+/// `WEB-3` → that task's id, for `--parent`. The store checks it is in the same project.
+fn parent_id(store: &ProjectStore, context: &Context, id: &str) -> Result<String, CoreError> {
+    let (parent_context, parent) = find_task(store, id)?;
+    if parent_context.project.id != context.project.id {
+        return Err(CoreError::invalid(format!("{id} is in another project; a sub-item's parent is in its own.")));
+    }
+    Ok(parent.id)
+}
+
+fn time_json(entry: &crate::TimeEntry) -> Value {
+    json!({
+        "date": entry.spent_on,
+        "minutes": entry.minutes,
+        "duration": entry.minutes.map(format_minutes),
+        "running": entry.minutes.is_none(),
+        "note": entry.note,
+        "openproject": entry.remote_id,
+    })
+}
+
+fn start_timer(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
+    let (context, task) = find_task(store, &args.required("id")?)?;
+    let stopped = store.running_timer()?.filter(|running| running.task_id != task.id);
+    store.start_timer(task.id.clone())?;
+    Ok(json!({ "timing": context.task_json(&task, false)["id"], "stopped_other": stopped.is_some() }))
+}
+
+fn stop_timer(store: &ProjectStore) -> Result<Value, CoreError> {
+    match store.stop_timer()? {
+        Some(entry) => Ok(time_json(&entry)),
+        None => Err(CoreError::invalid("No timer is running.")),
+    }
+}
+
+fn log_time(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
+    let (_, task) = find_task(store, &args.required("id")?)?;
+    let minutes = parse_minutes(&args.required("duration")?)?;
+    let entry = store.log_time(
+        task.id,
+        minutes,
+        args.text("date").unwrap_or_default(),
+        args.text("note").unwrap_or_default(),
+    )?;
+    Ok(time_json(&entry))
+}
+
+fn list_time(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
+    let (context, task) = find_task(store, &args.required("id")?)?;
+    let entries = store.time_entries(task.id.clone())?;
+    let total: i64 = entries.iter().filter_map(|e| e.minutes).sum();
+    Ok(json!({
+        "id": context.task_json(&task, false)["id"],
+        "total": format_minutes(total),
+        "total_minutes": total,
+        "estimate": task.estimate_minutes.map(format_minutes),
+        "entries": entries.iter().map(time_json).collect::<Vec<_>>(),
+    }))
+}
+
+#[cfg(feature = "openproject")]
+fn openproject_command(store: &ProjectStore, tool: &str, args: &Args) -> Result<Value, CoreError> {
+    let project = match args.text("project").filter(|p| !p.trim().is_empty()) {
+        Some(key) => Some(project_by_key(store, &key)?.id),
+        None => None,
+    };
+    crate::openproject_http::command(store, tool, &Value::Object(args.0.clone()), project)
+}
+
+#[cfg(not(feature = "openproject"))]
+fn openproject_command(_: &ProjectStore, _: &str, _: &Args) -> Result<Value, CoreError> {
+    Err(CoreError::invalid("This openboard was built without OpenProject sync (the `openproject` feature)."))
 }
 
 fn archive_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
@@ -598,6 +756,9 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
                 "no_module" => {
                     options.insert("module".into(), json!(""));
                 }
+                "no_parent" | "no_estimate" => {
+                    options.insert(key.trim_start_matches("no_").to_string(), json!(""));
+                }
                 _ => {
                     let value =
                         rest.get(index + 1).ok_or_else(|| CoreError::invalid(format!("--{name} needs a value.")))?;
@@ -694,6 +855,52 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
             }
             options.insert("id".into(), json!(positional[0]));
             "delete_task"
+        }
+        "time" => {
+            need(1, "time start <ID> | time stop | time log <ID> <DURATION> [--date D] [--note N] | time <ID>")?;
+            let sub = positional[0].as_str();
+            match sub {
+                "start" => {
+                    need(2, "time start <ID>")?;
+                    options.insert("id".into(), json!(positional[1]));
+                    "start_timer"
+                }
+                "stop" => "stop_timer",
+                "log" => {
+                    need(3, "time log <ID> <DURATION> [--date YYYY-MM-DD] [--note …]")?;
+                    options.insert("id".into(), json!(positional[1]));
+                    options.insert("duration".into(), json!(positional[2..].join(" ")));
+                    "log_time"
+                }
+                id => {
+                    options.insert("id".into(), json!(id));
+                    "list_time"
+                }
+            }
+        }
+        "op" => {
+            need(1, "op setup|link|unlink|sync|status")?;
+            match positional[0].as_str() {
+                "setup" => "op_setup",
+                "status" => "op_status",
+                "sync" => "op_sync",
+                "link" => {
+                    need(3, "op link <PROJECT> <OPENPROJECT PROJECT IDENTIFIER OR ID>")?;
+                    options.insert("project".into(), json!(positional[1]));
+                    options.insert("openproject".into(), json!(positional[2]));
+                    "op_link"
+                }
+                "unlink" => {
+                    need(2, "op unlink <PROJECT>")?;
+                    options.insert("project".into(), json!(positional[1]));
+                    "op_unlink"
+                }
+                other => {
+                    return Err(CoreError::invalid(format!(
+                        "Unknown op command '{other}'. Try setup, link, unlink, sync, status."
+                    )));
+                }
+            }
         }
         other => return Err(CoreError::invalid(format!("Unknown command '{other}'. Run `openboard help`."))),
     };
@@ -936,7 +1143,11 @@ mod tests {
                 "create_task",
                 "update_task",
                 "archive_task",
-                "restore_task"
+                "restore_task",
+                "start_timer",
+                "stop_timer",
+                "log_time",
+                "list_time"
             ]
         );
 
@@ -965,5 +1176,36 @@ mod tests {
         assert_eq!(bad["result"]["isError"], true);
         let unknown = handle_mcp(&store, &json!({ "jsonrpc": "2.0", "id": 6, "method": "resources/list" })).unwrap();
         assert_eq!(unknown["error"]["code"], -32601);
+    }
+
+    /// Runs a command line the way `openboard` does.
+    fn cmd(store: &Arc<ProjectStore>, line: &str) -> Result<Value, CoreError> {
+        match parse_command(&argv(line))? {
+            Command::Tool(tool, arguments) => call(store, tool, &arguments),
+            other => panic!("not a tool: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn sub_items_estimates_and_time_from_the_command() {
+        let store = store();
+        cmd(&store, "add|WEB|Launch").unwrap();
+        let child = cmd(&store, "add|WEB|Copy|--parent|WEB-1|--estimate|1h30m").unwrap();
+        assert_eq!((child["parent"].as_str(), child["estimate"].as_str()), (Some("WEB-1"), Some("1h 30m")));
+        let parent = cmd(&store, "show|WEB-1").unwrap();
+        assert_eq!(parent["subtasks"][0]["id"], "WEB-2");
+        assert!(cmd(&store, "edit|WEB-1|--parent|WEB-2").is_err(), "no loops");
+        let cleared = cmd(&store, "edit|WEB-2|--no-parent|--no-estimate").unwrap();
+        assert!(cleared.get("parent").is_none() && cleared.get("estimate").is_none());
+
+        cmd(&store, "time|start|WEB-2").unwrap();
+        assert_eq!(cmd(&store, "time|stop").unwrap()["running"], false);
+        assert!(cmd(&store, "time|stop").is_err());
+        cmd(&store, "time|log|WEB-2|45m|--date|2026-12-01|--note|review").unwrap();
+        let time = cmd(&store, "time|WEB-2").unwrap();
+        assert_eq!((time["total_minutes"].as_i64(), time["entries"].as_array().unwrap().len()), (Some(46), 2));
+        assert_eq!(cmd(&store, "show|WEB-2").unwrap()["time_spent"], "46m");
+        assert!(cmd(&store, "time|log|WEB-2|soon").is_err());
+        assert_eq!(cmd(&store, "op|status").unwrap()["linked_tasks"], 0);
     }
 }

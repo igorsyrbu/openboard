@@ -7,16 +7,17 @@ use crate::db;
 use crate::error::CoreError;
 use crate::model::{
     Cycle, DEFAULT_PROJECT_ICON, Lane, Module, PROJECT_COLORS, Pin, Project, TaskChange, TaskItem, TaskLabel,
-    normalized_key, normalized_theme_colors, required_text, suggested_key, validate_cycle_dates, validate_date,
+    TimeEntry, normalized_key, normalized_theme_colors, required_text, suggested_key, validate_cycle_dates,
+    validate_date,
 };
 
 const FORMAT: &str = "openboard";
 /// Version 2 added lanes, version 3 project keys, task numbers, labels, and five priorities,
-/// version 4 task types, cycles, and modules, version 5 project themes, version 6 sidebar pins, version 7 task history, version 8 archived tasks.
+/// version 4 task types, cycles, and modules, version 5 project themes, version 6 sidebar pins, version 7 task history, version 8 archived tasks, version 9 sub-items, estimates, and time entries.
 /// Older files still import:
 /// tasks land in lanes by status and get keys and numbers on the way in, and projects get the
 /// default theme.
-const VERSION: u32 = 8;
+const VERSION: u32 = 9;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 #[serde(rename_all = "lowercase")]
@@ -52,6 +53,8 @@ struct ExportFile {
     pins: Vec<Pin>,
     #[serde(default)]
     history: Vec<TaskChange>,
+    #[serde(default)]
+    time: Vec<TimeEntry>,
 }
 
 pub(crate) fn export(connection: &Connection) -> Result<String, CoreError> {
@@ -81,6 +84,11 @@ fn export_projects(connection: &Connection, only: Option<&str>) -> Result<String
             let tasks: HashSet<String> =
                 db::all_tasks(connection)?.into_iter().filter(|t| keep(&t.project_id)).map(|t| t.id).collect();
             db::task_changes(connection, None)?.into_iter().filter(|c| tasks.contains(&c.task_id)).collect()
+        },
+        time: {
+            let tasks: HashSet<String> =
+                db::all_tasks(connection)?.into_iter().filter(|t| keep(&t.project_id)).map(|t| t.id).collect();
+            db::time_entries(connection, None)?.into_iter().filter(|e| tasks.contains(&e.task_id)).collect()
         },
     };
     serde_json::to_string_pretty(&file).map_err(|error| CoreError::Storage { message: error.to_string() })
@@ -172,6 +180,19 @@ pub(crate) fn import(connection: &mut Connection, json: &str, mode: ImportMode) 
         let number = db::take_task_number(&transaction, &task.project_id)?;
         place_task(&transaction, task, number)?;
     }
+    // Parents last: a sub-item may come before its parent in the file. One outside the project is dropped.
+    for task in &file.tasks {
+        if let Some(parent_id) = &task.parent_id
+            && db::task(&transaction, parent_id).is_ok_and(|parent| parent.project_id == task.project_id)
+        {
+            transaction.execute("UPDATE task SET parent_id = ?2 WHERE id = ?1", [&task.id, parent_id])?;
+        }
+    }
+    for entry in &file.time {
+        if db::task(&transaction, &entry.task_id).is_ok() {
+            db::upsert_time_entry(&transaction, entry)?;
+        }
+    }
     // History of tasks in the file replaces what the store had for them.
     let with_history: HashSet<&str> = file.history.iter().map(|change| change.task_id.as_str()).collect();
     for task_id in &with_history {
@@ -214,7 +235,8 @@ fn place_task(connection: &Connection, task: &TaskItem, number: i64) -> Result<(
         task.cycle_id.clone().filter(|id| db::cycle(connection, id).is_ok_and(|c| in_project(&c.project_id)));
     let module_id =
         task.module_id.clone().filter(|id| db::module(connection, id).is_ok_and(|m| in_project(&m.project_id)));
-    let placed = TaskItem { lane_id: lane.id, number, cycle_id, module_id, ..task.clone() }.with_status(lane.status);
+    let placed = TaskItem { lane_id: lane.id, number, cycle_id, module_id, parent_id: None, ..task.clone() }
+        .with_status(lane.status);
     db::upsert_task(connection, &placed)?;
     let label_ids: Vec<String> = task
         .label_ids

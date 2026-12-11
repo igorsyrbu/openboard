@@ -8,11 +8,15 @@ mod assets;
 mod dialogs;
 mod icons;
 mod markdown;
+mod nextcloud;
+mod notify;
 mod pages;
 mod panel;
 mod pickers;
 mod sidebar;
+mod sync;
 mod ui;
+mod update;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -35,6 +39,7 @@ pub enum View {
     Items,
     Modules,
     Labels,
+    History,
     Archived,
 }
 
@@ -75,6 +80,8 @@ pub struct State {
     pub pid: String,
     pub view: View,
     pub list: bool,
+    /// Work items filtered to one week by due date: 0 is this one, -1 the last. None shows all.
+    pub week: Option<i32>,
     pub filter: Filter,
     pub lanes: Vec<Lane>,
     pub tasks: Vec<TaskItem>,
@@ -97,6 +104,8 @@ pub struct State {
     pub done_days: i64,
     /// The app icon chosen in Settings, like `columns-dark`.
     pub icon: String,
+    /// The day the due-date summary was last sent.
+    pub notified: String,
     /// The window is narrow (half a screen in a tiling layout): less sits side by side.
     pub compact: bool,
     pub version: i64,
@@ -128,6 +137,14 @@ pub struct App {
     last_css: RefCell<String>,
     pending: Cell<bool>,
     system: Option<gio::Settings>,
+    /// OpenProject sync, when set up (`openboard op setup`).
+    pub sync: Option<Arc<sync::Sync>>,
+    /// The sync line the sidebar last showed.
+    pub sync_shown: RefCell<String>,
+    /// A newer release, once the background check finds one.
+    pub update: Arc<std::sync::Mutex<Option<update::Update>>>,
+    /// The update the sidebar last showed (its version), so the tick redraws when one turns up.
+    pub update_shown: RefCell<String>,
 }
 
 pub type A = Rc<App>;
@@ -262,14 +279,29 @@ impl App {
         let s = self.st.borrow();
         let show: String = s.show.iter().map(|on| if *on { '1' } else { '0' }).collect();
         let text = format!(
-            "project={}\nlist={}\nappearance={}\naccent={}\nsidebar={}\nshow={show}\nbacklog={}\ndense={}\nsolid={}\ndone={}\nicon={}\n",
-            s.pid, s.list, s.appearance, s.accent, s.sidebar, s.backlog_column, s.dense, s.solid, s.done_days, s.icon
+            "project={}\nlist={}\nappearance={}\naccent={}\nsidebar={}\nshow={show}\nbacklog={}\ndense={}\nsolid={}\ndone={}\nicon={}\nnotified={}\n",
+            s.pid,
+            s.list,
+            s.appearance,
+            s.accent,
+            s.sidebar,
+            s.backlog_column,
+            s.dense,
+            s.solid,
+            s.done_days,
+            s.icon,
+            s.notified
         );
         let path = settings_path();
         if let Some(folder) = path.parent() {
             let _ = std::fs::create_dir_all(folder);
         }
         let _ = std::fs::write(path, text);
+    }
+
+    /// Whether the keyboard focus is in a text field.
+    pub fn typing(&self) -> bool {
+        gtk::prelude::GtkWindowExt::focus(&self.win).is_some_and(|w| w.is::<gtk::Text>() || w.is::<gtk::TextView>())
     }
 
     pub fn go(self: &Rc<Self>, view: View) {
@@ -445,6 +477,7 @@ fn load_settings(state: &mut State) {
             "solid" => state.solid = value == "true",
             "done" => state.done_days = value.parse().unwrap_or(30),
             "icon" => state.icon = value.into(),
+            "notified" => state.notified = value.into(),
             _ => {}
         }
     }
@@ -505,6 +538,7 @@ fn build(application: &gtk::Application) {
     let mut state = State::default();
     load_settings(&mut state);
     assets::ensure_icon(&state.icon);
+    let background_sync = sync::start(store_path.clone());
     let app = Rc::new(App {
         store,
         store_path,
@@ -520,6 +554,10 @@ fn build(application: &gtk::Application) {
         last_css: RefCell::default(),
         pending: Cell::new(false),
         system,
+        sync: background_sync,
+        sync_shown: RefCell::new(String::new()),
+        update: update::start(),
+        update_shown: RefCell::new(String::new()),
     });
 
     if let Some(system) = &app.system {
@@ -590,6 +628,15 @@ fn build(application: &gtk::Application) {
             ("bracketleft", true, false, false) => a.move_selected(-1),
             ("Return", true, false, false) => a.done_selected(),
             ("Escape", false, false, false) if a.st.borrow().selected.is_some() => a.select(None),
+            // A week-filtered Work items page moves a week at a time, unless the arrows are for a text field.
+            ("Left" | "Right", false, false, false)
+                if a.st.borrow().view == View::Items && a.st.borrow().week.is_some() && !a.typing() =>
+            {
+                if let Some(week) = a.st.borrow_mut().week.as_mut() {
+                    *week += if name == "Left" { -1 } else { 1 };
+                }
+                a.refresh();
+            }
             (digit, false, false, true) if matches!(digit, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9") => {
                 let index = digit.parse::<usize>().unwrap_or(1) - 1;
                 let pid = a.st.borrow().projects.get(index).map(|p| p.id.clone());
@@ -607,12 +654,39 @@ fn build(application: &gtk::Application) {
     // second while the window exists, and a backup check once an hour.
     let a = app.clone();
     let ticks = Cell::new(0u32);
+    let timer_told = RefCell::new(String::new());
     glib::timeout_add_seconds_local(1, move || {
         if a.store.data_version().unwrap_or(0) != a.st.borrow().version {
             a.refresh();
         }
+        if let Some(sync) = &a.sync
+            && *a.sync_shown.borrow() != sync.note()
+        {
+            a.refresh();
+        }
+        let offered = a.update.lock().unwrap_or_else(|p| p.into_inner()).as_ref().map(|u| u.version.clone());
+        if let Some(version) = offered
+            && *a.update_shown.borrow() != version
+        {
+            notify::send(
+                &a,
+                "update",
+                &format!("OpenBoard {version} is out"),
+                "Click Update in the sidebar to install it.",
+            );
+            a.refresh();
+        }
+        if let Some(sync) = &a.sync {
+            for (title, body) in sync.take_events() {
+                notify::send(&a, "openproject", &title, &body);
+            }
+        }
+        if ticks.get().is_multiple_of(60) {
+            notify::long_timer(&a, &timer_told);
+        }
         if ticks.replace(ticks.get() + 1).is_multiple_of(3600) {
             a.back_up_if_due();
+            notify::due_digest(&a);
         }
         glib::ControlFlow::Continue
     });

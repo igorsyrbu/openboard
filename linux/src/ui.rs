@@ -969,6 +969,20 @@ fn draw_icon(name: &str, cr: &cairo::Context) {
     }
 }
 
+/// What a history entry changed to: the new value, "x removed", or "x → y".
+pub fn change_text(change: &openboard_core::TaskChange) -> String {
+    match (change.old_value.is_empty(), change.new_value.is_empty()) {
+        (true, _) => change.new_value.clone(),
+        (false, true) => format!("{} removed", change.old_value),
+        (false, false) => format!("{} → {}", change.old_value, change.new_value),
+    }
+}
+
+/// Who a history entry is by: you here, someone on OpenProject, or what sync sent there.
+pub fn actor_text(change: &openboard_core::TaskChange) -> &str {
+    if change.actor.is_empty() { "You · OpenBoard" } else { &change.actor }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

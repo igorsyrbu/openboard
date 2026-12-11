@@ -71,6 +71,7 @@ pub fn build(app: &A) {
         (View::Items, "layers", "Work items"),
         (View::Modules, "cube", "Modules"),
         (View::Labels, "tag", "Labels"),
+        (View::History, "clock", "History"),
     ];
     // A module or label row below is the selected one when the filter is just that row.
     let shortcut = s.modules.iter().any(|m| s.filter == Filter::module(&m.id))
@@ -174,6 +175,60 @@ pub fn build(app: &A) {
         .child(&list)
         .build();
     bar.append(&scroller);
+
+    // A newer release: one click downloads it, checks it, swaps it in, and restarts.
+    let offered = app.update.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    if let Some(update) = offered {
+        app.update_shown.replace(update.version.clone());
+        let line = ui::hbox(6);
+        line.append(&ui::icon("forward"));
+        line.append(&ui::lbl(&format!("Update to {}", update.version), "small"));
+        let a = app.clone();
+        let b = ui::button(&line, "bare", "Download, install, and restart", move || {
+            let (a, update) = (a.clone(), update.clone());
+            gtk::glib::spawn_future_local(async move {
+                let done = gtk::gio::spawn_blocking(move || crate::update::install(&update)).await;
+                match done {
+                    Ok(Ok(exe)) => {
+                        if std::process::Command::new(&exe).spawn().is_ok()
+                            && let Some(application) = a.win.application()
+                        {
+                            application.quit();
+                        }
+                    }
+                    Ok(Err(error)) => crate::notify::send(&a, "update", "Update failed", &error),
+                    Err(_) => crate::notify::send(&a, "update", "Update failed", "The installer stopped."),
+                }
+            });
+        });
+        b.set_margin_start(6);
+        b.set_margin_end(6);
+        bar.append(&b);
+    }
+
+    // OpenProject: when it last synced; click to sync now. Problems show in the tooltip.
+    if let Some(sync) = &app.sync
+        && !sync.note().is_empty()
+    {
+        let note = sync.note();
+        app.sync_shown.replace(note.clone());
+        let line = ui::hbox(6);
+        line.append(&ui::icon("clock"));
+        let text = ui::lbl(if note.is_empty() { "OpenProject" } else { &note }, "dim small");
+        text.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        line.append(&text);
+        let detail = sync.detail();
+        let tip = if detail.is_empty() { "OpenProject · click to sync now".to_string() } else { detail };
+        let s = sync.clone();
+        let a = app.clone();
+        let b = ui::button(&line, "bare", &tip, move || {
+            s.request();
+            a.refresh();
+        });
+        b.set_margin_start(6);
+        b.set_margin_end(6);
+        bar.append(&b);
+    }
 
     // Settings, the projects, New Project.
     let bottom = ui::hbox(4);

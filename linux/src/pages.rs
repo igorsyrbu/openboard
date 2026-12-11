@@ -57,6 +57,7 @@ pub fn build(app: &A) {
             let bar = bar("tag", "Labels", s.labels.len(), vec![add.upcast()]);
             shell(&page, app, p, "tag", "Labels", Some(bar), labels(app, &s))
         }
+        (View::History, Some(p)) => shell(&page, app, p, "clock", "History", None, history(app, &s, p)),
         (View::Archived, Some(p)) => shell(&page, app, p, "archive", "Archived", None, archived(app, p)),
     }
     app.page.append(&page);
@@ -134,11 +135,16 @@ fn percent(done: usize, total: usize) -> String {
 /// The lane's work items that pass the filters; a Done lane also leaves out items finished before
 /// the Display menu's window.
 fn shown<'a>(s: &'a State, lane: &Lane) -> Vec<&'a TaskItem> {
+    let week = s.week.and_then(week_range);
     let cutoff = (lane.status == TaskStatus::Done && s.done_days > 0)
         .then(|| glib::real_time() / 1000 - s.done_days * 24 * 60 * 60 * 1000);
     s.tasks
         .iter()
         .filter(|t| t.lane_id == lane.id && s.filter.matches(t))
+        .filter(|t| {
+            week.as_ref()
+                .is_none_or(|(from, to)| t.due_date.as_deref().is_some_and(|d| d >= from.as_str() && d <= to.as_str()))
+        })
         .filter(|t| cutoff.is_none_or(|cutoff| t.completed_at.is_none_or(|at| at >= cutoff)))
         .collect()
 }
@@ -163,6 +169,14 @@ fn chips(s: &State, task: &TaskItem) -> Vec<(gtk::Box, i32)> {
         if let Some(module) = s.modules.iter().find(|m| s.show[4] && Some(&m.id) == task.module_id.as_ref()) {
             chips.push(ui::chip(Some(ui::glyph(Glyph::Icon("cube"), 12)), &module.name, ""));
         }
+    }
+    let children: Vec<&TaskItem> = s.tasks.iter().filter(|t| t.parent_id.as_ref() == Some(&task.id)).collect();
+    if !children.is_empty() {
+        let done = children.iter().filter(|t| t.status == TaskStatus::Done).count();
+        let (chip, width) =
+            ui::chip(Some(ui::glyph(Glyph::Icon("layers"), 12)), &format!("{done}/{}", children.len()), "");
+        chip.set_tooltip_text(Some("Sub-items done"));
+        chips.push((chip, width));
     }
     if let Some(due) = task.due_date.as_ref().filter(|_| s.show[2]) {
         let class = if is_overdue(task, &ui::today()) { "overdue" } else { "" };
@@ -346,7 +360,11 @@ fn column(app: &A, s: &State, key: &str, lane: &Lane) -> gtk::Box {
     entry.connect_activate(move |entry| {
         let title = entry.text().to_string();
         if !title.trim().is_empty() {
-            a.act(a.store.create_task(lane_id.clone(), title, top.get()));
+            let due = week_due(&a.st.borrow());
+            let made = a.act(a.store.create_task(lane_id.clone(), title, top.get()));
+            if let (Some(task), Some(due)) = (made, due) {
+                a.act(a.store.update_task(TaskItem { due_date: Some(due), ..task }));
+            }
         }
     });
     let focus = gtk::EventControllerFocus::new();
@@ -548,6 +566,7 @@ fn items_bar(app: &A, s: &State) -> gtk::Box {
         row.append(&ui::glyph(Glyph::Icon("close"), 12));
         trailing.push(ui::button(&row, "pill on", "Show every work item", move || a.go(View::Items)).upcast());
     }
+    week_pills(app, s, &mut trailing);
     for (list, icon, title) in [(false, "kanban", "Kanban"), (true, "list", "List")] {
         let a = app.clone();
         let row = ui::hbox(6);
@@ -952,4 +971,115 @@ fn archived(app: &A, project: &Project) -> gtk::Widget {
         body.append(&row);
     }
     scrolled(app, "archived", &body)
+}
+
+/// Every change to the project's work items, newest first, a heading per day. A row opens its item.
+fn history(app: &A, s: &State, project: &Project) -> gtk::Widget {
+    let body = padded();
+    let changes = app.store.project_history(project.id.clone(), 500).unwrap_or_default();
+    if changes.is_empty() {
+        body.append(&ui::lbl("Nothing has changed yet.", "dim"));
+    }
+    let archived = app.store.archived_tasks(project.id.clone()).unwrap_or_default();
+    let titles: std::collections::HashMap<&str, &TaskItem> =
+        s.tasks.iter().chain(archived.iter()).map(|t| (t.id.as_str(), t)).collect();
+    let mut shown_day = String::new();
+    for change in &changes {
+        let when = glib::DateTime::from_unix_local(change.at / 1000).ok();
+        let fmt = |f: &str| when.as_ref().and_then(|w| w.format(f).ok()).map(|t| t.to_string()).unwrap_or_default();
+        let day = fmt("%A, %-d %B %Y");
+        if day != shown_day {
+            body.append(&ui::lbl(&day, "section"));
+            shown_day = day;
+        }
+        let row = ui::hbox(10);
+        row.add_css_class("ob-lrow");
+        row.append(&ui::lbl(&fmt("%H:%M"), "dim small"));
+        let who = ui::lbl(ui::actor_text(change), "small");
+        who.set_width_chars(24);
+        who.set_xalign(0.0);
+        who.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        row.append(&who);
+        let task = titles.get(change.task_id.as_str());
+        let id = ui::lbl(&task.map(|t| task_id(&project.key, t)).unwrap_or_default(), "dim");
+        id.set_width_chars(8);
+        row.append(&id);
+        let title = ui::lbl(task.map(|t| t.title.as_str()).unwrap_or("(deleted)"), "");
+        title.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        title.set_max_width_chars(40);
+        row.append(&title);
+        row.append(&ui::lbl(&change.field, "strong small"));
+        let text = ui::lbl(&ui::change_text(change).replace('\n', " "), "dim");
+        text.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        text.set_hexpand(true);
+        text.set_xalign(0.0);
+        row.append(&text);
+        let open = task.filter(|t| t.archived_at.is_none()).map(|t| t.id.clone());
+        let a = app.clone();
+        let button = ui::button(&row, "bare", "", move || {
+            if let Some(id) = &open {
+                a.st.borrow_mut().view = View::Items;
+                a.select(Some(id.clone()));
+            }
+        });
+        body.append(&button);
+    }
+    scrolled(app, "history", &body)
+}
+
+/// Monday of the week `offset` weeks from this one.
+fn monday(offset: i32) -> Option<glib::DateTime> {
+    let now = glib::DateTime::now_local().ok()?;
+    now.add_days(1 - now.day_of_week() + 7 * offset).ok()
+}
+
+fn day_key(day: &glib::DateTime) -> String {
+    day.format("%Y-%m-%d").map(|t| t.to_string()).unwrap_or_default()
+}
+
+/// The first and last day (YYYY-MM-DD) of the week the Work items page is filtered to.
+fn week_range(week: i32) -> Option<(String, String)> {
+    let start = monday(week)?;
+    Some((day_key(&start), day_key(&start.add_days(6).ok()?)))
+}
+
+/// The due date a new item gets while a week is shown: today in this week, else that Monday.
+pub fn week_due(s: &State) -> Option<String> {
+    let week = s.week?;
+    if week == 0 { Some(ui::today()) } else { week_range(week).map(|(monday, _)| monday) }
+}
+
+/// "Dec 7 – 13" for the week filter's pill.
+fn week_label(week: i32) -> String {
+    let (Some(start), Some(end)) = (monday(week), monday(week).and_then(|m| m.add_days(6).ok())) else {
+        return String::new();
+    };
+    let fmt = |d: &glib::DateTime, f: &str| d.format(f).map(|t| t.to_string()).unwrap_or_default();
+    let end = if start.month() == end.month() { fmt(&end, "%-d") } else { fmt(&end, "%b %-d") };
+    format!("{} – {end}", fmt(&start, "%b %-d"))
+}
+
+/// Off: one "Week" pill. On: ‹ Dec 7 – 13 › and a pill to show every week again. ← → move it too.
+fn week_pills(app: &A, s: &State, trailing: &mut Vec<gtk::Widget>) {
+    let set = |week: Option<i32>| {
+        let a = app.clone();
+        move || {
+            a.st.borrow_mut().week = week;
+            a.refresh();
+        }
+    };
+    let Some(week) = s.week else {
+        let row = ui::hbox(6);
+        row.append(&ui::icon("calendar"));
+        if !s.compact {
+            row.append(&ui::lbl("Week", ""));
+        }
+        trailing.push(ui::button(&row, "pill", "Only items due this week", set(Some(0))).upcast());
+        return;
+    };
+    trailing.push(ui::button(&ui::lbl("‹", ""), "pill", "Last week (←)", set(Some(week - 1))).upcast());
+    let tip = if week == 0 { "This week" } else { "Back to this week" };
+    trailing.push(ui::button(&ui::lbl(&week_label(week), ""), "pill on", tip, set(Some(0))).upcast());
+    trailing.push(ui::button(&ui::lbl("›", ""), "pill", "Next week (→)", set(Some(week + 1))).upcast());
+    trailing.push(ui::button(&ui::glyph(Glyph::Icon("close"), 12), "pill", "Every week", set(None)).upcast());
 }

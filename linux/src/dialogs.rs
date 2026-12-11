@@ -156,6 +156,9 @@ pub fn new_task(app: &A, lane: Option<String>) {
     let module_menu = gtk::DropDown::from_strings(&module_names);
     body.append(&field("Module", &module_menu));
     let due = gtk::Entry::new();
+    if let Some(day) = crate::pages::week_due(&app.st.borrow()) {
+        due.set_text(&day);
+    }
     due.set_placeholder_text(Some("YYYY-MM-DD"));
     body.append(&field("Due date", &due));
 
@@ -399,7 +402,35 @@ pub fn project_items(app: &A, project: &Project) -> Vec<Item> {
 }
 
 pub fn settings(app: &A) {
-    let (window, body) = modal(app, "Settings", 440);
+    let (window, outer) = modal(app, "Settings", 480);
+    // Three tabs: General, API (where OpenBoard syncs to), and Nextcloud (where files are linked from).
+    let body = ui::vbox(10);
+    let api = ui::vbox(10);
+    api.set_visible(false);
+    let cloud = ui::vbox(10);
+    cloud.set_visible(false);
+    let tabs = ui::hbox(6);
+    let buttons: Rc<RefCell<Vec<gtk::Button>>> = Rc::default();
+    for (index, name) in ["General", "API", "Nextcloud"].into_iter().enumerate() {
+        let (general, api, cloud, all) = (body.clone(), api.clone(), cloud.clone(), buttons.clone());
+        let tab = ui::text_button(name, if index == 0 { "pill on" } else { "pill" }, move || {
+            general.set_visible(index == 0);
+            api.set_visible(index == 1);
+            cloud.set_visible(index == 2);
+            for (i, b) in all.borrow().iter().enumerate() {
+                if i == index { b.add_css_class("ob-on") } else { b.remove_css_class("ob-on") }
+            }
+        });
+        tab.set_hexpand(true);
+        tabs.append(&tab);
+        buttons.borrow_mut().push(tab);
+    }
+    outer.append(&tabs);
+    outer.append(&body);
+    outer.append(&api);
+    outer.append(&cloud);
+    api_tab(app, &api);
+    nextcloud_tab(app, &cloud);
     let (appearance, accent) = {
         let s = app.st.borrow();
         (s.appearance, s.accent.clone())
@@ -690,4 +721,371 @@ pub fn palette(app: &A) {
     });
     window.add_controller(keys);
     window.present();
+}
+
+/// Settings › API: which OpenProject server to sync with, the token, the sync label, and which
+/// local project goes with which OpenProject project. All of it lives in the user's config
+/// folder (`openproject.json`, the token in its own file, mode 600), never in the data or exports.
+fn api_tab(app: &A, page: &gtk::Box) {
+    use openboard_core::openproject::Settings;
+    use openboard_core::openproject_http;
+
+    let saved = Settings::load().unwrap_or_default();
+    page.append(&ui::wrapped(
+        "OpenProject. OpenBoard takes in the open work packages assigned to you, and sends out the \
+         tasks you give the sync label in a linked project. Title, notes, status, priority, type, \
+         due date, estimate, parent, and logged time then sync both ways.",
+        "dim small",
+        60,
+    ));
+
+    let url = gtk::Entry::new();
+    url.set_text(&saved.url);
+    url.set_placeholder_text(Some("https://openproject.example.com"));
+    page.append(&field("Server", &url));
+
+    let token = gtk::PasswordEntry::new();
+    token.set_show_peek_icon(true);
+    let has_token = saved.token().is_ok();
+    token.set_placeholder_text(Some(if has_token { "Saved · paste to replace" } else { "Paste an API token" }));
+    page.append(&field("Token", &token));
+    page.append(&ui::wrapped(
+        "Make one under My account › Access tokens › API. It is kept beside the settings, readable only by you.",
+        "dim small",
+        60,
+    ));
+
+    let label = gtk::Entry::new();
+    label.set_text(if saved.label.is_empty() { "OpenProject" } else { &saved.label });
+    page.append(&field("Sync label", &label));
+
+    let lan = gtk::Entry::new();
+    lan.set_text(&saved.lan_address);
+    lan.set_placeholder_text(Some("Optional, like 10.0.0.20"));
+    page.append(&field("Office address", &lan));
+    page.append(&ui::wrapped(
+        "The server's IP on the office network, used when its name doesn't resolve (a VPN off).",
+        "dim small",
+        60,
+    ));
+
+    let status =
+        ui::wrapped(if saved.url.is_empty() { "Not set up." } else { "Saved. Test to sign in." }, "dim small", 60);
+    let actions = ui::hbox(8);
+    let (a, status_line, fields) =
+        (app.clone(), status.clone(), (url.clone(), token.clone(), label.clone(), lan.clone()));
+    actions.append(&ui::text_button("Save and test", "pill", move || {
+        let mut settings = Settings::load().unwrap_or_default();
+        settings.url = fields.0.text().trim().trim_end_matches('/').to_string();
+        settings.label = fields.2.text().trim().to_string();
+        if settings.label.is_empty() {
+            settings.label = "OpenProject".into();
+        }
+        settings.lan_address = fields.3.text().trim().to_string();
+        let pasted = fields.1.text().trim().to_string();
+        let written = if pasted.is_empty() { Ok(()) } else { settings.save_token(&pasted) };
+        if settings.token_file.is_empty() {
+            settings.token_file = Settings::default_token_file().to_string_lossy().into_owned();
+        }
+        if let Err(error) = written.and_then(|_| settings.save()) {
+            status_line.set_text(&error.to_string());
+            return;
+        }
+        fields.1.set_text("");
+        status_line.set_text("Signing in…");
+        let (a, status_line) = (a.clone(), status_line.clone());
+        glib::spawn_future_local(async move {
+            let checked = gio::spawn_blocking(move || openproject_http::check(&settings)).await;
+            match checked {
+                Ok(Ok(name)) => {
+                    status_line.set_text(&format!("Signed in as {name}. Syncing now."));
+                    if let Some(sync) = &a.sync {
+                        sync.request();
+                    }
+                    a.refresh();
+                }
+                Ok(Err(error)) => status_line.set_text(&error.to_string()),
+                Err(_) => status_line.set_text("The check stopped unexpectedly."),
+            }
+        });
+    }));
+    let a = app.clone();
+    actions.append(&ui::text_button("Sync now", "pill", move || {
+        if let Some(sync) = &a.sync {
+            sync.request();
+        }
+        a.refresh();
+    }));
+    page.append(&actions);
+    page.append(&status);
+
+    let title = ui::lbl("Linked projects", "strong");
+    title.set_margin_top(8);
+    page.append(&title);
+    page.append(&ui::wrapped(
+        "Work packages assigned to you get a project here on their own. Link one of yours to send its labeled tasks.",
+        "dim small",
+        60,
+    ));
+    let list = ui::vbox(6);
+    page.append(&list);
+    fill_links(app, &list, &status);
+}
+
+/// One row per project: its OpenProject link, or a field to make one.
+fn fill_links(app: &A, list: &gtk::Box, status: &gtk::Label) {
+    use openboard_core::openproject::{linked_projects, unlink_project};
+    use openboard_core::openproject_http;
+
+    ui::clear(list);
+    let linked = linked_projects(&app.store).unwrap_or_default();
+    for project in app.store.projects(false).unwrap_or_default() {
+        let row = ui::hbox(8);
+        let name = ui::lbl(&format!("{}  {}", project.key, project.name), "");
+        name.set_hexpand(true);
+        name.set_halign(gtk::Align::Start);
+        name.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        row.append(&name);
+        match linked.get(&project.id) {
+            Some(remote) => {
+                row.append(&ui::lbl(&format!("OpenProject #{remote}"), "dim small"));
+                let (a, l, s, pid) = (app.clone(), list.clone(), status.clone(), project.id.clone());
+                row.append(&ui::text_button("Unlink", "pill", move || {
+                    if let Err(error) = unlink_project(&a.store, &pid) {
+                        s.set_text(&error.to_string());
+                    }
+                    fill_links(&a, &l, &s);
+                }));
+            }
+            None => {
+                let target = gtk::Entry::new();
+                target.set_placeholder_text(Some("identifier or id"));
+                target.set_width_chars(14);
+                target.set_max_width_chars(14);
+                row.append(&target);
+                let (a, l, s, pid) = (app.clone(), list.clone(), status.clone(), project.id.clone());
+                row.append(&ui::text_button("Link", "pill", move || {
+                    let wanted = target.text().trim().to_string();
+                    if wanted.is_empty() {
+                        return;
+                    }
+                    s.set_text("Linking…");
+                    let (a, l, s, pid, store) = (a.clone(), l.clone(), s.clone(), pid.clone(), a.store.clone());
+                    glib::spawn_future_local(async move {
+                        let done = gio::spawn_blocking(move || openproject_http::link(&store, &pid, &wanted)).await;
+                        match done {
+                            Ok(Ok(name)) => s.set_text(&format!("Linked to {name}.")),
+                            Ok(Err(error)) => s.set_text(&error.to_string()),
+                            Err(_) => s.set_text("Linking stopped unexpectedly."),
+                        }
+                        fill_links(&a, &l, &s);
+                        a.refresh();
+                    });
+                }));
+            }
+        }
+        list.append(&row);
+    }
+}
+
+/// Opens a web address in the browser.
+pub fn open_url(app: &A, url: &str) {
+    gtk::UriLauncher::new(url).launch(Some(&app.win), gio::Cancellable::NONE, |_| {});
+}
+
+/// Nextcloud: connect through the browser, where each person approves with their own account.
+fn nextcloud_tab(app: &A, page: &gtk::Box) {
+    use crate::nextcloud::{self, Account};
+    let saved = Account::load();
+    let url = gtk::Entry::new();
+    url.set_text(&saved.url);
+    url.set_placeholder_text(Some("https://cloud.example.com"));
+    page.append(&field("Server", &url));
+    let lan = gtk::Entry::new();
+    lan.set_text(&saved.lan_address);
+    lan.set_placeholder_text(Some("Optional, like 10.0.0.50"));
+    page.append(&field("Office address", &lan));
+    page.append(&ui::wrapped(
+        "Connect opens Nextcloud in the browser: sign in and grant access. That gives this computer its own app \
+         password, kept beside the settings and readable only by you; you see only the files your account can. \
+         Cards then link files with Add file, and nothing is copied here.",
+        "dim small",
+        60,
+    ));
+    let status = ui::wrapped(
+        &if saved.connected() { format!("Connected as {}.", saved.user) } else { "Not connected.".into() },
+        "dim small",
+        60,
+    );
+    let actions = ui::hbox(8);
+    let (a, line, fields) = (app.clone(), status.clone(), (url.clone(), lan.clone()));
+    actions.append(&ui::text_button("Connect", "pill", move || {
+        let mut account = Account::load();
+        account.url = fields.0.text().trim().trim_end_matches('/').to_string();
+        account.lan_address = fields.1.text().trim().to_string();
+        connect(&a, account, line.clone(), Rc::new(|| {}));
+    }));
+    let line = status.clone();
+    actions.append(&ui::text_button("Disconnect", "pill", move || {
+        let line = line.clone();
+        glib::spawn_future_local(async move {
+            let done = gio::spawn_blocking(|| nextcloud::disconnect(&mut Account::load())).await;
+            line.set_text(match done {
+                Ok(Ok(())) => "Disconnected. The app password is revoked.",
+                Ok(Err(_)) | Err(_) => "Disconnected here; revoke it under Security in Nextcloud too.",
+            });
+        });
+    }));
+    page.append(&actions);
+    page.append(&status);
+}
+
+/// Signs in through the browser and reports on `line`; `then` runs once connected.
+fn connect(app: &A, mut account: crate::nextcloud::Account, line: gtk::Label, then: Rc<dyn Fn()>) {
+    use crate::nextcloud;
+    let a = app.clone();
+    line.set_text("Opening Nextcloud…");
+    glib::spawn_future_local(async move {
+        let (url, lan) = (account.url.clone(), account.lan_address.clone());
+        let pending = match gio::spawn_blocking(move || nextcloud::begin(&url, &lan)).await {
+            Ok(Ok(pending)) => pending,
+            Ok(Err(error)) => return line.set_text(&error),
+            Err(_) => return line.set_text("Connecting stopped unexpectedly."),
+        };
+        open_url(&a, &pending.login);
+        line.set_text("Sign in and grant access in the browser; this finishes on its own.");
+        let done = gio::spawn_blocking(move || nextcloud::finish(&pending, &mut account).map(|_| account)).await;
+        match done {
+            Ok(Ok(account)) => {
+                line.set_text(&format!("Connected as {}.", account.user));
+                then();
+            }
+            Ok(Err(error)) => line.set_text(&error),
+            Err(_) => line.set_text("Connecting stopped unexpectedly."),
+        }
+    });
+}
+
+/// Browse your Nextcloud files; `chosen` gets the picked file or folder and its link.
+pub fn pick_file(app: &A, chosen: impl Fn(String, String) + 'static) {
+    use crate::nextcloud::{self, Account};
+    let (window, body) = modal(app, "Add file", 520);
+    let place = ui::lbl("", "dim small");
+    place.set_xalign(0.0);
+    body.append(&place);
+    let rows = ui::vbox(2);
+    let list = rows.clone();
+    let scroller = gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .min_content_height(380)
+        .child(&rows)
+        .build();
+    body.append(&scroller);
+    window.present();
+
+    type Open = Rc<RefCell<Option<Rc<dyn Fn(String)>>>>;
+    let open: Open = Rc::default();
+    let chosen: Rc<dyn Fn(String, String)> = Rc::new(chosen);
+    let (handle, weak) = (open.clone(), window.downgrade());
+    *open.borrow_mut() = Some(Rc::new(move |folder: String| {
+        place.set_text(&format!("Files / {}", folder.trim_end_matches('/')));
+        while let Some(child) = rows.first_child() {
+            rows.remove(&child);
+        }
+        rows.append(&ui::lbl("Loading…", "dim"));
+        let (rows, handle, chosen, weak) = (rows.clone(), handle.clone(), chosen.clone(), weak.clone());
+        glib::spawn_future_local(async move {
+            let account = Account::load();
+            let (who, path) = (account.clone(), folder.clone());
+            let listed =
+                gio::spawn_blocking(move || nextcloud::list(&who, &path)).await.unwrap_or(Err("Stopped.".into()));
+            while let Some(child) = rows.first_child() {
+                rows.remove(&child);
+            }
+            let entries = match listed {
+                Ok(entries) => entries,
+                Err(error) => return rows.append(&ui::wrapped(&error, "dim", 60)),
+            };
+            let go = |target: String| {
+                let handle = handle.clone();
+                move || {
+                    if let Some(open) = handle.borrow().clone() {
+                        open(target.clone());
+                    }
+                }
+            };
+            if !folder.is_empty() {
+                let parent =
+                    folder.trim_end_matches('/').rsplit_once('/').map(|(p, _)| format!("{p}/")).unwrap_or_default();
+                rows.append(&ui::button(&ui::lbl("‹ Up", ""), "bare", "", go(parent)));
+            }
+            if entries.is_empty() {
+                rows.append(&ui::lbl("Empty folder.", "dim"));
+            }
+            for entry in entries {
+                let row = ui::hbox(8);
+                let name = ui::lbl(&format!("{}{}", if entry.folder { "▸ " } else { "" }, entry.name), "");
+                name.set_hexpand(true);
+                name.set_xalign(0.0);
+                name.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+                let pick = {
+                    let (chosen, weak, link, title) =
+                        (chosen.clone(), weak.clone(), account.link(&entry), entry.name.clone());
+                    move || {
+                        chosen(title.clone(), link.clone());
+                        if let Some(window) = weak.upgrade() {
+                            window.close();
+                        }
+                    }
+                };
+                if entry.folder {
+                    let opener = ui::button(&name, "bare", "Open folder", go(entry.path.clone()));
+                    opener.set_hexpand(true);
+                    row.append(&opener);
+                    row.append(&ui::text_button("Link", "pill", pick));
+                } else {
+                    let file = ui::button(&name, "bare", "Link this file", pick);
+                    file.set_hexpand(true);
+                    row.append(&file);
+                }
+                rows.append(&row);
+            }
+        });
+    }));
+    // The folder loader holds itself; let it go with the window.
+    let held = open.clone();
+    window.connect_close_request(move |_| {
+        held.borrow_mut().take();
+        glib::Propagation::Proceed
+    });
+    // Not connected yet: connect right here, then show the files.
+    let account = Account::load();
+    if !account.connected() {
+        let note = ui::wrapped(
+            if account.url.is_empty() {
+                "Set the Nextcloud server in Settings › Nextcloud first."
+            } else {
+                "Connect opens Nextcloud in the browser: sign in and grant access, and your files show here."
+            },
+            "dim",
+            60,
+        );
+        list.append(&note);
+        if !account.url.is_empty() {
+            let (a, line, open) = (app.clone(), note.clone(), open.clone());
+            list.append(&ui::text_button("Connect", "pill", move || {
+                let open = open.clone();
+                let then: Rc<dyn Fn()> = Rc::new(move || {
+                    if let Some(open) = open.borrow().clone() {
+                        open(String::new());
+                    }
+                });
+                connect(&a, Account::load(), line.clone(), then);
+            }));
+        }
+        return;
+    }
+    if let Some(open) = open.borrow().clone() {
+        open(String::new());
+    }
 }
