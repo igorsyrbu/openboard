@@ -58,6 +58,8 @@ public sealed class MainWindow : Window
         Content = new Border { Width = 6000, Height = 6000, Background = Ui.Transparent },
     };
     private bool resettingProjectScroll;
+    private string? menuSignature;
+    private string? shortcutsSignature;
     private readonly ResizeGrip sidebarGrip = new();
     private readonly DispatcherTimer poll = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly DispatcherTimer backups = new() { Interval = TimeSpan.FromHours(1) };
@@ -254,7 +256,7 @@ public sealed class MainWindow : Window
         Root.Children.Add(body);
         Grid.SetRowSpan(Overlay, 2);
         Root.Children.Add(Overlay);
-        Commands.RegisterShortcuts(Root, this);
+        SyncShortcuts();
         Root.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler((_, _) => UpdateProjectScrollSurface(ShiftIsDown())), true);
         Root.AddHandler(UIElement.KeyUpEvent, new KeyEventHandler((_, _) => UpdateProjectScrollSurface(ShiftIsDown())), true);
         Root.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler((_, e) =>
@@ -367,7 +369,36 @@ public sealed class MainWindow : Window
     {
         if (renderQueued) return;
         renderQueued = true;
-        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, RenderNow);
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, RenderNow);
+    }
+
+    private void SyncShortcuts()
+    {
+        var sig = string.Join('|', Model.Projects.Take(9).Select(p => p.Key));
+        if (sig == shortcutsSignature) return;
+        shortcutsSignature = sig;
+        Commands.RegisterShortcuts(Root, this);
+    }
+
+    private void SyncMenuBar()
+    {
+        if (projectView.IsFilterOpen) return;
+        var task = Model.SelectedTask;
+        var sig = string.Concat(
+            string.Join('|', Model.Projects.Take(9).Select(p => p.Key + ":" + p.Name)),
+            "|", Model.SpaceProject is not null,
+            "|", Model.SelectedProject is not null,
+            "|", task is not null,
+            "|", task?.Status,
+            "|", task is not null && Model.CanMoveTask(task, 1),
+            "|", task is not null && Model.CanMoveTask(task, -1),
+            "|", Model.ShowsPageFrame,
+            "|", Model.IsSidebarVisible,
+            "|", Ui.IsDark,
+            "|", Ui.OverlayTint);
+        if (sig == menuSignature) return;
+        menuSignature = sig;
+        Commands.Fill(menuBar, this);
     }
 
     public void RenderNow()
@@ -375,11 +406,8 @@ public sealed class MainWindow : Window
         renderQueued = false;
         if (Model.OpenPresentation is not null) projectView.DismissFilters();
         Ui.OverlayTint = Settings.Bool(SettingKey.TintedOverlays) ? Backdrop.CurrentTheme().Base : null;
-        if (!projectView.IsFilterOpen)
-        {
-            Commands.Fill(menuBar, this);
-            Commands.RegisterShortcuts(Root, this);
-        }
+        SyncMenuBar();
+        SyncShortcuts();
         var showsFrame = Settings.Bool(SettingKey.PageFrame)
             && !(AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen
                  && Settings.Choice(SettingKey.PageFrameInFullScreen, FullScreenFrame.Keep) == FullScreenFrame.Hide);
@@ -408,15 +436,20 @@ public sealed class MainWindow : Window
         if (projectId != shownProjectId)
         {
             shownProjectId = projectId;
-            Motion.Reveal(pageHost, x: Sidebar.Pager.Direction * 16, y: 0, milliseconds: 210);
+            Motion.Nudge(pageHost, x: Sidebar.Pager.Direction * 8);
         }
-        inspectorColumn.Width = new GridLength(Model.ShowsInspector ? 330 : 0);
-        taskPanel.Render();
-        if (Model.ShowsInspector && !shownInspector) Motion.Reveal(taskPanel.Element, x: 18, y: 0);
-        shownInspector = Model.ShowsInspector;
+        SyncInspector();
         presenter.Sync();
         palette.Sync();
         UpdateProjectScrollSurface(ShiftIsDown());
+    }
+
+    private void SyncInspector()
+    {
+        inspectorColumn.Width = new GridLength(Model.ShowsInspector ? 330 : 0);
+        taskPanel.Render();
+        if (Model.ShowsInspector && !shownInspector) Motion.Nudge(taskPanel.Element, x: 10);
+        shownInspector = Model.ShowsInspector;
     }
 
     private void UpdateSidebarLayout()
@@ -435,7 +468,7 @@ public sealed class MainWindow : Window
         isPeeking = false;
         peekWidth = 0;
         var target = open ? width : 0;
-        sidebarMotion.Start(240, progress =>
+        sidebarMotion.Start(150, progress =>
         {
             LayoutSidebar(from + (target - from) * progress, width);
             if (Settings.Choice(SettingKey.ThemeTint, ThemeTint.Window) == ThemeTint.Sidebar) Backdrop.Render();
@@ -475,7 +508,21 @@ public sealed class MainWindow : Window
                 return;
             case nameof(AppModel.IsSidebarVisible):
                 UpdateSidebarLayout();
-                if (!projectView.IsFilterOpen) Commands.Fill(menuBar, this);
+                SyncMenuBar();
+                return;
+            case nameof(AppModel.SelectedTaskId):
+                if (!renderQueued && projectView.TryUpdateSelection(Model.SelectedTaskId))
+                {
+                    SyncInspector();
+                    SyncMenuBar();
+                    if (Model.SelectedProject is { } current && Model.PinsFor(current.Id).Any(pin => pin.Kind == PinKind.Task))
+                        Sidebar.RenderPagesOnly();
+                    return;
+                }
+                Invalidate();
+                return;
+            case nameof(AppModel.SelectedTask):
+            case nameof(AppModel.ShowsInspector):
                 return;
             case nameof(AppModel.PreviewTheme):
                 Backdrop.Render();
@@ -556,7 +603,7 @@ public sealed class MainWindow : Window
         var from = peekWidth;
         var width = SidebarWidth;
         var target = show ? width : 0;
-        sidebarMotion.Start(190, progress =>
+        sidebarMotion.Start(120, progress =>
         {
             peekWidth = from + (target - from) * progress;
             LayoutSidebar(0, width);

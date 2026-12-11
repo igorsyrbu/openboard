@@ -127,7 +127,10 @@ public static class Parts
         return track;
     }
 
-    public static MenuFlyout ProjectMenu(MainWindow shell, Project project)
+    public static MenuFlyout ProjectMenu(MainWindow shell, Project project) =>
+        Ui.LazyMenu(() => BuildProjectMenu(shell, project));
+
+    private static MenuFlyout BuildProjectMenu(MainWindow shell, Project project)
     {
         var model = shell.Model;
         return Ui.Menu(
@@ -146,7 +149,10 @@ public static class Parts
             Ui.Item("Delete…", () => model.ProjectPendingDeletion = project, "", "project-menu-delete"));
     }
 
-    public static MenuFlyout TaskMenu(MainWindow shell, TaskItem task)
+    public static MenuFlyout TaskMenu(MainWindow shell, TaskItem task) =>
+        Ui.LazyMenu(() => BuildTaskMenu(shell, task));
+
+    private static MenuFlyout BuildTaskMenu(MainWindow shell, TaskItem task)
     {
         var model = shell.Model;
         var lanes = model.LanesFor(task.ProjectId);
@@ -185,7 +191,10 @@ public static class Parts
             Ui.Item("Delete Task…", () => model.RequestDelete(task), "", "task-menu-delete"));
     }
 
-    public static MenuFlyout ModuleMenu(MainWindow shell, Module module)
+    public static MenuFlyout ModuleMenu(MainWindow shell, Module module) =>
+        Ui.LazyMenu(() => BuildModuleMenu(shell, module));
+
+    private static MenuFlyout BuildModuleMenu(MainWindow shell, Module module)
     {
         var model = shell.Model;
         var pinned = model.IsPinned(PinKind.Module, module.Id, module.ProjectId);
