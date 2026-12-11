@@ -7,7 +7,7 @@ use crate::db;
 use crate::error::CoreError;
 use crate::model::{
     AgentSession, Cycle, DEFAULT_PROJECT_ICON, ItemLink, Lane, LinkKind, Module, PROJECT_COLORS, Pin, Project,
-    TaskChange, TaskItem, TaskLabel, TaskStatus, normalize_agent, normalized_key, normalized_theme_colors,
+    TaskChange, TaskItem, TaskLabel, TaskStatus, TimeEntry, normalize_agent, normalized_key, normalized_theme_colors,
     required_text, suggested_key, validate_cycle_dates, validate_date,
 };
 
@@ -15,11 +15,11 @@ const FORMAT: &str = "openboard";
 /// Version 2 added lanes, version 3 project keys, task numbers, labels, and five priorities,
 /// version 4 task types, cycles, and modules, version 5 project themes, version 6 sidebar pins, version 7 task history, version 8 archived tasks,
 /// version 9 the agent that holds a task, version 10 work item links, version 11 parent/child tasks,
-/// version 12 history actor, version 13 linked Git commits.
+/// version 12 logged time, version 13 history actor, version 14 linked Git commits.
 /// Older files still import:
 /// tasks land in lanes by status and get keys and numbers on the way in, and projects get the
 /// default theme.
-const VERSION: u32 = 13;
+const VERSION: u32 = 14;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 #[serde(rename_all = "lowercase")]
@@ -57,6 +57,8 @@ struct ExportFile {
     history: Vec<TaskChange>,
     #[serde(default)]
     links: Vec<ItemLink>,
+    #[serde(default)]
+    time_entries: Vec<TimeEntry>,
 }
 
 pub(crate) fn export(connection: &Connection) -> Result<String, CoreError> {
@@ -85,6 +87,10 @@ fn export_projects(connection: &Connection, only: Option<&str>) -> Result<String
                 && l.target_item.as_deref().is_none_or(|t| exported_task_ids.contains(t))
         })
         .collect();
+    let time_entries = db::all_time_entries(connection)?
+        .into_iter()
+        .filter(|e| exported_task_ids.contains(e.task_id.as_str()))
+        .collect();
     let file = ExportFile {
         format: FORMAT.into(),
         version: VERSION,
@@ -102,6 +108,7 @@ fn export_projects(connection: &Connection, only: Option<&str>) -> Result<String
         pins: db::pins(connection, only)?,
         history,
         links,
+        time_entries,
     };
     serde_json::to_string_pretty(&file).map_err(|error| CoreError::Storage { message: error.to_string() })
 }
@@ -114,7 +121,7 @@ pub(crate) fn import(connection: &mut Connection, json: &str, mode: ImportMode) 
     let transaction = connection.transaction()?;
     if mode == ImportMode::Replace {
         transaction.execute_batch(
-            "DELETE FROM item_link; DELETE FROM task_change; DELETE FROM pin; DELETE FROM task; DELETE FROM label; \
+            "DELETE FROM task_time_entry; DELETE FROM item_link; DELETE FROM task_change; DELETE FROM pin; DELETE FROM task; DELETE FROM label; \
              DELETE FROM cycle; DELETE FROM module; DELETE FROM lane; DELETE FROM project;",
         )?;
     }
@@ -213,6 +220,12 @@ pub(crate) fn import(connection: &mut Connection, json: &str, mode: ImportMode) 
             let mut saved = db::task(&transaction, &task.id)?;
             saved.parent_id = Some(parent_id.clone());
             db::upsert_task(&transaction, &saved)?;
+        }
+    }
+    // Time entries come in by id; one whose task is missing, or with a negative duration, is dropped.
+    for entry in &file.time_entries {
+        if entry.seconds >= 0 && db::task(&transaction, &entry.task_id).is_ok() {
+            db::upsert_time_entry(&transaction, entry)?;
         }
     }
     // History of tasks in the file replaces what the store had for them.
@@ -450,6 +463,29 @@ mod tests {
 
         assert_eq!(summary, ImportSummary { projects: 2, tasks: 2 });
         assert_eq!(snapshot(&target), snapshot(&source));
+    }
+
+    #[test]
+    fn logged_time_survives_export_and_import() {
+        let source = seeded_store();
+        let website = source.projects(false).unwrap().remove(0);
+        let task = source.tasks(website.id).unwrap().remove(0);
+        source.log_time(task.id.clone(), 1800, "Hero".into()).unwrap();
+        source.log_time(task.id.clone(), 90, String::new()).unwrap();
+        let json = source.export_json().unwrap();
+        assert!(json.contains("\"time_entries\""));
+
+        let target = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        target.import_json(json.clone(), ImportMode::Replace).unwrap();
+        let mut before = source.time_entries(task.id.clone()).unwrap();
+        let mut after = target.time_entries(task.id.clone()).unwrap();
+        before.sort_by(|a, b| a.id.cmp(&b.id));
+        after.sort_by(|a, b| a.id.cmp(&b.id));
+        assert_eq!(after, before);
+
+        // Importing the same file again in merge mode doesn't double the time.
+        target.import_json(json, ImportMode::Merge).unwrap();
+        assert_eq!(target.time_entries(task.id).unwrap().len(), 2);
     }
 
     #[test]
