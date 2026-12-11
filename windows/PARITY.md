@@ -15,8 +15,8 @@ macOS-only mechanisms are replaced by the Windows way of doing the same job; tho
 |---|---|---|---|
 | 1.1 | Rust core: projects, lanes, labels, modules, cycles, tasks, pins, history, archive, search, export/import | Same crate, built as `openboard_core.dll` | R |
 | 1.2 | SQLite store with migrations; same file format | Same `db.rs`, SQLite bundled on Windows | R, C |
-| 1.3 | Export format v8, imports of every older version and `openagile` files | Same `transfer.rs`; Import/Export menus | R, C |
-| 1.4 | `openboard` command (projects, tasks, show, search, add, edit, move, done, archive, restore, delete, help) | `bin/openboard.exe` | R, CI smoke |
+| 1.3 | Export format v9, imports of every older version and `openagile` files | Same `transfer.rs`; Import/Export menus | R, C |
+| 1.4 | `openboard` command (projects, tasks, show, search, add, edit, move, done, claim, release, archive, restore, delete, help) | `bin/openboard.exe` | R, CI smoke |
 | 1.5 | `openboard mcp` stdio MCP server | Same binary | R, CI smoke |
 | 1.6 | Default store `~/Library/Application Support/OpenBoard/OpenBoard.sqlite` | `%APPDATA%\OpenBoard\OpenBoard.sqlite` (CLI and app agree) | R |
 | 1.7 | `--store` / `OPENBOARD_STORE` | Same | R |
@@ -110,9 +110,10 @@ macOS-only mechanisms are replaced by the Windows way of doing the same job; tho
 | 8.6 | Inline new task field top/bottom per setting, Return keeps adding, Escape closes | Same | U |
 | 8.7 | Drag cards between/within lanes, placeholder, lifted overlay, landing glide 0.17 s, edge auto-scroll, no gap | Pointer-driven drag with a lifted card, reflow, and a landing glide | U (`winapp ui drag`) |
 | 8.8 | Done lanes hide older finished tasks (7/30 days/all) with "N older hidden" | Same | C (filter), U |
-| 8.9 | Card context menu: Rename, Pin, Status, Priority, Type, Labels, Copy ID, Archive, Delete | Same | U |
+| 8.9 | Card context menu: Rename, Pin, Status, Priority, Type, Labels, Copy ID, Release from Agent (when one holds it), Archive, Delete | Same | U |
 | 8.10 | Delete key deletes selected (asks if setting), Escape deselects, click empty deselects | Same | U |
 | 8.11 | Empty lane hint ("Drop tasks here" / "No matching tasks") | Same | U |
+| 8.12 | Agent claims: a chip with the agent's name on cards an agent holds (caution color when blocked), an Agent row with Release in the task panel, Task › Release from Agent (⌥⌘L) | Same chip and row (board and list), palette command, seeded claim; Ctrl+Alt+L | C |
 
 ## 9. List layout
 
