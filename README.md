@@ -20,7 +20,7 @@ JSON whenever you like.
 
 | The whole app | CPU when idle | Memory when idle | Accounts to make |
 | --- | --- | --- | --- |
-| 3.6 MB | 0.03% | 45 MB | 0 |
+| 5.0 MB | 0.03% | 45 MB | 0 |
 
 Measured on a MacBook Air (M1, 16 GB) with sample data: the installed app (agent command included),
 then CPU and memory a minute after launch with the window open.
@@ -48,6 +48,13 @@ then CPU and memory a minute after launch with the window open.
 - **Archive** work items: off the board and out of search, history kept, back in a click.
 - **Your data**: one SQLite file, export everything or one project as JSON (⇧⌘E, ⌥⌘E), import
   merged or replacing (⇧⌘I), and a daily JSON backup.
+- **Sync between your Macs** (Settings › Sync), off until you turn it on. Macs that share a sync
+  key find each other on the same Wi-Fi or over Tailscale and swap changes directly, encrypted,
+  with no account or server. Edits to different fields of one item both survive; for the same
+  field the newest wins. An always-on machine running `openboard sync serve` can relay changes
+  between Macs that are never on at the same time. On Windows, sync runs from the command for now:
+  `openboard sync join` (paste the key when asked), then `openboard sync serve` while you work.
+  A task's History stays on the Mac where the change was made.
 - **Settings**: light, dark, or system; accent color; card density and what cards show; ten app
   icons in black and white.
 - **Agents**: the `openboard` command and its MCP server let Claude, Codex, or any agent list,

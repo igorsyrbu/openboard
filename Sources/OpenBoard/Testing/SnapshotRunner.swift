@@ -115,6 +115,7 @@ enum SnapshotRunner {
                     capture(settings, to: output.appending(path: "settings-\(tab.rawValue)-\(mode).png"))
                 }
             }
+            await captureSyncOn(model: model, settings: settings, output: output)
             await checkSettingsWindowSearch(model: model, settings: settings, output: output)
         } else {
             log("SNAPSHOT no settings window")
@@ -320,6 +321,7 @@ enum SnapshotRunner {
             try? await Task.sleep(for: .milliseconds(500))
             capture(sheet, to: output.appending(path: "edit-work-item-\(mode).png"))
         }
+        await checkLongNotesFit(sheet: sheet, output: output)
         NSApp.appearance = NSAppearance(named: .aqua)
         func key(_ characters: String, code: UInt16 = 0) {
             for type in [NSEvent.EventType.keyDown, .keyUp] {
@@ -338,6 +340,36 @@ enum SnapshotRunner {
         let saved = model.tasks.first { $0.id == task.id }?.title ?? ""
         log("EDIT ⌘O, typed, Return -> title '\(saved)', sheet open \(window.attachedSheet != nil)")
         model.selectedTaskID = nil
+        try? await Task.sleep(for: .milliseconds(400))
+    }
+
+    /// Notes longer than the sheet's notes box scroll inside it instead of drawing over the title and
+    /// the property buttons. Logs a `NOTESFIT` line and saves `edit-work-item-long-light/dark.png`;
+    /// the notes are put back before the sheet is saved.
+    private static func checkLongNotesFit(sheet: NSWindow, output: URL) async {
+        func editors(in view: NSView) -> [MarkdownTextView] {
+            (view as? MarkdownTextView).map { [$0] } ?? view.subviews.flatMap(editors(in:))
+        }
+        guard let content = sheet.contentView, let notes = editors(in: content).first,
+              let box = notes.enclosingScrollView
+        else {
+            log("NOTESFIT no notes editor")
+            return
+        }
+        let original = notes.string
+        notes.string = (1...60).map { "- Line \($0) of a long note" }.joined(separator: "\n")
+        notes.didChangeText()
+        try? await Task.sleep(for: .milliseconds(700))
+        for (mode, appearance) in modes {
+            NSApp.appearance = NSAppearance(named: appearance)
+            try? await Task.sleep(for: .milliseconds(500))
+            capture(sheet, to: output.appending(path: "edit-work-item-long-\(mode).png"))
+        }
+        let frame = box.convert(box.bounds, to: content)
+        let inside = content.bounds.contains(frame)
+        log("NOTESFIT 60 lines -> notes box \(Int(frame.height)) tall, inside the sheet \(inside), scrolls \(notes.frame.height > box.contentSize.height)")
+        notes.string = original
+        notes.didChangeText()
         try? await Task.sleep(for: .milliseconds(400))
     }
 
@@ -389,6 +421,25 @@ enum SnapshotRunner {
         if let settings { capture(settings, to: output.appending(path: "settings-reveal.png")) }
         try? await Task.sleep(for: .milliseconds(1500))
         log("SETTINGS highlight after 2.4 s -> revealed \(model.revealedSetting ?? "-")")
+    }
+
+    /// The Sync pane with sync on (a fresh key on the test store, turned off again after): the key as
+    /// dots, its buttons, and the devices. Saves `settings-sync-on-light/dark.png` and logs a `SYNC` line.
+    private static func captureSyncOn(model: AppModel, settings: NSWindow, output: URL) async {
+        let sync = SyncController.shared
+        sync.start(storePath: model.storePath)
+        sync.turnOn()
+        sync.refresh()
+        model.defaults.set(SettingsTab.sync.rawValue, forKey: SettingKey.settingsTab)
+        for (mode, appearance) in modes {
+            NSApp.appearance = NSAppearance(named: appearance)
+            try? await Task.sleep(for: .milliseconds(700))
+            capture(settings, to: output.appending(path: "settings-sync-on-\(mode).png"))
+        }
+        log("SYNC on -> key \(sync.status?.key != nil), search 'sync key' -> \(SettingEntry.matching("sync key").first?.id ?? "-")")
+        sync.turnOff()
+        sync.stop()
+        NSApp.appearance = NSAppearance(named: .aqua)
     }
 
     /// ⌘F in the Settings window, then typing and Return: the first match's pane opens, scrolled to its
