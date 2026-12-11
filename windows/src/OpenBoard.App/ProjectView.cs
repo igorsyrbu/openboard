@@ -414,6 +414,7 @@ public sealed class ProjectView
         var chips = Ui.Row(6);
         if (Model.ModuleOf(task) is { } module) chips.Children.Add(Parts.ModuleChip(module));
         foreach (var label in Model.LabelsOf(task)) chips.Children.Add(Parts.LabelChip(label));
+        if (task.AgentSession.Holds()) chips.Children.Add(Parts.AgentChip(task));
         var grid = Ui.Columns("auto,auto,auto,*,auto,auto",
             Parts.PriorityIcon(task.Priority).Width(18).Margin(0, 0, 8, 0),
             Parts.KindIcon(task.Kind, 14).Margin(0, 0, 10, 0),

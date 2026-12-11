@@ -18,6 +18,31 @@ public enum LinkKind { Blocks, Relates, Evidence }
 
 public enum ImportMode { Replace, Merge }
 
+/// Where an agent is with a work item. Working and blocked hold it; the core writes `None` as "".
+[JsonConverter(typeof(AgentSessionConverter))]
+public enum AgentSession { None, Working, Blocked, Idle }
+
+public sealed class AgentSessionConverter : JsonConverter<AgentSession>
+{
+    public override AgentSession Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
+        reader.GetString() switch
+        {
+            "working" => AgentSession.Working,
+            "blocked" => AgentSession.Blocked,
+            "idle" => AgentSession.Idle,
+            _ => AgentSession.None,
+        };
+
+    public override void Write(Utf8JsonWriter writer, AgentSession value, JsonSerializerOptions options) =>
+        writer.WriteStringValue(value switch
+        {
+            AgentSession.Working => "working",
+            AgentSession.Blocked => "blocked",
+            AgentSession.Idle => "idle",
+            _ => "",
+        });
+}
+
 public sealed record Project
 {
     public string Id { get; set; } = "";
@@ -113,6 +138,12 @@ public sealed record TaskItem
     public string? CycleId { get; set; }
     public string? ModuleId { get; set; }
     public long? ArchivedAt { get; set; }
+    /// The agent that holds the work item or held it last, like "claude". Only the claim and
+    /// release calls change it and `AgentSession`; saving a task leaves them alone.
+    public string Agent { get; set; } = "";
+    // On the property too: the options' JsonStringEnumConverter would win over the enum's attribute.
+    [JsonConverter(typeof(AgentSessionConverter))]
+    public AgentSession AgentSession { get; set; }
     public string? ParentId { get; set; }
     public string? CommitHash { get; set; }
     public long? CommitAt { get; set; }

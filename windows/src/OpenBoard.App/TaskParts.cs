@@ -109,6 +109,14 @@ public static class Parts
 
     public static Border LabelChip(TaskLabel label) => Chip(Ui.Dot(Ui.Token(label.Color), 7), label.Name);
 
+    /// Who holds a work item: the agent's name, in the caution color while it's blocked.
+    public static Border AgentChip(TaskItem task)
+    {
+        var blocked = task.AgentSession == AgentSession.Blocked;
+        var brush = blocked ? Ui.Caution : Ui.TextSecondary;
+        return Chip(Ui.Icon(blocked ? "\uE7BA" : "\uE945", 11, brush), task.Agent, brush, $"Held by {task.Agent} · {task.AgentSession.Title()}");
+    }
+
     public static Border ModuleChip(Module module) => Chip(Ui.Icon("", 11, Ui.TextSecondary), module.Name, tip: "Module");
 
     public static Border BlockedChip() => Chip(Ui.Icon("", 11, Ui.Critical), "Blocked", Ui.Critical, "Blocked by an unfinished work item");
@@ -177,6 +185,7 @@ public static class Parts
             {
                 if (pinned) model.Unpin(PinKind.Task, task.Id); else model.PinItem(PinKind.Task, task.Id);
             }, pinned ? "" : "", "task-menu-pin"),
+            task.AgentSession.Holds() ? Ui.Item($"Release from {task.Agent}", () => model.ReleaseTask(task), "\uE945", "task-menu-release") : null,
             Ui.Item("Archive", () => model.ArchiveTask(task), "", "task-menu-archive"),
             Ui.Item("Delete Task…", () => model.RequestDelete(task), "", "task-menu-delete"));
     }

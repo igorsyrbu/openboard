@@ -14,8 +14,8 @@ mod transfer;
 
 pub use error::CoreError;
 pub use model::{
-    CommitInfo, Cycle, ItemLink, Lane, LinkKind, Module, NewProject, Pin, PinKind, Priority, Project, TaskChange,
-    TaskItem, TaskKind, TaskLabel, TaskStatus, ThemeMode, TimeEntry,
+    AgentSession, CommitInfo, Cycle, ItemLink, Lane, LinkKind, Module, NewProject, Pin, PinKind, Priority, Project,
+    TaskChange, TaskItem, TaskKind, TaskLabel, TaskStatus, ThemeMode, TimeEntry,
 };
 pub use search::SearchResults;
 pub use store::ProjectStore;
