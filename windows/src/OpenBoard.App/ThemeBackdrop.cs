@@ -18,6 +18,7 @@ public sealed class ThemeBackdrop
     private readonly LinearGradientBrush colors = new() { StartPoint = new(0, 0), EndPoint = new(1, 1) };
     private static WriteableBitmap? noise;
     private Size grainSize;
+    private string? lastRenderKey;
 
     public FrameworkElement Element => root;
 
@@ -48,12 +49,18 @@ public sealed class ThemeBackdrop
         var tint = shell.Settings.Choice(SettingKey.ThemeTint, ThemeTint.Window);
         if (tint == ThemeTint.Off || shell.Model.Projects.Count == 0 && shell.Model.ProjectDraft is null)
         {
+            if (lastRenderKey == "off") return;
+            lastRenderKey = "off";
             root.Visibility = Visibility.Collapsed;
             return;
         }
-        root.Visibility = Visibility.Visible;
         var theme = CurrentTheme();
         var dark = theme.Mode switch { ThemeMode.Dark => true, ThemeMode.Light => false, _ => Ui.IsDark };
+        var width = tint == ThemeTint.Sidebar ? shell.SidebarVisibleWidth : -1;
+        var renderKey = $"{tint}|{dark}|{width:F1}|{theme.Base}|{theme.BaseOpacity:F3}|{theme.Intensity:F3}|{theme.Grain:F3}|{string.Join(',', theme.Stops)}";
+        if (renderKey == lastRenderKey) return;
+        lastRenderKey = renderKey;
+        root.Visibility = Visibility.Visible;
         root.Width = tint == ThemeTint.Sidebar ? shell.SidebarVisibleWidth : double.NaN;
         root.HorizontalAlignment = tint == ThemeTint.Sidebar ? HorizontalAlignment.Left : HorizontalAlignment.Stretch;
         wash.Color = Ui.Hex(theme.Base, theme.BaseOpacity * (tint == ThemeTint.Sidebar ? 1 : 0.85));
