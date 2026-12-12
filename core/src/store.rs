@@ -19,6 +19,7 @@ pub const IN_MEMORY: &str = ":memory:";
 pub struct ProjectStore {
     connection: Mutex<Connection>,
     search_index: Mutex<SearchIndex>,
+    actor: Mutex<String>,
 }
 
 #[uniffi::export]
@@ -37,7 +38,11 @@ impl ProjectStore {
         // write lock when it begins, so what it reads can't change under it before it commits.
         connection.set_transaction_behavior(TransactionBehavior::Immediate);
         db::prepare(&connection)?;
-        Ok(Arc::new(Self { connection: Mutex::new(connection), search_index: Mutex::default() }))
+        Ok(Arc::new(Self {
+            connection: Mutex::new(connection),
+            search_index: Mutex::default(),
+            actor: Mutex::new(String::new()),
+        }))
     }
 
     pub fn projects(&self, include_archived: bool) -> Result<Vec<Project>, CoreError> {
@@ -211,7 +216,7 @@ impl ProjectStore {
         };
         let (before, after) = (names(&task.label_ids)?, names(&updated.label_ids)?);
         if before != after {
-            record(&transaction, &task_id, "labels", &before, &after)?;
+            record(&transaction, &task_id, "labels", &before, &after, &self.current_actor())?;
         }
         transaction.commit()?;
         Ok(updated)
@@ -283,10 +288,11 @@ impl ProjectStore {
         }
         let lane = Lane { status, ..lane };
         db::upsert_lane(&transaction, &lane)?;
+        let actor = self.current_actor();
         for task_id in db::task_ids_in_lane(&transaction, &lane.id)? {
             let task = db::task(&transaction, &task_id)?.with_status(status);
             db::upsert_task(&transaction, &task)?;
-            end_claim_if_finished(&transaction, &task)?;
+            end_claim_if_finished(&transaction, &task, &actor)?;
         }
         transaction.commit()?;
         Ok(lane)
@@ -334,8 +340,9 @@ impl ProjectStore {
             let task = db::task(&transaction, task_id)?;
             let moved = TaskItem { lane_id: target.id.clone(), ..task }.with_status(target.status);
             db::upsert_task(&transaction, &moved)?;
-            record(&transaction, task_id, "status", &lane.name, &target.name)?;
-            end_claim_if_finished(&transaction, &moved)?;
+            let actor = self.current_actor();
+            record(&transaction, task_id, "status", &lane.name, &target.name, &actor)?;
+            end_claim_if_finished(&transaction, &moved, &actor)?;
         }
         db::set_task_order(&transaction, &order)?;
         transaction.execute("DELETE FROM lane WHERE id = ?1", [&lane.id])?;
@@ -422,7 +429,7 @@ impl ProjectStore {
         }
         db::upsert_task(&transaction, &task)?;
         db::set_task_order(&transaction, &order)?;
-        record(&transaction, &task.id, "created", "", &lane.name)?;
+        record(&transaction, &task.id, "created", "", &lane.name, &self.current_actor())?;
         let created = db::task(&transaction, &task.id)?;
         transaction.commit()?;
         Ok(created)
@@ -460,7 +467,7 @@ impl ProjectStore {
             module_id: if edited.module_id != base.module_id { edited.module_id } else { saved.module_id.clone() },
             ..saved.clone()
         };
-        let written = write_task_edit(&transaction, &saved, patch, true)?;
+        let written = write_task_edit(&transaction, &saved, patch, true, &self.current_actor())?;
         transaction.commit()?;
         Ok(written)
     }
@@ -571,7 +578,7 @@ impl ProjectStore {
     pub fn move_task(&self, id: String, lane_id: String, index: u32) -> Result<TaskItem, CoreError> {
         let mut connection = self.connection();
         let transaction = connection.transaction()?;
-        let moved = move_task(&transaction, &id, &lane_id, index)?;
+        let moved = move_task(&transaction, &id, &lane_id, index, &self.current_actor())?;
         transaction.commit()?;
         Ok(moved)
     }
@@ -581,15 +588,16 @@ impl ProjectStore {
         let mut connection = self.connection();
         let transaction = connection.transaction()?;
         let task = db::task(&transaction, &id)?;
+        let actor = self.current_actor();
         if task.status == status {
             // Already there; a claim left on a finished task still ends.
-            let ended = end_claim_if_finished(&transaction, &task)?;
+            let ended = end_claim_if_finished(&transaction, &task, &actor)?;
             transaction.commit()?;
             return if ended { db::task(&self.connection(), &id) } else { Ok(task) };
         }
         let lane = db::first_lane_with_status(&transaction, &task.project_id, status)?
             .ok_or_else(|| CoreError::invalid(format!("This project has no {} lane.", status.label())))?;
-        let moved = move_task(&transaction, &id, &lane.id, 0)?;
+        let moved = move_task(&transaction, &id, &lane.id, 0, &actor)?;
         transaction.commit()?;
         Ok(moved)
     }
@@ -657,10 +665,11 @@ impl ProjectStore {
         }
         let archived = TaskItem { archived_at: Some(db::now_millis()), ..task };
         db::upsert_task(&transaction, &archived)?;
-        end_claim_if_finished(&transaction, &archived)?;
+        let actor = self.current_actor();
+        end_claim_if_finished(&transaction, &archived, &actor)?;
         let archived = db::task(&transaction, &id)?;
         db::delete_pin_for_item(&transaction, PinKind::Task, &id)?;
-        record(&transaction, &id, "archived", "", "")?;
+        record(&transaction, &id, "archived", "", "", &actor)?;
         transaction.commit()?;
         Ok(archived)
     }
@@ -675,7 +684,7 @@ impl ProjectStore {
         }
         let restored = TaskItem { archived_at: None, ..task };
         db::upsert_task(&transaction, &restored)?;
-        record(&transaction, &id, "restored", "", "")?;
+        record(&transaction, &id, "restored", "", "", &self.current_actor())?;
         transaction.commit()?;
         Ok(restored)
     }
@@ -729,11 +738,12 @@ impl ProjectStore {
             (_, Some(key)) => key,
             _ => db::new_id(),
         };
-        set_agent(&transaction, &task, &agent, AgentSession::Working, &key)?;
+        let actor = self.current_actor();
+        set_agent(&transaction, &task, &agent, AgentSession::Working, &key, &actor)?;
         if task.status != TaskStatus::Doing {
             let lane = db::first_lane_with_status(&transaction, &task.project_id, TaskStatus::Doing)?
                 .ok_or_else(|| CoreError::invalid(format!("{name}'s project has no In Progress lane.")))?;
-            move_task(&transaction, &id, &lane.id, 0)?;
+            move_task(&transaction, &id, &lane.id, 0, &actor)?;
         }
         let claimed = db::task(&transaction, &id)?;
         transaction.commit()?;
@@ -759,7 +769,7 @@ impl ProjectStore {
             return Ok(task);
         }
         check_holder(&transaction, &task, agent.as_deref(), claim.as_deref())?;
-        set_agent(&transaction, &task, &task.agent.clone(), AgentSession::Idle, "")?;
+        set_agent(&transaction, &task, &task.agent.clone(), AgentSession::Idle, "", &self.current_actor())?;
         let released = db::task(&transaction, &id)?;
         transaction.commit()?;
         Ok(released)
@@ -788,7 +798,14 @@ impl ProjectStore {
         }
         check_holder(&transaction, &task, agent.as_deref(), claim.as_deref())?;
         if task.agent_session != session {
-            set_agent(&transaction, &task, &task.agent.clone(), session, &task.agent_claim.clone())?;
+            set_agent(
+                &transaction,
+                &task,
+                &task.agent.clone(),
+                session,
+                &task.agent_claim.clone(),
+                &self.current_actor(),
+            )?;
         }
         let saved = db::task(&transaction, &id)?;
         transaction.commit()?;
@@ -830,9 +847,17 @@ impl ProjectStore {
         let mut handle = self.connection();
         let transaction = handle.transaction()?;
         let saved = db::task(&transaction, &task.id)?;
-        let edited = write_task_edit(&transaction, &saved, task, update_commit)?;
+        let edited = write_task_edit(&transaction, &saved, task, update_commit, &self.current_actor())?;
         transaction.commit()?;
         Ok(edited)
+    }
+
+    pub fn set_actor(&self, actor: impl Into<String>) {
+        *self.actor.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = actor.into().trim().to_string();
+    }
+
+    fn current_actor(&self) -> String {
+        self.actor.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
     }
 
     fn connection(&self) -> MutexGuard<'_, Connection> {
@@ -840,7 +865,14 @@ impl ProjectStore {
     }
 }
 
-fn record(connection: &Connection, task_id: &str, field: &str, old: &str, new: &str) -> Result<(), CoreError> {
+fn record(
+    connection: &Connection,
+    task_id: &str,
+    field: &str,
+    old: &str,
+    new: &str,
+    actor: &str,
+) -> Result<(), CoreError> {
     db::record_change(
         connection,
         &TaskChange {
@@ -849,6 +881,7 @@ fn record(connection: &Connection, task_id: &str, field: &str, old: &str, new: &
             field: field.into(),
             old_value: old.into(),
             new_value: new.into(),
+            actor: actor.into(),
         },
     )
 }
@@ -860,19 +893,27 @@ const TEXT_EDIT_WINDOW_MS: i64 = 60_000;
 /// Typing reaches the store as several saves. A title or notes change that follows the task's latest
 /// change, to the same field, within `TEXT_EDIT_WINDOW_MS` extends that entry instead of adding one,
 /// so History shows "before → after" once. Typed back to where it began, the entry goes away.
-fn record_text(connection: &Connection, task_id: &str, field: &str, old: &str, new: &str) -> Result<(), CoreError> {
+fn record_text(
+    connection: &Connection,
+    task_id: &str,
+    field: &str,
+    old: &str,
+    new: &str,
+    actor: &str,
+) -> Result<(), CoreError> {
     let now = db::now_millis();
-    if let Some((seq, at, last_field, first_value)) = db::latest_change(connection, task_id)?
-        && last_field == field
-        && now - at < TEXT_EDIT_WINDOW_MS
+    if let Some(last) = db::latest_change(connection, task_id)?
+        && last.field == field
+        && last.actor == actor
+        && now - last.at < TEXT_EDIT_WINDOW_MS
     {
-        return if first_value == new {
-            db::delete_change(connection, seq)
+        return if last.old_value == new {
+            db::delete_change(connection, last.seq)
         } else {
-            db::extend_change(connection, seq, new, now)
+            db::extend_change(connection, last.seq, new, now)
         };
     }
-    record(connection, task_id, field, old, new)
+    record(connection, task_id, field, old, new, actor)
 }
 
 /// Checks and saves the editable fields of `task` over `saved`, and records what changed. Without
@@ -882,6 +923,7 @@ fn write_task_edit(
     saved: &TaskItem,
     task: TaskItem,
     update_commit: bool,
+    actor: &str,
 ) -> Result<TaskItem, CoreError> {
     let title = required_text(&task.title, "Task title")?;
     if let Some(due_date) = &task.due_date {
@@ -932,23 +974,23 @@ fn write_task_edit(
         ..saved.clone()
     };
     db::upsert_task(connection, &edited)?;
-    record_edits(connection, saved, &edited)?;
+    record_edits(connection, saved, &edited, actor)?;
     Ok(edited)
 }
 
-fn record_edits(connection: &Connection, saved: &TaskItem, edited: &TaskItem) -> Result<(), CoreError> {
+fn record_edits(connection: &Connection, saved: &TaskItem, edited: &TaskItem, actor: &str) -> Result<(), CoreError> {
     let id = &edited.id;
     if saved.title != edited.title {
-        record_text(connection, id, "title", &saved.title, &edited.title)?;
+        record_text(connection, id, "title", &saved.title, &edited.title, actor)?;
     }
     if saved.notes != edited.notes {
-        record_text(connection, id, "notes", &saved.notes, &edited.notes)?;
+        record_text(connection, id, "notes", &saved.notes, &edited.notes, actor)?;
     }
     if saved.kind != edited.kind {
-        record(connection, id, "type", saved.kind.display(), edited.kind.display())?;
+        record(connection, id, "type", saved.kind.display(), edited.kind.display(), actor)?;
     }
     if saved.priority != edited.priority {
-        record(connection, id, "priority", saved.priority.display(), edited.priority.display())?;
+        record(connection, id, "priority", saved.priority.display(), edited.priority.display(), actor)?;
     }
     if saved.due_date != edited.due_date {
         record(
@@ -957,26 +999,27 @@ fn record_edits(connection: &Connection, saved: &TaskItem, edited: &TaskItem) ->
             "due date",
             saved.due_date.as_deref().unwrap_or(""),
             edited.due_date.as_deref().unwrap_or(""),
+            actor,
         )?;
     }
     for (field, old, new) in
         [("commit ID", &saved.commit_id, &edited.commit_id), ("commit date", &saved.commit_date, &edited.commit_date)]
     {
         if old != new {
-            record(connection, id, field, old.as_deref().unwrap_or(""), new.as_deref().unwrap_or(""))?;
+            record(connection, id, field, old.as_deref().unwrap_or(""), new.as_deref().unwrap_or(""), actor)?;
         }
     }
     if saved.module_id != edited.module_id {
         let name = |id: &Option<String>| {
             id.as_deref().and_then(|id| db::module(connection, id).ok()).map(|m| m.name).unwrap_or_default()
         };
-        record(connection, id, "module", &name(&saved.module_id), &name(&edited.module_id))?;
+        record(connection, id, "module", &name(&saved.module_id), &name(&edited.module_id), actor)?;
     }
     if saved.cycle_id != edited.cycle_id {
         let name = |id: &Option<String>| {
             id.as_deref().and_then(|id| db::cycle(connection, id).ok()).map(|c| c.name).unwrap_or_default()
         };
-        record(connection, id, "cycle", &name(&saved.cycle_id), &name(&edited.cycle_id))?;
+        record(connection, id, "cycle", &name(&saved.cycle_id), &name(&edited.cycle_id), actor)?;
     }
     Ok(())
 }
@@ -1000,6 +1043,7 @@ fn set_agent(
     agent: &str,
     session: AgentSession,
     claim: &str,
+    actor: &str,
 ) -> Result<(), CoreError> {
     if task.agent == agent && task.agent_session == session && task.agent_claim == claim {
         return Ok(());
@@ -1009,7 +1053,14 @@ fn set_agent(
         // A new key alone (a forced take-over by the same name) is no change people see.
         return Ok(());
     }
-    record(connection, &task.id, "agent", &agent_value(&task.agent, task.agent_session), &agent_value(agent, session))
+    record(
+        connection,
+        &task.id,
+        "agent",
+        &agent_value(&task.agent, task.agent_session),
+        &agent_value(agent, session),
+        actor,
+    )
 }
 
 /// Whether `claim` is the key of the claim on `task`. A claim made before keys existed has none, and
@@ -1043,12 +1094,12 @@ fn check_holder(
 
 /// A done or archived task has no one working on it: its claim ends, and the agent stays as the one
 /// who had it. Every path that finishes or archives a task calls this. Returns whether it ended one.
-fn end_claim_if_finished(connection: &Connection, task: &TaskItem) -> Result<bool, CoreError> {
+fn end_claim_if_finished(connection: &Connection, task: &TaskItem, actor: &str) -> Result<bool, CoreError> {
     let finished = task.status == TaskStatus::Done || task.archived_at.is_some();
     if !finished || task.agent_session == AgentSession::None {
         return Ok(false);
     }
-    set_agent(connection, task, &task.agent, AgentSession::None, "")?;
+    set_agent(connection, task, &task.agent, AgentSession::None, "", actor)?;
     Ok(true)
 }
 
@@ -1060,7 +1111,7 @@ fn task_name(connection: &Connection, task: &TaskItem) -> String {
     }
 }
 
-fn move_task(connection: &Connection, id: &str, lane_id: &str, index: u32) -> Result<TaskItem, CoreError> {
+fn move_task(connection: &Connection, id: &str, lane_id: &str, index: u32, actor: &str) -> Result<TaskItem, CoreError> {
     let task = db::task(connection, id)?;
     let lane = db::lane(connection, lane_id)?;
     if lane.project_id != task.project_id {
@@ -1075,9 +1126,9 @@ fn move_task(connection: &Connection, id: &str, lane_id: &str, index: u32) -> Re
     db::set_task_order(connection, &order)?;
     if from != lane.id {
         let old = db::lane(connection, &from).map(|lane| lane.name).unwrap_or_default();
-        record(connection, id, "status", &old, &lane.name)?;
+        record(connection, id, "status", &old, &lane.name, actor)?;
     }
-    end_claim_if_finished(connection, &moved)?;
+    end_claim_if_finished(connection, &moved, actor)?;
     db::task(connection, id)
 }
 

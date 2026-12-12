@@ -481,7 +481,13 @@ fn get_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
         store
             .task_history(task.id.clone())?
             .into_iter()
-            .map(|change| json!({ "at": change.at, "field": change.field, "from": change.old_value, "to": change.new_value }))
+            .map(|change| json!({
+                "at": change.at,
+                "field": change.field,
+                "from": change.old_value,
+                "to": change.new_value,
+                "actor": change.actor,
+            }))
             .collect::<Vec<_>>()
     );
     Ok(value)
@@ -670,12 +676,22 @@ pub fn handle_mcp(store: &Arc<ProjectStore>, message: &Value) -> Option<Value> {
     let method = message.get("method").and_then(Value::as_str).unwrap_or("");
     let params = message.get("params").cloned().unwrap_or(Value::Null);
     let result = match method {
-        "initialize" => Ok(json!({
-            "protocolVersion": params.get("protocolVersion").and_then(Value::as_str).unwrap_or("2025-06-18"),
-            "capabilities": { "tools": {} },
-            "serverInfo": { "name": "openboard", "version": env!("CARGO_PKG_VERSION") },
-            "instructions": guide(),
-        })),
+        "initialize" => {
+            let client = params
+                .get("clientInfo")
+                .and_then(|info| info.get("name"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .unwrap_or("mcp");
+            store.set_actor(client);
+            Ok(json!({
+                "protocolVersion": params.get("protocolVersion").and_then(Value::as_str).unwrap_or("2025-06-18"),
+                "capabilities": { "tools": {} },
+                "serverInfo": { "name": "openboard", "version": env!("CARGO_PKG_VERSION") },
+                "instructions": guide(),
+            }))
+        }
         "ping" => Ok(json!({})),
         "tools/list" => Ok(json!({
             "tools": TOOLS.iter().map(|tool| json!({
@@ -1303,5 +1319,49 @@ mod tests {
         assert_eq!(bad["result"]["isError"], true);
         let unknown = handle_mcp(&store, &json!({ "jsonrpc": "2.0", "id": 6, "method": "resources/list" })).unwrap();
         assert_eq!(unknown["error"]["code"], -32601);
+    }
+
+    #[test]
+    fn history_records_actor_for_app_cli_and_mcp() {
+        let store = store();
+        let project = store.projects(false).unwrap().remove(0);
+        let todo = store.lanes(project.id.clone()).unwrap().into_iter().find(|l| l.status == TaskStatus::Todo).unwrap();
+
+        // App edits leave actor empty (meaning "you").
+        let task = store.create_task(todo.id, "Initial".into(), false).unwrap();
+        assert_eq!(store.task_history(task.id.clone()).unwrap()[0].actor, "");
+
+        // MCP initialize captures clientInfo.name and attaches it to changes.
+        let _ = handle_mcp(
+            &store,
+            &json!({
+                "jsonrpc": "2.0", "id": 1, "method": "initialize",
+                "params": { "protocolVersion": "2025-06-18", "clientInfo": { "name": "claude-code", "version": "1.0" } }
+            }),
+        );
+        let _ = handle_mcp(
+            &store,
+            &json!({
+                "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                "params": { "name": "update_task", "arguments": { "id": "WEB-1", "title": "By MCP" } }
+            }),
+        );
+
+        // CLI actor uses OPENBOARD_ACTOR when set, falling back to "cli".
+        assert_eq!(crate::cli::cli_actor_from(None), "cli");
+        assert_eq!(crate::cli::cli_actor_from(Some("  ".into())), "cli");
+        assert_eq!(crate::cli::cli_actor_from(Some("codex".into())), "codex");
+
+        store.set_actor(crate::cli::cli_actor_from(Some("codex".into())));
+        let _ = call(&store, "update_task", &json!({ "id": "WEB-1", "title": "By CLI" })).unwrap();
+
+        let history = store.task_history(task.id.clone()).unwrap();
+        let summary: Vec<(&str, &str)> = history.iter().map(|c| (c.field.as_str(), c.actor.as_str())).collect();
+        assert_eq!(summary, vec![("title", "codex"), ("title", "claude-code"), ("created", "")]);
+
+        let shown = call(&store, "get_task", &json!({ "id": "WEB-1" })).unwrap();
+        assert_eq!(shown["history"][0]["actor"], "codex");
+        assert_eq!(shown["history"][1]["actor"], "claude-code");
+        assert_eq!(shown["history"][2]["actor"], "");
     }
 }
