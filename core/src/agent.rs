@@ -105,6 +105,71 @@ pub const TOOLS: &[Tool] = &[
         },
     },
     Tool {
+        name: "create_tasks",
+        description: "Create multiple work items in one project in a single call. Each entry accepts the same fields as create_task (title, notes, status, priority, type, due, labels, module, top).",
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "project": { "type": "string", "description": "Project key, like WEB" },
+                    "tasks": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "title": { "type": "string" },
+                                "notes": { "type": "string" },
+                                "status": { "type": "string" },
+                                "priority": { "type": "string", "enum": ["none", "low", "medium", "high", "urgent"] },
+                                "type": { "type": "string", "enum": ["task", "bug", "feature", "improvement"] },
+                                "due": { "type": "string" },
+                                "labels": { "type": "array", "items": { "type": "string" } },
+                                "module": { "type": "string" },
+                                "top": { "type": "boolean" }
+                            },
+                            "required": ["title"]
+                        }
+                    }
+                },
+                "required": ["project", "tasks"]
+            })
+        },
+    },
+    Tool {
+        name: "create_label",
+        description: "Create a label in a project (default color: blue). Returns the label if created.",
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "project": { "type": "string", "description": "Project key, like WEB" },
+                    "name": { "type": "string" },
+                    "color": {
+                        "type": "string",
+                        "enum": ["indigo", "blue", "teal", "green", "yellow", "orange", "red", "pink", "purple", "gray"],
+                        "description": "Palette color token (default: blue)"
+                    }
+                },
+                "required": ["project", "name"]
+            })
+        },
+    },
+    Tool {
+        name: "create_module",
+        description: "Create a module in a project.",
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "project": { "type": "string", "description": "Project key, like WEB" },
+                    "name": { "type": "string" },
+                    "description": { "type": "string" }
+                },
+                "required": ["project", "name"]
+            })
+        },
+    },
+    Tool {
         name: "update_task",
         description: "Change a work item. Only the fields given change. due or module set to an empty string clears them. labels replaces all labels; add_labels and remove_labels change some. append_notes adds a paragraph to the notes.",
         schema: || {
@@ -190,6 +255,9 @@ pub fn call(store: &Arc<ProjectStore>, tool: &str, args: &Value) -> Result<Value
         "get_task" => get_task(store, &args),
         "search_tasks" => search_tasks(store, &args),
         "create_task" => create_task(store, &args),
+        "create_tasks" => create_tasks(store, &args),
+        "create_label" => create_label(store, &args),
+        "create_module" => create_module(store, &args),
         "update_task" => update_task(store, &args),
         "claim_task" => claim_task(store, &args),
         "release_task" => release_task(store, &args),
@@ -506,19 +574,33 @@ fn search_tasks(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     Ok(json!(results))
 }
 
-fn create_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
-    let context = Context::load(store, project_by_key(store, &args.required("project")?)?)?;
+struct PreparedTask {
+    lane_id: String,
+    title: String,
+    notes: String,
+    priority: Option<Priority>,
+    kind: Option<TaskKind>,
+    due_date: Option<String>,
+    commit_id: Option<String>,
+    commit_date: Option<String>,
+    module_id: Option<String>,
+    labels: Option<Vec<String>>,
+    top: bool,
+}
+
+fn prepare_task(store: &ProjectStore, context: &Context, args: &Args) -> Result<PreparedTask, CoreError> {
+    let title = crate::model::required_text(&args.required("title")?, "Task title")?;
     let lane = match args.text("status").filter(|s| !s.is_empty()) {
         Some(status) => context.lane(&status)?.clone(),
         None => context.lane("todo").or_else(|_| context.lane("backlog"))?.clone(),
     };
     // Check everything before creating, so a bad label leaves no half-made task behind.
     let labels = args.list("labels").map(|names| context.label_ids(&names)).transpose()?;
-    let module = args.text("module").map(|name| context.module_id(&name)).transpose()?.flatten();
+    let module_id = args.text("module").map(|name| context.module_id(&name)).transpose()?.flatten();
     let priority = args.text("priority").map(|p| parse_priority(&p)).transpose()?;
     let kind = args.text("type").map(|k| parse_kind(&k)).transpose()?;
-    let due = args.text("due").filter(|d| !d.trim().is_empty());
-    if let Some(due) = &due {
+    let due_date = args.text("due").filter(|d| !d.trim().is_empty());
+    if let Some(due) = &due_date {
         crate::model::validate_date(due)?;
     }
 
@@ -529,22 +611,44 @@ fn create_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     let resolved = commit_id.map(|id| store.resolve_commit(context.project.id.clone(), id)).transpose()?;
     let commit_id = resolved.as_ref().map(|c| c.id.clone());
     let commit_date = resolved.map(|c| c.timestamp);
-    let created = store.create_task(lane.id.clone(), args.required("title")?, args.flag("top"))?;
-    let task = TaskItem {
+    Ok(PreparedTask {
+        lane_id: lane.id,
+        title,
         notes: args.text("notes").unwrap_or_default(),
-        priority: priority.unwrap_or(created.priority),
-        kind: kind.unwrap_or(created.kind),
-        due_date: due,
+        priority,
+        kind,
+        due_date,
         commit_id,
         commit_date,
-        module_id: module,
+        module_id,
+        labels,
+        top: args.flag("top"),
+    })
+}
+
+fn execute_prepared_task(store: &ProjectStore, context: &Context, prepared: PreparedTask) -> Result<Value, CoreError> {
+    let created = store.create_task(prepared.lane_id, prepared.title, prepared.top)?;
+    let task = TaskItem {
+        notes: prepared.notes,
+        priority: prepared.priority.unwrap_or(created.priority),
+        kind: prepared.kind.unwrap_or(created.kind),
+        due_date: prepared.due_date,
+        commit_id: prepared.commit_id,
+        commit_date: prepared.commit_date,
+        module_id: prepared.module_id,
         ..created.clone()
     };
     let mut task = if task != created { store.update_task(task)? } else { task };
-    if let Some(labels) = labels.filter(|labels| !labels.is_empty()) {
+    if let Some(labels) = prepared.labels.filter(|labels| !labels.is_empty()) {
         task = store.set_task_labels(task.id.clone(), labels)?;
     }
     Ok(context.task_json(&task, true))
+}
+
+fn create_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
+    let context = Context::load(store, project_by_key(store, &args.required("project")?)?)?;
+    let prepared = prepare_task(store, &context, args)?;
+    execute_prepared_task(store, &context, prepared)
 }
 
 fn update_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
@@ -649,6 +753,66 @@ fn parse_session(text: &str) -> Result<AgentSession, CoreError> {
         Some(session) if session != AgentSession::None => Ok(session),
         _ => Err(CoreError::invalid(format!("'{text}' is not an agent session. Use working, blocked, or idle."))),
     }
+}
+
+const LABEL_COLORS: [&str; 10] =
+    ["indigo", "blue", "teal", "green", "yellow", "orange", "red", "pink", "purple", "gray"];
+
+fn create_tasks(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
+    let context = Context::load(store, project_by_key(store, &args.required("project")?)?)?;
+    let items = args
+        .0
+        .get("tasks")
+        .and_then(Value::as_array)
+        .filter(|list| !list.is_empty())
+        .ok_or_else(|| CoreError::invalid("'tasks' must be a non-empty array."))?;
+    // Validate every item before writing anything, so a failure never leaves partial duplicates on retry.
+    let mut prepared = Vec::with_capacity(items.len());
+    for (index, item) in items.iter().enumerate() {
+        let map = item
+            .as_object()
+            .cloned()
+            .ok_or_else(|| CoreError::invalid(format!("tasks[{index}]: must be an object.")))?;
+        let task = prepare_task(store, &context, &Args(map))
+            .map_err(|err| CoreError::invalid(format!("tasks[{index}]: {err}")))?;
+        prepared.push(task);
+    }
+    let mut created = Vec::with_capacity(prepared.len());
+    for task in prepared {
+        created.push(execute_prepared_task(store, &context, task)?);
+    }
+    Ok(json!(created))
+}
+
+fn create_label(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
+    let project = project_by_key(store, &args.required("project")?)?;
+    let name = crate::model::required_text(&args.required("name")?, "Label name")?;
+    let existing = store.labels(project.id.clone())?;
+    if existing.iter().any(|label| label.name.eq_ignore_ascii_case(&name)) {
+        return Err(CoreError::invalid(format!("Label '{name}' already exists in {}.", project.key)));
+    }
+    let raw_color = args.text("color").unwrap_or_else(|| "blue".to_string());
+    let color = if raw_color.trim().is_empty() { "blue".to_string() } else { raw_color.trim().to_lowercase() };
+    if !LABEL_COLORS.contains(&color.as_str()) {
+        return Err(CoreError::invalid(format!(
+            "Unknown label color '{raw_color}'. Use one of: {}.",
+            LABEL_COLORS.join(", ")
+        )));
+    }
+    let label = store.create_label(project.id, name, color)?;
+    Ok(json!({ "id": label.id, "project": project.key, "name": label.name, "color": label.color }))
+}
+
+fn create_module(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
+    let project = project_by_key(store, &args.required("project")?)?;
+    let name = crate::model::required_text(&args.required("name")?, "Module name")?;
+    let existing = store.modules(project.id.clone())?;
+    if existing.iter().any(|module| module.name.eq_ignore_ascii_case(&name)) {
+        return Err(CoreError::invalid(format!("Module '{name}' already exists in {}.", project.key)));
+    }
+    let description = args.text("description").unwrap_or_default();
+    let module = store.create_module(project.id, name, description)?;
+    Ok(json!({ "id": module.id, "project": project.key, "name": module.name, "description": module.description }))
 }
 
 fn archive_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
@@ -858,6 +1022,18 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
             options.insert("project".into(), json!(positional[0]));
             options.insert("title".into(), json!(positional[1..].join(" ")));
             "create_task"
+        }
+        "label-add" => {
+            need(2, "label-add <PROJECT> <NAME> [--color blue]")?;
+            options.insert("project".into(), json!(positional[0]));
+            options.insert("name".into(), json!(positional[1..].join(" ")));
+            "create_label"
+        }
+        "module-add" => {
+            need(2, "module-add <PROJECT> <NAME> [--description …]")?;
+            options.insert("project".into(), json!(positional[0]));
+            options.insert("name".into(), json!(positional[1..].join(" ")));
+            "create_module"
         }
         "edit" => {
             need(1, "edit <ID> [--title …] [--notes …] [--append-notes …] [--status …] [--priority …] [--label …] …")?;
@@ -1286,6 +1462,9 @@ mod tests {
                 "get_task",
                 "search_tasks",
                 "create_task",
+                "create_tasks",
+                "create_label",
+                "create_module",
                 "update_task",
                 "claim_task",
                 "release_task",
@@ -1363,5 +1542,65 @@ mod tests {
         assert_eq!(shown["history"][0]["actor"], "codex");
         assert_eq!(shown["history"][1]["actor"], "claude-code");
         assert_eq!(shown["history"][2]["actor"], "");
+    }
+
+    #[test]
+    fn agents_can_create_labels_modules_and_batch_tasks() {
+        let store = ProjectStore::open(":memory:".into()).unwrap();
+        store.create_project("Web".into()).unwrap();
+
+        let label =
+            call(&store, "create_label", &json!({ "project": "WEB", "name": "Perf", "color": "orange" })).unwrap();
+        assert_eq!(label["name"], "Perf");
+        assert_eq!(label["color"], "orange");
+
+        let module =
+            call(&store, "create_module", &json!({ "project": "WEB", "name": "Checkout", "description": "Cart flow" }))
+                .unwrap();
+        assert_eq!(module["name"], "Checkout");
+
+        let batch = call(
+            &store,
+            "create_tasks",
+            &json!({
+                "project": "WEB",
+                "tasks": [
+                    { "title": "Profile bundle", "labels": ["Perf"], "module": "Checkout", "priority": "high" },
+                    { "title": "Lazy load chart", "status": "backlog" }
+                ]
+            }),
+        )
+        .unwrap();
+        let list = batch.as_array().unwrap();
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0]["id"], "WEB-1");
+        assert_eq!(list[0]["module"], "Checkout");
+        assert_eq!(list[1]["id"], "WEB-2");
+        assert_eq!(list[1]["status"], "backlog");
+
+        // Duplicate label names (case-insensitive) and non-palette colors are rejected.
+        let dup_err = call(&store, "create_label", &json!({ "project": "WEB", "name": "perf" })).unwrap_err();
+        assert!(dup_err.to_string().contains("already exists"));
+        let color_err =
+            call(&store, "create_label", &json!({ "project": "WEB", "name": "Hex", "color": "#ff00ff" })).unwrap_err();
+        assert!(color_err.to_string().contains("indigo"));
+
+        // A failing entry in a batch leaves no earlier tasks created.
+        let before = store.tasks(store.projects(false).unwrap()[0].id.clone()).unwrap().len();
+        let batch_err = call(
+            &store,
+            "create_tasks",
+            &json!({
+                "project": "WEB",
+                "tasks": [
+                    { "title": "Should not be created" },
+                    { "title": "Bad label", "labels": ["DoesNotExist"] }
+                ]
+            }),
+        )
+        .unwrap_err();
+        assert!(batch_err.to_string().contains("tasks[1]"));
+        let after = store.tasks(store.projects(false).unwrap()[0].id.clone()).unwrap().len();
+        assert_eq!(before, after);
     }
 }
