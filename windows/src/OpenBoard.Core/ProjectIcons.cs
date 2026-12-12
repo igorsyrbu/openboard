@@ -5,6 +5,8 @@ namespace OpenBoard.Core;
 
 public static class ProjectIcons
 {
+    // Vector paths adapted from Lucide / Feather icons (ISC / MIT).
+    // See windows/LICENSES/Lucide-LICENSE.txt.
     private static readonly Dictionary<string, string> VectorPaths = new(StringComparer.OrdinalIgnoreCase)
     {
         ["apple.terminal"] = "M4 17l6-6-6-6 M12 19h8",
