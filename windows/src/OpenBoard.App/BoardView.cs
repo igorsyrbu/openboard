@@ -342,9 +342,14 @@ public sealed class BoardView
         var isDone = task.Status == TaskStatus.Done;
 
         var column = new StackPanel { Spacing = density.Spacing() };
-        if (Settings.Bool(SettingKey.ShowTaskId))
+        var showsId = Settings.Bool(SettingKey.ShowTaskId);
+        if (showsId || showsPriority)
         {
-            column.Children.Add(Ui.Row(6, Parts.KindIcon(task.Kind, 12), Ui.Text(Model.Identifier(task), 11, FontWeights.Medium, Ui.TextSecondary)));
+            var left = showsId
+                ? (UIElement)Ui.Row(5, Parts.KindIcon(task.Kind, 12), Ui.Text(Model.Identifier(task), 11, FontWeights.Medium, Ui.TextTertiary))
+                : new Grid();
+            var right = showsPriority ? Parts.PriorityIcon(task.Priority, 12) : null;
+            column.Children.Add(Ui.Columns("*,auto", left, right));
         }
         if (!isGhost && Model.RenamingTaskId == task.Id)
         {
@@ -355,13 +360,13 @@ public sealed class BoardView
             var title = new TextBlock
             {
                 Text = task.Title,
-                FontSize = 14,
+                FontSize = 13.5,
                 FontWeight = FontWeights.Medium,
                 Foreground = isDone ? Ui.TextSecondary : Ui.TextPrimary,
                 TextWrapping = TextWrapping.Wrap,
-                MaxLines = 3,
+                MaxLines = 4,
                 TextTrimming = TextTrimming.CharacterEllipsis,
-            };
+            }.Tip(task.Title);
             if (!isGhost)
             {
                 title.Tapped += (_, e) =>
@@ -373,10 +378,9 @@ public sealed class BoardView
             }
             column.Children.Add(title);
         }
-        if (showsPriority || showsDue || showsLabels || showsModule || task.AgentSession.Holds())
+        if (showsDue || showsLabels || showsModule || task.AgentSession.Holds())
         {
             var chips = new FlowPanel { Spacing = 4 };
-            if (showsPriority) chips.Children.Add(Parts.Chip(Parts.PriorityIcon(task.Priority, 11), task.Priority.Title()));
             if (showsLabels)
             {
                 if (labels.Count > 2)
@@ -388,7 +392,7 @@ public sealed class BoardView
                     foreach (var label in labels) chips.Children.Add(Parts.LabelChip(label));
                 }
             }
-            if (showsModule && module is not null) chips.Children.Add(Parts.Chip(Ui.Icon("", 11, Ui.TextSecondary), module.Name, tip: $"Module: {module.Name}"));
+            if (showsModule && module is not null) chips.Children.Add(Parts.Chip(Ui.Icon("", 10.5, Ui.TextSecondary), module.Name, tip: $"Module: {module.Name}", maxTextWidth: 140));
             if (showsDue && task.DueDate is { } due) chips.Children.Add(Parts.DueChip(due, isDone));
             if (task.AgentSession.Holds()) chips.Children.Add(Parts.AgentChip(task));
             column.Children.Add(chips);

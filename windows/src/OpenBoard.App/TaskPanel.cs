@@ -199,7 +199,7 @@ public sealed class TaskPanel
         var label = Ui.Text(name, 13, null, Ui.TextSecondary);
         propertyIcons.Add(icon);
         propertyLabels.Add(label);
-        return Ui.Columns("96,*", Ui.Row(8, icon, label), control);
+        return Ui.Columns("84,*", Ui.Row(6, icon, label), control);
     }
 
     private void ApplyTheme()
@@ -278,15 +278,21 @@ public sealed class TaskPanel
             kind.SelectedItem = kind.Items.OfType<ComboBoxItem>().FirstOrDefault(item => (TaskKind)item.Tag == task.Kind);
             priority.SelectedItem = priority.Items.OfType<ComboBoxItem>().FirstOrDefault(item => (Priority)item.Tag == task.Priority);
             module.Items.Clear();
-            var none = new ComboBoxItem { Content = "None", Tag = null };
+            var none = new ComboBoxItem { Content = Ui.Text("None"), Tag = null };
             module.Items.Add(none);
             module.SelectedItem = none;
+            string? selectedModuleName = null;
             foreach (var value in Model.ModulesFor(task.ProjectId))
             {
-                var item = new ComboBoxItem { Content = value.Name, Tag = value.Id };
+                var item = new ComboBoxItem { Content = Ui.Text(value.Name), Tag = value.Id };
                 module.Items.Add(item);
-                if (value.Id == task.ModuleId) module.SelectedItem = item;
+                if (value.Id == task.ModuleId)
+                {
+                    module.SelectedItem = item;
+                    selectedModuleName = value.Name;
+                }
             }
+            ToolTipService.SetToolTip(module, selectedModuleName ?? "No module");
             due.Date = Day.Date(task.DueDate) is { } date ? new DateTimeOffset(date) : null;
             clearDue.Visibility = task.DueDate is null ? Visibility.Collapsed : Visibility.Visible;
             RenderLabels(task);

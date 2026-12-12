@@ -448,7 +448,7 @@ public sealed class MainWindow : Window
 
     private void SyncInspector()
     {
-        inspectorColumn.Width = new GridLength(Model.ShowsInspector ? 330 : 0);
+        inspectorColumn.Width = new GridLength(Model.ShowsInspector ? 356 : 0);
         taskPanel.Render();
         if (Model.ShowsInspector && !shownInspector) Motion.Nudge(taskPanel.Element, x: 10);
         shownInspector = Model.ShowsInspector;
