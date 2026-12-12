@@ -329,6 +329,7 @@ public sealed class ProjectView
         var button = new DropDownButton { Content = Ui.Row(8, Ui.Icon("", 14), Ui.Text("Display")) }.Tip("Display options").Id("display-menu");
         var density = Settings.Choice(SettingKey.Density, CardDensity.Comfortable);
         var doneWindow = Settings.Choice(SettingKey.DoneWindow, DoneWindow.Month);
+        var swimlanes = Settings.Choice(SettingKey.Swimlanes, SwimlaneGroup.None);
         var menu = Ui.Menu();
         menu.Items.Add(Ui.Header("Show on cards"));
         foreach (var (key, title) in CardProperties) menu.Items.Add(Ui.Toggle(title, Settings.Bool(key), on => Settings.Set(key, on)));
@@ -337,6 +338,11 @@ public sealed class ProjectView
         menu.Items.Add(Ui.Submenu("Density", null,
             Ui.Radio("Comfortable", "density", density == CardDensity.Comfortable, () => Settings.Set(SettingKey.Density, CardDensity.Comfortable)),
             Ui.Radio("Compact", "density", density == CardDensity.Compact, () => Settings.Set(SettingKey.Density, CardDensity.Compact))));
+        menu.Items.Add(Ui.Submenu("Swimlanes", null,
+            Ui.Radio("None", "swimlanes", swimlanes == SwimlaneGroup.None, () => Settings.Set(SettingKey.Swimlanes, SwimlaneGroup.None)),
+            Ui.Radio("Module", "swimlanes", swimlanes == SwimlaneGroup.Module, () => Settings.Set(SettingKey.Swimlanes, SwimlaneGroup.Module)),
+            Ui.Radio("Priority", "swimlanes", swimlanes == SwimlaneGroup.Priority, () => Settings.Set(SettingKey.Swimlanes, SwimlaneGroup.Priority)),
+            Ui.Radio("Label", "swimlanes", swimlanes == SwimlaneGroup.Label, () => Settings.Set(SettingKey.Swimlanes, SwimlaneGroup.Label))));
         menu.Items.Add(Ui.Submenu("Done lanes show", null, new[] { DoneWindow.Week, DoneWindow.Month, DoneWindow.All }.Select(value =>
             (MenuFlyoutItemBase)Ui.Radio(value.Title(), "done-window", doneWindow == value, () => Settings.Set(SettingKey.DoneWindow, value))).ToArray()));
         button.Flyout = menu;
