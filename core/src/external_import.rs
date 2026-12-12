@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use serde_json::Value;
 
 use crate::error::CoreError;
-use crate::model::{Priority, TaskKind, TaskStatus};
+use crate::model::{Priority, TaskKind, TaskStatus, validate_date};
 use crate::store::ProjectStore;
 
 #[derive(Debug, Clone)]
@@ -47,7 +47,7 @@ pub fn import_external(store: &ProjectStore, project_id: &str, content: &str) ->
         task.notes = item.notes;
         task.priority = item.priority;
         task.kind = item.kind;
-        task.due_date = item.due_date.filter(|d| is_iso_date(d));
+        task.due_date = item.due_date.filter(|d| validate_date(d).is_ok());
         store.update_task(task.clone())?;
 
         if !item.labels.is_empty() {
@@ -152,8 +152,7 @@ fn parse_csv_export(text: &str) -> Result<Vec<ImportedItem>, CoreError> {
         let status = status_col.and_then(|i| row.get(i)).map(|s| map_status(s)).unwrap_or(TaskStatus::Todo);
         let priority = priority_col.and_then(|i| row.get(i)).map(|s| map_priority(s)).unwrap_or(Priority::NoPriority);
         let kind = type_col.and_then(|i| row.get(i)).map(|s| map_kind(s)).unwrap_or(TaskKind::Task);
-        let due_date =
-            due_col.and_then(|i| row.get(i)).map(|s| s.trim()).filter(|s| s.len() >= 10).map(|s| s[..10].to_string());
+        let due_date = due_col.and_then(|i| row.get(i)).map(|s| s.trim()).and_then(|s| s.get(..10)).map(str::to_string);
         let mut labels = Vec::new();
         for &col in &label_cols {
             if let Some(cell) = row.get(col) {
@@ -168,16 +167,6 @@ fn parse_csv_export(text: &str) -> Result<Vec<ImportedItem>, CoreError> {
         items.push(ImportedItem { title: title.to_string(), notes, status, priority, kind, due_date, labels });
     }
     Ok(items)
-}
-
-fn is_iso_date(s: &str) -> bool {
-    let b = s.as_bytes();
-    b.len() == 10
-        && b[4] == b'-'
-        && b[7] == b'-'
-        && b[..4].iter().all(u8::is_ascii_digit)
-        && b[5..7].iter().all(u8::is_ascii_digit)
-        && b[8..10].iter().all(u8::is_ascii_digit)
 }
 
 fn map_status(raw: &str) -> TaskStatus {
@@ -311,5 +300,21 @@ mod tests {
         let cli = tasks.iter().find(|t| t.title == "Add CLI").unwrap();
         assert_eq!(cli.kind, TaskKind::Feature);
         assert_eq!(cli.status, TaskStatus::Done);
+    }
+
+    #[test]
+    fn skips_non_ascii_and_invalid_due_dates_without_panicking() {
+        let store = ProjectStore::open(":memory:".into()).unwrap();
+        let project = store.create_project("Dates".into()).unwrap();
+        let csv = "Title,Due Date\n\
+                   Japanese date,2026年08月15日\n\
+                   Impossible date,2026-02-30\n\
+                   Valid date,2026-08-15T12:00:00Z\n";
+        let imported = import_external(&store, &project.id, csv).unwrap();
+        assert_eq!(imported, 3);
+        let tasks = store.tasks(project.id).unwrap();
+        assert_eq!(tasks.iter().find(|t| t.title == "Japanese date").unwrap().due_date, None);
+        assert_eq!(tasks.iter().find(|t| t.title == "Impossible date").unwrap().due_date, None);
+        assert_eq!(tasks.iter().find(|t| t.title == "Valid date").unwrap().due_date.as_deref(), Some("2026-08-15"));
     }
 }
