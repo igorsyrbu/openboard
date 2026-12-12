@@ -42,6 +42,10 @@ openboard release WEB-12 [--agent claude --claim KEY]
                                                     hand it back unfinished, for another agent
 openboard move WEB-12 "In Progress"                 same as edit --status
 openboard done WEB-12                               move to the Done lane
+openboard time WEB-12                               list logged time entries and total
+openboard time-log WEB-12 30m [--note …]            log time spent (30m, 1h30m, 90s)
+openboard time-start WEB-12 [--note …]              start a local timer on a work item
+openboard time-stop WEB-12                          stop the running timer on a work item
 openboard archive WEB-12                            hide it from the board; kept, with its history
 openboard restore WEB-12                            bring an archived item back to its lane
 openboard delete WEB-12 --yes                       delete for good (no undo); prefer archive
@@ -61,7 +65,7 @@ while MCP records the client's `clientInfo.name` and app edits record `""`.
 
 Add it to Claude Code with `claude mcp add openboard -- openboard mcp`. Tools: `set_project_repository`, `list_projects`,
 `list_tasks`, `get_task`, `search_tasks`, `create_task`, `update_task`, `claim_task`,
-`release_task`, `archive_task`, `restore_task`. They take the same fields as the command, in
+`release_task`, `log_time`, `start_timer`, `stop_timer`, `list_time`, `archive_task`, `restore_task`. They take the same fields as the command, in
 snake_case (`append_notes`, `add_labels`, `include_done`, `archived`, `agent_session`). There is no delete tool: archive instead, which the user
 can undo in the app.
 

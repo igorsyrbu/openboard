@@ -276,6 +276,17 @@ pub struct TaskChange {
     pub actor: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+pub struct TimeEntry {
+    pub id: String,
+    pub task_id: String,
+    pub started_at: i64,
+    pub ended_at: Option<i64>,
+    pub seconds: i64,
+    #[serde(default)]
+    pub note: String,
+}
+
 /// Everything a project starts with, from the New Project form in the sidebar.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
 pub struct NewProject {
