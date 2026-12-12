@@ -350,6 +350,15 @@ foreach ($theme in @('light', 'dark')) {
         Shot 'new-project-created'
     }
 
+    Step 'keyboard shortcuts cheat sheet' {
+        Invoke-Ui 'menu-help'
+        Invoke-Ui 'command-shortcuts'
+        Wait 'shortcuts-dialog'
+        Shot 'shortcuts-dialog' -Screen
+        Keys 'esc'
+        Gone 'shortcuts-dialog'
+    }
+
     Step 'settings window' {
         Invoke-Ui 'menu-file'
         Invoke-Ui 'command-settings'

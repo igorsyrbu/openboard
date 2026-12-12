@@ -645,7 +645,7 @@ public sealed class MainWindow : Window
             Content = new ScrollViewer { Content = body, MaxHeight = 460, Padding = new Thickness(0, 0, 12, 0) },
             CloseButtonText = "Done",
             DefaultButton = ContentDialogButton.Close,
-        };
+        }.Id("shortcuts-dialog");
         _ = ShowDialog(dialog);
     }
 
