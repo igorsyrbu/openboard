@@ -76,4 +76,64 @@ final class BoardDropLayoutTests: XCTestCase {
         XCTAssertNil(geometry.cards["task"])
     }
 
+    @MainActor func testReturningToLastSlotSurvivesOutgoingPlaceholderCallbacks() async {
+        let geometry = BoardGeometry()
+        let outgoing = UUID(), returning = UUID()
+        let old = CGRect(x: 0, y: 300, width: 240, height: 80)
+        let new = old.offsetBy(dx: 0, dy: -80)
+        // Same lane AND slot, but two view lifetimes during an animated round trip.
+        geometry.registerPlaceholder(laneID: "source", slot: 3, owner: outgoing)
+        geometry.measurePlaceholder(old, laneID: "source", slot: 3, owner: outgoing)
+        geometry.registerPlaceholder(laneID: "source", slot: 3, owner: returning)
+        geometry.measurePlaceholder(new, laneID: "source", slot: 3, owner: returning)
+        geometry.measurePlaceholder(old, laneID: "source", slot: 3, owner: outgoing)
+        XCTAssertEqual(geometry.placeholders["source"]?.frame, new)
+        geometry.removePlaceholder(laneID: "source", owner: outgoing)
+        XCTAssertEqual(geometry.placeholders["source"]?.frame, new)
+        XCTAssertEqual(geometry.placeholders["source"]?.slot, 3)
+        geometry.removePlaceholder(laneID: "source", owner: returning)
+        XCTAssertNil(geometry.placeholders["source"])
+    }
+
+    @MainActor func testPlaceholderOwnersClearTogether() async {
+        let geometry = BoardGeometry()
+        let first = UUID(), second = UUID()
+        let frame = CGRect(x: 0, y: 0, width: 240, height: 80)
+        geometry.registerPlaceholder(laneID: "source", slot: 0, owner: first)
+        geometry.measurePlaceholder(frame, laneID: "source", slot: 0, owner: first)
+        geometry.registerPlaceholder(laneID: "source", slot: 0, owner: second)
+        geometry.measurePlaceholder(frame, laneID: "source", slot: 0, owner: second)
+        geometry.removePlaceholder(laneID: "source", owner: first)
+        XCTAssertNotNil(geometry.placeholders["source"])
+        geometry.clearPlaceholders()
+        geometry.removePlaceholder(laneID: "source", owner: second)
+        XCTAssertTrue(geometry.placeholders.isEmpty)
+    }
+
+
+    @MainActor func testRemovedOwnerCannotReviveWithLateMeasurement() async {
+        let geometry = BoardGeometry()
+        let old = UUID(), new = UUID()
+        let frame = CGRect(x: 10, y: 20, width: 240, height: 80)
+        geometry.registerPlaceholder(laneID: "lane", slot: 0, owner: old)
+        geometry.measurePlaceholder(frame, laneID: "lane", slot: 0, owner: old)
+        geometry.removePlaceholder(laneID: "lane", owner: old)
+        geometry.registerPlaceholder(laneID: "lane", slot: 0, owner: new)
+        geometry.measurePlaceholder(frame, laneID: "lane", slot: 0, owner: new)
+        XCTAssertFalse(geometry.measurePlaceholder(frame.offsetBy(dx: 100, dy: 100), laneID: "lane", slot: 0, owner: old))
+        XCTAssertEqual(geometry.placeholders["lane"]?.frame, frame)
+        geometry.clearPlaceholders()
+        XCTAssertFalse(geometry.measurePlaceholder(frame, laneID: "lane", slot: 0, owner: new))
+    }
+
+    @MainActor func testInvalidOrWrongSlotFramesCannotStartLanding() async {
+        let geometry = BoardGeometry(), owner = UUID()
+        geometry.registerPlaceholder(laneID: "lane", slot: 1, owner: owner)
+        for frame in [CGRect.zero, CGRect(x: 0, y: 0, width: 240, height: 1),
+                      CGRect(x: CGFloat.infinity, y: 0, width: 240, height: 80)] {
+            XCTAssertFalse(geometry.measurePlaceholder(frame, laneID: "lane", slot: 1, owner: owner))
+        }
+        XCTAssertFalse(geometry.measurePlaceholder(CGRect(x: 0, y: 0, width: 240, height: 80), laneID: "lane", slot: 0, owner: owner))
+        XCTAssertNil(geometry.placeholders["lane"])
+    }
 }

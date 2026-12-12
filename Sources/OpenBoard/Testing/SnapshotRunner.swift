@@ -29,6 +29,15 @@ enum SnapshotRunner {
 
         try? await Task.sleep(for: .milliseconds(300))
         logLights(window, "at launch")
+        if ProcessInfo.processInfo.environment["APP_DRAG_DROP_TEST"] == "1" {
+            await checkDrops(model: model, window: window, output: output)
+            NSApp.terminate(nil)
+            return
+        }
+        if ProcessInfo.processInfo.environment["APP_DRAG_RETURN_TEST"] == "1" {
+            await checkDragReturn(model: model, window: window, output: output)
+            return
+        }
         if ProcessInfo.processInfo.environment["APP_DRAG_RELEASE_TEST"] == "1" {
             await checkNativeDragRelease(model: model, window: window, output: output)
             return
@@ -1065,6 +1074,80 @@ enum SnapshotRunner {
         let lane = model.tasks.first { $0.id == task.id }.flatMap { moved in model.lanes.first { $0.id == moved.laneId } }
         log("DROP \(name): glide ended at \(landing.map { "\($0)" } ?? "-"), card at \(landed.map { "\($0)" } ?? "-"), "
             + "gap \(gap.map { String(format: "%.2f", $0) } ?? "-") pt, lane \(lane?.name ?? "-"), still dragging: \(model.dragging != nil)")
+    }
+
+    /// Controller-driven layout regression; native gesture lifetime is checked separately.
+    private static func checkDragReturn(model: AppModel, window: NSWindow, output: URL) async {
+        func require(_ condition: @autoclosure () -> Bool, _ message: String) {
+            guard condition() else { log("RETURN FAIL: \(message)"); exit(1) }
+        }
+        do {
+            for onlyCard in [false, true] {
+                // Own every fixture. Never delete tasks from a pre-existing lane.
+                let project = try model.store.createProject(name: "Drag return fixture")
+                let lanes = try model.store.lanes(projectId: project.id)
+                guard let source = lanes.first(where: { $0.status == .todo }),
+                      let other = lanes.first(where: { $0.status == .doing }) else {
+                    log("RETURN FAIL: fixture lanes missing"); exit(1)
+                }
+                if !onlyCard { _ = try model.store.createTask(laneId: source.id, title: "First card", atTop: false) }
+                let task = try model.store.createTask(laneId: source.id, title: "Returning card", atTop: false)
+                _ = try model.store.createTask(laneId: other.id, title: "Other lane card", atTop: false)
+                model.reload()
+                model.destination = .project(project.id)
+                model.projectTab = .workItems
+                model.clearFilters()
+                try await Task.sleep(for: .milliseconds(600))
+                require(model.tasks(in: source).count == (onlyCard ? 1 : 2), "wrong fixture card count")
+                let drag = model.boardDrag
+                for pause in [40, 200, 400] {
+                    guard let frame = drag.geometry.cards[task.id], let viewport = drag.geometry.viewports[other.id] else {
+                        log("RETURN FAIL: source card or destination viewport missing"); exit(1)
+                    }
+                    let start = CGPoint(x: frame.midX, y: frame.midY)
+                    let away = CGPoint(x: viewport.midX, y: max(viewport.minY + 80, start.y))
+                    drag.update(task, location: CGPoint(x: start.x + 12, y: start.y), start: start, model: model)
+                    try await Task.sleep(for: .milliseconds(80))
+                    for _ in 0..<3 {
+                        drag.update(task, location: away, start: start, model: model)
+                        require(model.dragging?.target?.laneID == other.id, "never targeted other lane")
+                        try await Task.sleep(for: .milliseconds(pause))
+                        drag.update(task, location: start, start: start, model: model)
+                        try await Task.sleep(for: .milliseconds(pause))
+                    }
+                    let expectedSlot = onlyCard ? 0 : 1
+                    require(model.dragging?.target == DropTarget(laneID: source.id, slot: expectedSlot), "not returning to final slot")
+                    require(drag.geometry.placeholders[source.id]?.slot == expectedSlot, "return placeholder not measured")
+                    let commits = drag.testCommittedDrops
+                    drag.testLandingOrigin = nil
+                    drag.end(task, model: model)
+                    try await Task.sleep(for: .milliseconds(800))
+                    let saved = try model.store.tasks(projectId: project.id).filter { $0.laneId == source.id && $0.archivedAt == nil }
+                    require(drag.testCommittedDrops == commits + 1, "drop was cancelled or write failed")
+                    require(model.errorMessage == nil, "store reported an error")
+                    require(saved.count == (onlyCard ? 1 : 2) && saved.last?.id == task.id, "persisted count/order mismatch")
+                    require(model.dragging == nil && drag.pointer.task == nil, "drag did not finish")
+                    guard let landing = drag.testLandingOrigin, let landed = drag.geometry.cards[task.id]?.origin else {
+                        log("RETURN FAIL: missing landing geometry"); exit(1)
+                    }
+                    let gap = hypot(landing.x - landed.x, landing.y - landed.y)
+                    log("RETURN only=\(onlyCard) pause=\(pause) measured=true visited=true slot=\(expectedSlot) committed=true cleared=true gap=\(String(format: "%.2f", gap)) pt")
+                    require(gap <= 1, "landing gap exceeds 1 pt")
+                }
+                if onlyCard {
+                    for (mode, appearance) in modes {
+                        NSApp.appearance = NSAppearance(named: appearance)
+                        try await Task.sleep(for: .milliseconds(300))
+                        capture(window, to: output.appending(path: "return-\(mode).png"))
+                    }
+                }
+            }
+            log("RETURN PASS: all six layout round trips")
+            exit(0)
+        } catch {
+            log("RETURN FAIL: \(error)")
+            exit(1)
+        }
     }
 
     /// Exercise actual mouse delivery: controller-only tests cannot detect a recycled gesture owner.

@@ -34,7 +34,50 @@ final class BoardGeometry {
         if cardMeasurements[id]?.isEmpty == true { cardMeasurements[id] = nil }
     }
 
-    var placeholders: [String: BoardPlaceholder] = [:]
+    private(set) var placeholders: [String: BoardPlaceholder] = [:]
+    private var placeholderOwners: [UUID: (laneID: String, slot: Int, generation: Int)] = [:]
+    private var placeholderMeasurements: [String: [UUID: (generation: Int, value: BoardPlaceholder)]] = [:]
+
+    /// Only appearance creates a lease. A late geometry callback cannot revive a removed view.
+    func registerPlaceholder(laneID: String, slot: Int, owner: UUID) {
+        guard placeholderOwners[owner] == nil else { return }
+        placeholderOwners[owner] = (laneID, slot, nextGeneration)
+        nextGeneration += 1
+    }
+
+    @discardableResult
+    func measurePlaceholder(_ frame: CGRect, laneID: String, slot: Int, owner: UUID) -> Bool {
+        guard let lease = placeholderOwners[owner], lease.laneID == laneID, lease.slot == slot,
+              frame.origin.x.isFinite, frame.origin.y.isFinite,
+              frame.width.isFinite, frame.height.isFinite, frame.width > 0, frame.height >= 44 else { return false }
+        placeholderMeasurements[laneID, default: [:]][owner] =
+            (lease.generation, BoardPlaceholder(slot: slot, frame: frame))
+        resolvePlaceholder(laneID)
+        return true
+    }
+
+    func removePlaceholder(laneID: String, owner: UUID) {
+        placeholderOwners[owner] = nil
+        placeholderMeasurements[laneID]?[owner] = nil
+        resolvePlaceholder(laneID)
+    }
+
+    func clearPlaceholders(laneID: String? = nil) {
+        if let laneID {
+            placeholderOwners = placeholderOwners.filter { $0.value.laneID != laneID }
+            placeholderMeasurements[laneID] = nil
+            placeholders[laneID] = nil
+        } else {
+            placeholderOwners.removeAll()
+            placeholderMeasurements.removeAll()
+            placeholders.removeAll()
+        }
+    }
+
+    private func resolvePlaceholder(_ laneID: String) {
+        placeholders[laneID] = placeholderMeasurements[laneID]?.values.max { $0.generation < $1.generation }?.value
+        if placeholderMeasurements[laneID]?.isEmpty == true { placeholderMeasurements[laneID] = nil }
+    }
 }
 
 /// Either animation or storage can finish first. Finish the visual handoff exactly once.
@@ -78,6 +121,8 @@ final class BoardDrag: NSObject {
     #if TEST_TOOLS
     var testBoardFrame: CGRect = .zero
     var testEndCalls = 0
+    var testCommittedDrops = 0
+    var testLandingOrigin: CGPoint?
     #endif
     var viewportWidth: CGFloat = 0
     var scrollBy: ((CGFloat) -> Bool)?
@@ -89,6 +134,7 @@ final class BoardDrag: NSObject {
     private var origin: CGPoint = .zero
     private var retargetScheduled = false
     private var pendingDrop: TaskItem?
+    private var dropRecovery: Task<Void, Never>?
     private var pendingCompletion: BoardDropCompletion?
 
     /// A plain curve, not a spring: it ends exactly on time, so the real card takes over without a wait.
@@ -120,7 +166,7 @@ final class BoardDrag: NSObject {
         updateAutoScroll(model: model)
     }
 
-    func end(_ task: TaskItem, model: AppModel) {
+    func end(_ task: TaskItem, model: AppModel, allowEstimate: Bool = false) {
         #if TEST_TOOLS
         testEndCalls += 1
         #endif
@@ -128,13 +174,25 @@ final class BoardDrag: NSObject {
         stopAutoScroll()
         if let target = dragging.target, let lane = model.lanes.first(where: { $0.id == target.laneID }) {
             model.dragging?.isLanding = true
-            guard let placeholder = geometry.placeholders[lane.id], placeholder.slot == target.slot else {
-                // A fast release can precede the placeholder's first layout. Continue from its
-                // geometry callback instead of inventing a landing point or cancelling the drop.
-                pendingDrop = task
+            let measured = geometry.placeholders[lane.id].flatMap { $0.slot == target.slot ? $0.frame.origin : nil }
+            let landing = measured ?? (allowEstimate ? estimatedOrigin(target, taskID: task.id, model: model) : nil)
+            guard let landing else {
+                if allowEstimate {
+                    returnHome(task.id, model: model)
+                } else if pendingDrop == nil {
+                    pendingDrop = task
+                    let token = session
+                    // Geometry normally resumes this immediately. Bound the exceptional missing-
+                    // callback path, including hidden lanes, without polling the normal drag loop.
+                    dropRecovery = Task { [weak self, weak model] in
+                        do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
+                        guard let self, let model, self.session == token, self.pendingDrop != nil else { return }
+                        self.end(task, model: model, allowEstimate: true)
+                    }
+                }
                 return
             }
-            pendingDrop = nil
+            cancelDropRecovery()
             let others = otherCards(in: lane, without: task.id, model: model)
             let all = model.tasks(in: lane).filter { $0.id != task.id }
             let index = target.slot < others.count
@@ -158,7 +216,10 @@ final class BoardDrag: NSObject {
                 }
             }
             pendingCompletion = completion
-            glide(to: placeholder.frame.origin) {
+            #if TEST_TOOLS
+            testLandingOrigin = landing
+            #endif
+            glide(to: landing) {
                 completion.animationFinished = true
                 completion.finishIfReady()
             }
@@ -167,6 +228,9 @@ final class BoardDrag: NSObject {
                 // Reflow as soon as the commit succeeds, concurrently with the remaining glide.
                 // Only the visual handoff waits for both events; no second delayed lane animation.
                 if case .success(let saved) = result {
+                    #if TEST_TOOLS
+                    testCommittedDrops += 1
+                    #endif
                     model.settle(task.id)
                     withAnimation(Board.motion) { model.acceptBoardMove(saved, ifUnchangedSince: revision) }
                 }
@@ -179,6 +243,7 @@ final class BoardDrag: NSObject {
     }
 
     private func returnHome(_ taskID: String, model: AppModel) {
+        cancelDropRecovery()
         let token = session
         withAnimation(Board.motion) {
             model.dragging?.target = nil
@@ -201,7 +266,7 @@ final class BoardDrag: NSObject {
         guard let frame = geometry.cards[task.id] else { return }
         session = UUID()
         origin = frame.origin
-        geometry.placeholders = [:]
+        geometry.clearPlaceholders()
         pointer.task = task
         pointer.size = frame.size
         pointer.grabOffset = CGSize(width: start.x - frame.minX, height: start.y - frame.minY)
@@ -257,18 +322,55 @@ final class BoardDrag: NSObject {
 
     private func reset() {
         stopAutoScroll()
-        pendingDrop = nil
+        cancelDropRecovery()
         pointer.task = nil
         pointer.landing = nil
         pointer.isLifted = false
         NSCursor.pop()
     }
 
-    func measuredPlaceholder(_ frame: CGRect, laneID: String, slot: Int, model: AppModel) {
-        geometry.placeholders[laneID] = BoardPlaceholder(slot: slot, frame: frame)
+    func measuredPlaceholder(_ frame: CGRect, laneID: String, slot: Int, owner: UUID, model: AppModel) {
+        guard geometry.measurePlaceholder(frame, laneID: laneID, slot: slot, owner: owner) else { return }
         if let task = pendingDrop, model.dragging?.target == DropTarget(laneID: laneID, slot: slot) {
             end(task, model: model)
         }
+    }
+
+    private func cancelDropRecovery() {
+        dropRecovery?.cancel()
+        dropRecovery = nil
+        pendingDrop = nil
+    }
+
+    func removedPlaceholder(laneID: String, owner: UUID, model: AppModel) {
+        geometry.removePlaceholder(laneID: laneID, owner: owner)
+        if let task = pendingDrop { end(task, model: model) }
+    }
+
+    func removedLane(_ laneID: String, model: AppModel) {
+        geometry.orders[laneID] = nil
+        geometry.viewports[laneID] = nil
+        geometry.clearPlaceholders(laneID: laneID)
+        geometry.lanes[laneID] = nil
+        if let task = pendingDrop, model.dragging?.target?.laneID == laneID {
+            returnHome(task.id, model: model)
+        }
+    }
+
+    /// Approximate only the animation; the database index still comes from the selected slot.
+    private func estimatedOrigin(_ target: DropTarget, taskID: String, model: AppModel) -> CGPoint? {
+        guard let viewport = geometry.viewports[target.laneID], geometry.lanes[target.laneID] != nil,
+              let order = geometry.orders[target.laneID] else { return nil }
+        let ids = order.ids.filter { $0 != taskID }
+        guard target.slot >= 0, target.slot <= ids.count else { return nil }
+        if target.slot < ids.count, let next = geometry.cards[ids[target.slot]] { return next.origin }
+        if target.slot > 0, let previous = geometry.cards[ids[target.slot - 1]] {
+            let density = model.defaults.choice(SettingKey.density, default: CardDensity.comfortable)
+            return CGPoint(x: previous.minX, y: previous.maxY + density.spacing)
+        }
+        // With no neighbouring measurement there is no reliable destination: cancel gracefully.
+        guard ids.isEmpty, viewport.width > 16, viewport.height > 0 else { return nil }
+        return CGPoint(x: viewport.minX + 8, y: viewport.minY)
     }
 
     /// Scroll callbacks arrive with fresh geometry; a stationary pointer must still retarget.

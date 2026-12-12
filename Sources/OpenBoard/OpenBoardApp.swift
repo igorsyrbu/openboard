@@ -60,7 +60,18 @@ enum Launch {
         return model
     }
 
-    private static let testStore: String? = ProcessInfo.processInfo.environment["APP_STORE"]
+    private static let testStore: String? = {
+        #if TEST_TOOLS
+        if ProcessInfo.processInfo.environment["APP_DRAG_RETURN_TEST"] == "1" {
+            // Ignore caller-provided stores for this fixture, even reused paths or symlinks in /tmp.
+            let directory = "/tmp/openboard-return-\(UUID().uuidString)"
+            do { try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: false) }
+            catch { fatalError("Cannot create isolated drag fixture: \(error)") }
+            return directory + "/store.sqlite"
+        }
+        #endif
+        return ProcessInfo.processInfo.environment["APP_STORE"]
+    }()
 
     /// Test runs (a store in /tmp) get their own, freshly cleared settings, so they never touch the user's.
     static let defaults: UserDefaults = {

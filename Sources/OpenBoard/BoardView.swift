@@ -157,10 +157,7 @@ private struct LaneColumn: View {
         }
         .onDisappear {
             drag.scrollLaneBy[lane.id] = nil
-            drag.geometry.orders[lane.id] = nil
-            drag.geometry.viewports[lane.id] = nil
-            drag.geometry.placeholders[lane.id] = nil
-            drag.geometry.lanes[lane.id] = nil
+            drag.removedLane(lane.id, model: model)
         }
     }
 
@@ -247,19 +244,45 @@ private struct LaneColumn: View {
     }
 
     private func placeholder(slot: Int) -> some View {
-        DropPlaceholder(height: model.dragging?.height)
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Board.space)) } action: {
-                drag.measuredPlaceholder($0, laneID: lane.id, slot: slot, model: model)
-            }
-            .onDisappear {
-                if drag.geometry.placeholders[lane.id]?.slot == slot {
-                    drag.geometry.placeholders[lane.id] = nil
-                }
-            }
-            .matchedGeometryEffect(id: "placeholder", in: placeholderSpace)
+        LanePlaceholder(model: model, drag: drag, laneID: lane.id, slot: slot,
+                        height: model.dragging?.height, space: placeholderSpace)
             .id(slot)
     }
 }
+
+private struct LanePlaceholder: View {
+    let model: AppModel
+    let drag: BoardDrag
+    let laneID: String
+    let slot: Int
+    let height: CGFloat?
+    let space: Namespace.ID
+    @ViewState private var measurementID = UUID()
+
+    var body: some View {
+        DropPlaceholder(height: height)
+            .background {
+                GeometryReader { proxy in
+                    Color.clear.onAppear {
+                        // A last-slot placeholder can return with an identical frame. SwiftUI
+                        // need not emit onGeometryChange again, but its registration was removed.
+                        measurementID = UUID()
+                        drag.geometry.registerPlaceholder(laneID: laneID, slot: slot, owner: measurementID)
+                        drag.measuredPlaceholder(proxy.frame(in: .named(Board.space)),
+                            laneID: laneID, slot: slot, owner: measurementID, model: model)
+                    }
+                }
+            }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Board.space)) } action: {
+                drag.measuredPlaceholder($0, laneID: laneID, slot: slot, owner: measurementID, model: model)
+            }
+            .onDisappear {
+                drag.removedPlaceholder(laneID: laneID, owner: measurementID, model: model)
+            }
+            .matchedGeometryEffect(id: "placeholder", in: space)
+    }
+}
+
 
 /// A card that can be dragged. While it is dragged, its spot shows as a dashed outline; while the drag
 /// is over its own lane, the spot closes, because the landing placeholder takes over.
