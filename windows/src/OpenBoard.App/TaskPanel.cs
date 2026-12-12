@@ -37,6 +37,9 @@ public sealed class TaskPanel
     private readonly StackPanel agent = new() { Orientation = Orientation.Horizontal, Spacing = 8 };
     private FrameworkElement? agentRow;
     private readonly Button saveNotes;
+    private readonly Button attachImage;
+    private readonly StackPanel noteImages = new() { Spacing = 8 };
+    private string? lastNoteImagesKey;
     private readonly MarkdownEditor notes;
     private readonly StackPanel dates = new() { Spacing = 4 };
     private readonly DispatcherTimer pause = new() { Interval = TypingPause };
@@ -82,6 +85,7 @@ public sealed class TaskPanel
 
         saveTitle = SaveButton(SaveText).Id("panel-save-title");
         saveNotes = SaveButton(SaveText).Id("panel-save-notes");
+        attachImage = Ui.IconButton("\uEB9F", "Attach local image", AttachImageAsync, 12).Id("panel-attach-image");
         title.Id("panel-title");
         title.TextChanged += (_, _) => TextEdited();
         title.KeyDown += (_, e) =>
@@ -155,8 +159,9 @@ public sealed class TaskPanel
             Property("Module", "", module),
             agentRow = Property("Agent", "\uE945", agent));
         var notesGroup = Ui.Column(6,
-            Ui.Columns("*,auto", notesHeading, saveNotes),
-            notes.Element);
+            Ui.Columns("*,auto,auto", notesHeading, attachImage, saveNotes),
+            notes.Element,
+            noteImages);
         var details = Ui.Column(10, Group(head), Group(properties), Group(notesGroup), Group(dates));
         details.Padding = new Thickness(0, 10, 0, 16);
         detailsScroll.Content = details;
@@ -265,6 +270,7 @@ public sealed class TaskPanel
                 loadedNotes = task.Notes;
                 notes.Text = task.Notes;
             }
+            RenderNoteImages(notes.Text);
             if (themeChanged) notes.RefreshTheme();
             if (isNew) detailsScroll.ChangeView(null, 0, null, true);
 
@@ -458,5 +464,65 @@ public sealed class TaskPanel
             if (notesDirty && current.Notes == edited.Notes) loadedNotes = current.Notes;
         }
         UpdateSaveButtons();
+        RenderNoteImages(notes.Text);
+    }
+
+    private async void AttachImageAsync()
+    {
+        if (Model.SelectedTask is null) return;
+        try
+        {
+            var picker = new Windows.Storage.Pickers.FileOpenPicker();
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(shell));
+            foreach (var ext in NoteImages.SupportedExtensions) picker.FileTypeFilter.Add(ext);
+            var file = await picker.PickSingleFileAsync();
+            if (file is null) return;
+            var relative = NoteImages.SaveLocalCopy(Model.StorePath, file.Path);
+            var alt = Path.GetFileNameWithoutExtension(file.Name);
+            var snippet = $"![{alt}]({relative})";
+            var current = notes.Text;
+            notes.Text = string.IsNullOrWhiteSpace(current) ? snippet : $"{current.TrimEnd()}\n\n{snippet}";
+            SaveText();
+        }
+        catch (Exception ex)
+        {
+            Model.ErrorMessage = $"Could not attach image: {ex.Message}";
+        }
+    }
+
+    private void RenderNoteImages(string markdown)
+    {
+        var images = NoteImages.ExtractLocalImages(Model.StorePath, markdown);
+        var key = $"{Ui.IsDark}|" + string.Join('|', images.Select(item => $"{item.Alt}\0{item.FullPath}"));
+        if (key == lastNoteImagesKey) return;
+        lastNoteImagesKey = key;
+        noteImages.Children.Clear();
+        noteImages.Visibility = images.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        foreach (var (alt, fullPath) in images)
+        {
+            var img = new Image
+            {
+                Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(fullPath)),
+                MaxHeight = 180,
+                Stretch = Microsoft.UI.Xaml.Media.Stretch.Uniform,
+                HorizontalAlignment = HorizontalAlignment.Left,
+            };
+            var frame = new Border
+            {
+                Child = img,
+                CornerRadius = new CornerRadius(6),
+                BorderBrush = Ui.CardStroke,
+                BorderThickness = new Thickness(1),
+                Background = Ui.CardBackgroundSecondary,
+                Padding = new Thickness(4),
+            }.Tip(string.IsNullOrEmpty(alt) ? Path.GetFileName(fullPath) : alt);
+            var target = fullPath;
+            frame.Tapped += (_, _) =>
+            {
+                try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(target) { UseShellExecute = true }); }
+                catch { }
+            };
+            noteImages.Children.Add(frame);
+        }
     }
 }
