@@ -75,6 +75,7 @@ public sealed class ProjectStore : IDisposable
         Call<TaskItem>("set_agent_session", new { id, session = session == AgentSession.None ? "" : session.ToString().ToLowerInvariant(), agent, claim });
     public List<TaskItem> ArchivedTasks(string projectId) => Call<List<TaskItem>>("archived_tasks", new { project_id = projectId });
     public List<TaskChange> TaskHistory(string taskId) => Call<List<TaskChange>>("task_history", new { task_id = taskId });
+    public List<TaskItem> Subtasks(string taskId) => Call<List<TaskItem>>("subtasks", new { task_id = taskId });
 
 
     public SearchResults Search(string query, int limit) => Call<SearchResults>("search", new { query, limit = Index(limit) });

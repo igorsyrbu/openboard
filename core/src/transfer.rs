@@ -14,11 +14,11 @@ use crate::model::{
 const FORMAT: &str = "openboard";
 /// Version 2 added lanes, version 3 project keys, task numbers, labels, and five priorities,
 /// version 4 task types, cycles, and modules, version 5 project themes, version 6 sidebar pins, version 7 task history, version 8 archived tasks,
-/// version 9 the agent that holds a task, version 10 commit metadata, version 11 history actor.
+/// version 9 the agent that holds a task, version 10 commit metadata, version 11 history actor, version 12 parent/child tasks.
 /// Older files still import:
 /// tasks land in lanes by status and get keys and numbers on the way in, and projects get the
 /// default theme.
-const VERSION: u32 = 11;
+const VERSION: u32 = 12;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 #[serde(rename_all = "lowercase")]
@@ -180,6 +180,17 @@ pub(crate) fn import(connection: &mut Connection, json: &str, mode: ImportMode) 
          OR lane_id IN (SELECT id FROM lane WHERE status = 'done'))",
         [],
     )?;
+    // Second pass for parent_id so child tasks can appear before their parent in the file.
+    for task in &file.tasks {
+        if let Some(parent_id) = &task.parent_id
+            && parent_id != &task.id
+            && db::task(&transaction, parent_id).is_ok_and(|p| p.project_id == task.project_id)
+        {
+            let mut saved = db::task(&transaction, &task.id)?;
+            saved.parent_id = Some(parent_id.clone());
+            db::upsert_task(&transaction, &saved)?;
+        }
+    }
     // History of tasks in the file replaces what the store had for them.
     let with_history: HashSet<&str> = file.history.iter().map(|change| change.task_id.as_str()).collect();
     for task_id in &with_history {
@@ -222,8 +233,8 @@ fn place_task(connection: &Connection, task: &TaskItem, number: i64, version: u3
         task.cycle_id.clone().filter(|id| db::cycle(connection, id).is_ok_and(|c| in_project(&c.project_id)));
     let module_id =
         task.module_id.clone().filter(|id| db::module(connection, id).is_ok_and(|m| in_project(&m.project_id)));
-    let mut placed =
-        TaskItem { lane_id: lane.id, number, cycle_id, module_id, ..task.clone() }.with_status(lane.status);
+    let mut placed = TaskItem { lane_id: lane.id, number, cycle_id, module_id, parent_id: None, ..task.clone() }
+        .with_status(lane.status);
     let existing = db::task(connection, &placed.id).ok();
     let live_claim = existing.as_ref().is_some_and(|saved| saved.agent_session.holds());
     // An older export cannot express an intentional unlink.

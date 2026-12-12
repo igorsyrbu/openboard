@@ -234,6 +234,7 @@ fn dispatch(store: &ProjectStore, method: &str, args: &Value) -> Result<Result<V
         )),
         "archived_tasks" => to_json(store.archived_tasks(a.get("project_id")?)),
         "task_history" => to_json(store.task_history(a.get("task_id")?)),
+        "subtasks" => to_json(store.subtasks(a.get("task_id")?)),
 
         "search" => to_json(store.search(a.get("query")?, a.get("limit")?)),
         "search_tasks" => to_json(store.search_tasks(a.get("query")?, a.get("limit")?)),
