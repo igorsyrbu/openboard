@@ -39,6 +39,7 @@ public sealed class TaskPanel
     private readonly Button saveNotes;
     private readonly Button attachImage;
     private readonly StackPanel noteImages = new() { Spacing = 8 };
+    private string? lastNoteImagesKey;
     private readonly MarkdownEditor notes;
     private readonly StackPanel dates = new() { Spacing = 4 };
     private readonly DispatcherTimer pause = new() { Interval = TypingPause };
@@ -469,23 +470,33 @@ public sealed class TaskPanel
     private async void AttachImageAsync()
     {
         if (Model.SelectedTask is null) return;
-        var picker = new Windows.Storage.Pickers.FileOpenPicker();
-        WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(shell));
-        foreach (var ext in NoteImages.SupportedExtensions) picker.FileTypeFilter.Add(ext);
-        var file = await picker.PickSingleFileAsync();
-        if (file is null) return;
-        var relative = NoteImages.SaveLocalCopy(Model.StorePath, file.Path);
-        var alt = Path.GetFileNameWithoutExtension(file.Name);
-        var snippet = $"![{alt}]({relative})";
-        var current = notes.Text;
-        notes.Text = string.IsNullOrWhiteSpace(current) ? snippet : $"{current.TrimEnd()}\n\n{snippet}";
-        SaveText();
+        try
+        {
+            var picker = new Windows.Storage.Pickers.FileOpenPicker();
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(shell));
+            foreach (var ext in NoteImages.SupportedExtensions) picker.FileTypeFilter.Add(ext);
+            var file = await picker.PickSingleFileAsync();
+            if (file is null) return;
+            var relative = NoteImages.SaveLocalCopy(Model.StorePath, file.Path);
+            var alt = Path.GetFileNameWithoutExtension(file.Name);
+            var snippet = $"![{alt}]({relative})";
+            var current = notes.Text;
+            notes.Text = string.IsNullOrWhiteSpace(current) ? snippet : $"{current.TrimEnd()}\n\n{snippet}";
+            SaveText();
+        }
+        catch (Exception ex)
+        {
+            Model.ErrorMessage = $"Could not attach image: {ex.Message}";
+        }
     }
 
     private void RenderNoteImages(string markdown)
     {
-        noteImages.Children.Clear();
         var images = NoteImages.ExtractLocalImages(Model.StorePath, markdown);
+        var key = $"{Ui.IsDark}|" + string.Join('|', images.Select(item => $"{item.Alt}\0{item.FullPath}"));
+        if (key == lastNoteImagesKey) return;
+        lastNoteImagesKey = key;
+        noteImages.Children.Clear();
         noteImages.Visibility = images.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         foreach (var (alt, fullPath) in images)
         {
