@@ -390,6 +390,8 @@ public sealed class MainWindow : Window
             "|", Model.SelectedProject is not null,
             "|", task is not null,
             "|", task?.Status,
+            "|", task?.Agent,
+            "|", task is not null && task.AgentSession.Holds(),
             "|", task is not null && Model.CanMoveTask(task, 1),
             "|", task is not null && Model.CanMoveTask(task, -1),
             "|", Model.ShowsPageFrame,
