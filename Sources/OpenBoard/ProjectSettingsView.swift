@@ -9,6 +9,8 @@ struct ProjectSettingsView: View {
     @ViewState private var repositoryPath = ""
     @ViewState private var newLabelName = ""
     @ViewState private var newLabelColor = "blue"
+    /// Label names as typed, by label id. Save writes the ones that changed.
+    @ViewState private var labelNames: [String: String] = [:]
     @Environment(\.dismiss) private var dismiss
 
     init(model: AppModel, project: Project) {
@@ -63,7 +65,7 @@ struct ProjectSettingsView: View {
                 Section {
                     LabeledContent("Theme") {
                         Button("Edit Theme…") {
-                            if saveProject() {
+                            if commit() {
                                 dismiss()
                                 model.editTheme(of: draft)
                             }
@@ -79,7 +81,10 @@ struct ProjectSettingsView: View {
 
                 Section("Labels") {
                     ForEach(labels, id: \.id) { label in
-                        LabelRow(model: model, label: label)
+                        LabelRow(model: model, label: label, name: Binding(
+                            get: { labelNames[label.id] ?? label.name },
+                            set: { labelNames[label.id] = $0 }
+                        ))
                     }
                     HStack(spacing: 8) {
                         ColorDotMenu(selection: $newLabelColor)
@@ -98,22 +103,39 @@ struct ProjectSettingsView: View {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                Button("Save") {
-                    if saveProject() { dismiss() }
-                }
+                Button("Save", action: save)
                 .keyboardShortcut(.defaultAction)
             }
             .padding(16)
         }
         .frame(width: 520, height: 660)
+        .alert("Something Went Wrong", isPresented: isPresent(model, \.errorMessage), presenting: model.errorMessage) { _ in
+            Button("OK") {}
+        } message: { message in
+            Text(message)
+        }
     }
 
-    private func saveProject() -> Bool {
-        guard model.attempt({
-            try model.store.setProjectRepository(projectId: draft.id, path: repositoryPath.isEmpty ? nil : repositoryPath)
-            return true
-        }) == true else { return false }
-        return model.updateProject(draft)
+    private func save() {
+        if commit() { dismiss() }
+    }
+
+    /// Writes everything in the sheet at once: the project, renamed labels, a label typed but not
+    /// yet added, and the linked repository. If the store refuses any of it, nothing is written and the typed text stays.
+    private func commit() -> Bool {
+        let renamed = labels.compactMap { label -> TaskLabel? in
+            guard let name = labelNames[label.id], name != label.name else { return nil }
+            var edited = label
+            edited.name = name
+            return edited
+        }
+        guard model.saveProjectSettings(
+            draft, labels: renamed, newLabelName: newLabelName, newLabelColor: newLabelColor,
+            repository: repositoryPath.isEmpty ? nil : repositoryPath)
+        else { return false }
+        labelNames = [:]
+        newLabelName = ""
+        return true
     }
 
     private func chooseRepository() {
@@ -134,13 +156,13 @@ struct ProjectSettingsView: View {
 private struct LabelRow: View {
     let model: AppModel
     let label: TaskLabel
-    @ViewState private var name: String
+    @Binding var name: String
     @ViewState private var color: String
 
-    init(model: AppModel, label: TaskLabel) {
+    init(model: AppModel, label: TaskLabel, name: Binding<String>) {
         self.model = model
         self.label = label
-        _name = State(initialValue: label.name)
+        _name = name
         _color = State(initialValue: label.color)
     }
 
@@ -150,7 +172,6 @@ private struct LabelRow: View {
             TextField("Label", text: $name)
                 .labelsHidden()
                 .textFieldStyle(.plain)
-                .onSubmit(save)
             Button(role: .destructive) {
                 model.deleteLabel(label)
             } label: {
@@ -160,14 +181,12 @@ private struct LabelRow: View {
             .controlSize(.small)
             .help("Delete label")
         }
-        .onChange(of: color) { save() }
-    }
-
-    private func save() {
-        var edited = label
-        edited.name = name
-        edited.color = color
-        model.updateLabel(edited)
+        .onChange(of: color) {
+            // The color saves at once; the name waits for Save.
+            var edited = label
+            edited.color = color
+            model.updateLabel(edited)
+        }
     }
 }
 

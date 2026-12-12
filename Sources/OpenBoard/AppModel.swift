@@ -82,6 +82,9 @@ final class AppModel {
     private(set) var tasks: [TaskItem] = []
     private var tasksByLane: [String: [TaskItem]] = [:]
     @ObservationIgnored private(set) var taskRevision: UInt64 = 0
+    /// Bumped by every reload. Lookups for a project that isn't open read the store directly, which
+    /// SwiftUI can't watch, so they read this too and their views redraw when the data changes.
+    private(set) var storeRevision: UInt64 = 0
     /// Sidebar pins of every active project.
     private(set) var pinsByProject: [String: [Pin]] = [:]
 
@@ -295,17 +298,20 @@ final class AppModel {
 
     func lanes(forProject projectID: String) -> [Lane] {
         if projectID == selectedProject?.id { return lanes }
+        _ = storeRevision
         return attempt { try store.lanes(projectId: projectID) } ?? []
     }
 
     func labels(forProject projectID: String) -> [TaskLabel] {
         if projectID == selectedProject?.id { return labels }
+        _ = storeRevision
         return attempt { try store.labels(projectId: projectID) } ?? []
     }
 
 
     func tasks(forProject projectID: String) -> [TaskItem] {
         if projectID == selectedProject?.id { return tasks }
+        _ = storeRevision
         return attempt { try store.tasks(projectId: projectID) } ?? []
     }
 
@@ -340,6 +346,7 @@ final class AppModel {
 
     func modules(forProject projectID: String) -> [Module] {
         if projectID == selectedProject?.id { return modules }
+        _ = storeRevision
         return attempt { try store.modules(projectId: projectID) } ?? []
     }
 
@@ -371,6 +378,7 @@ final class AppModel {
 
     func reloadTasks() {
         taskRevision &+= 1
+        storeRevision &+= 1
         switch destination {
         case .project(let id):
             lanes = attempt { try store.lanes(projectId: id) } ?? []
