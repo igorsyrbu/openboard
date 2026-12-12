@@ -45,6 +45,7 @@ openboard done WEB-12                               move to the Done lane
 openboard archive WEB-12                            hide it from the board; kept, with its history
 openboard restore WEB-12                            bring an archived item back to its lane
 openboard delete WEB-12 --yes                       delete for good (no undo); prefer archive
+openboard import-file WEB export.csv                import Jira CSV, Linear CSV, or GitHub gh JSON offline
 openboard mcp                                       run as an MCP server on stdin and stdout
 ```
 
