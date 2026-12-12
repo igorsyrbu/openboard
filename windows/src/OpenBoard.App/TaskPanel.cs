@@ -291,9 +291,10 @@ public sealed class TaskPanel
             clearDue.Visibility = task.DueDate is null ? Visibility.Collapsed : Visibility.Visible;
             RenderLabels(task);
             RenderAgent(task);
-            RenderDates(task);
+            var history = Model.History(task);
+            RenderDates(task, history);
             UpdateSaveButtons();
-            if (showsHistory) RenderHistory(task);
+            if (showsHistory) RenderHistory(history);
         }
         finally
         {
@@ -337,20 +338,20 @@ public sealed class TaskPanel
         labels.Children.Add(add);
     }
 
-    private void RenderDates(TaskItem task)
+    private void RenderDates(TaskItem task, IReadOnlyList<TaskChange> history)
     {
         dates.Children.Clear();
         void Line(string name, long millis) =>
             dates.Children.Add(Ui.Columns("96,*", Ui.Caption(name), Ui.Text(Day.Timestamp(millis), 12, null, Ui.TextSecondary)));
         Line("Created", task.CreatedAt);
-        var history = Model.History(task);
         if (history.Count > 0 && history[^1].At > task.CreatedAt) Line("Updated", history.Max(change => change.At));
         if (task.CompletedAt is { } completed) Line("Completed", completed);
     }
 
-    private void RenderHistory(TaskItem task)
+    private void RenderHistory(TaskItem task) => RenderHistory(Model.History(task));
+
+    private void RenderHistory(IReadOnlyList<TaskChange> changes)
     {
-        var changes = Model.History(task);
         if (changes.Count == 0)
         {
             historyScroll.Content = Ui.Unavailable("", "No Changes Yet", "Edits to this work item show here.").Margin(0, 60, 0, 0);

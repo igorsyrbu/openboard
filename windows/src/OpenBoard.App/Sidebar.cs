@@ -89,6 +89,22 @@ public sealed class SidebarView
         SyncFlyouts();
     }
 
+    internal void RenderPagesOnly()
+    {
+        var dark = shell.Backdrop.SidebarIsDark();
+        var saved = Ui.IsDark;
+        ApplyTheme();
+        Ui.IsDark = dark;
+        try
+        {
+            Pager.RenderPages(pages);
+        }
+        finally
+        {
+            Ui.IsDark = saved;
+        }
+    }
+
     private void RenderHome()
     {
         homeArea.Children.Clear();
@@ -577,8 +593,9 @@ public sealed class SidebarPager : IPager
         side = forward ? 1 : -1;
         offset = 0;
         pendingTarget = id;
-        landed = false;
-        Animate(-side * Width, 260);
+        landed = true;
+        model.LandPager(id);
+        Animate(-side * Width, 110);
         shell.Invalidate();
     }
 
@@ -661,8 +678,10 @@ public sealed class SidebarPager : IPager
             }
         }, () =>
         {
+            var wasLanded = landed;
             Reset();
-            shell.Invalidate();
+            if (wasLanded) sidebar.RenderPagesOnly();
+            else shell.Invalidate();
         });
     }
 
