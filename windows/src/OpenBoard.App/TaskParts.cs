@@ -117,6 +117,8 @@ public static class Parts
 
     public static Border ModuleChip(Module module) => Chip(Ui.Icon("", 11, Ui.TextSecondary), module.Name, tip: "Module");
 
+    public static Border BlockedChip() => Chip(Ui.Icon("", 11, Ui.Critical), "Blocked", Ui.Critical, "Blocked by an unfinished work item");
+
     public static FrameworkElement ProgressBar(double fraction, Brush tint, double height = 4)
     {
         var track = new Grid { Height = height, CornerRadius = new CornerRadius(height / 2), Background = Ui.Divider };
@@ -168,6 +170,7 @@ public static class Parts
         var pinned = model.IsPinned(PinKind.Task, task.Id, task.ProjectId);
         return Ui.Menu(
             Ui.Item("Open…", () => model.OpenInSheet(task), "", "task-menu-open"),
+            Ui.Item("Add Link…", () => model.TaskAddingLink = task, "", "task-menu-add-link"),
             Ui.Item("Rename", () =>
             {
                 model.SelectedTaskId = task.Id;

@@ -339,6 +339,7 @@ public sealed class BoardView
         var showsDue = Settings.Bool(SettingKey.ShowDueDate) && task.DueDate is not null;
         var showsLabels = Settings.Bool(SettingKey.ShowLabels) && labels.Count > 0;
         var showsModule = Settings.Bool(SettingKey.ShowModule) && module is not null;
+        var isBlocked = Model.IsBlocked(task.Id);
         var isDone = task.Status == TaskStatus.Done;
 
         var column = new StackPanel { Spacing = density.Spacing() };
@@ -373,9 +374,10 @@ public sealed class BoardView
             }
             column.Children.Add(title);
         }
-        if (showsPriority || showsDue || showsLabels || showsModule || task.AgentSession.Holds())
+        if (isBlocked || showsPriority || showsDue || showsLabels || showsModule || task.AgentSession.Holds())
         {
             var chips = new FlowPanel { Spacing = 4 };
+            if (isBlocked) chips.Children.Add(Parts.BlockedChip());
             if (showsPriority) chips.Children.Add(Parts.Chip(Parts.PriorityIcon(task.Priority, 11), task.Priority.Title()));
             if (showsLabels)
             {
