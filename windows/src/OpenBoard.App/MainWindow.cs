@@ -649,6 +649,55 @@ public sealed class MainWindow : Window
         "claude mcp add openboard -- openboard mcp\n\nTurn on Settings › General › “Add openboard to PATH” to use it from any terminal. " +
         "Every change shows in the app within a second, and each edit is kept in the work item's History.");
 
+    public void ShowShortcuts()
+    {
+        var body = Ui.Column(12);
+        foreach (var (heading, items) in Commands.Menus(this))
+        {
+            var rows = new List<(string Label, string Keys)>();
+            var addedGoTo = false;
+            foreach (var command in items.OfType<AppCommand>().Where(c => c.HasShortcut))
+            {
+                if (command.Id.StartsWith("go-", StringComparison.Ordinal))
+                {
+                    if (!addedGoTo)
+                    {
+                        addedGoTo = true;
+                        rows.Add(("Go to Project 1–9", "Alt+1 – Alt+9"));
+                    }
+                    continue;
+                }
+                rows.Add((command.Title.TrimEnd('…'), command.AllShortcutsText));
+            }
+            if (rows.Count == 0) continue;
+
+            var group = Ui.Column(4, Ui.BodyStrong(heading));
+            foreach (var (label, keys) in rows)
+            {
+                var badge = new Border
+                {
+                    Background = Ui.SubtleSecondary,
+                    BorderBrush = Ui.CardStroke,
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(4),
+                    Padding = new Thickness(6, 2, 6, 2),
+                    Child = Ui.Text(keys, 12, null, Ui.TextSecondary),
+                };
+                group.Children.Add(Ui.Columns("*,auto", Ui.Text(label, 13), badge));
+            }
+            body.Children.Add(group);
+        }
+
+        var dialog = new ContentDialog
+        {
+            Title = "Keyboard Shortcuts",
+            Content = new ScrollViewer { Content = body, MaxHeight = 460, Padding = new Thickness(0, 0, 12, 0) },
+            CloseButtonText = "Done",
+            DefaultButton = ContentDialogButton.Close,
+        }.Id("shortcuts-dialog");
+        _ = ShowDialog(dialog);
+    }
+
     public Task<bool> Confirm(string title, string message, string confirm, bool destructive = true) =>
         presenter.Confirm(title, message, confirm, destructive);
 

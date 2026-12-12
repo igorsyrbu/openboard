@@ -205,11 +205,12 @@ Every action has a menu item (title-bar `MenuBar`: File, View, Project, Task) an
 | ⌃⌘I, ⌃⌘R, ⇧⌘T, ⌥⌘, | Ctrl+Alt+I, Ctrl+Alt+R, Ctrl+Shift+T, Ctrl+Alt+, | Icon, rename, theme, project settings |
 | ⌃⌘M, ⌥⌘E, ⌥⌘P, ⌃⌘A | Ctrl+Alt+M, Ctrl+Alt+E, Ctrl+Alt+P, Ctrl+Alt+A | New module, export project, manage, archive project |
 | ⇧⌘I / ⇧⌘E | Ctrl+Shift+I / Ctrl+Shift+E | Import / Export |
-| ⌘K, ⌘0, ⌘1–4 | Ctrl+K, Ctrl+0, Ctrl+1–4 | Search, Home, tabs |
-| ⌥⌘← / ⌥⌘→, ⌘P, ⌃1–9 | Ctrl+Alt+← / →, Ctrl+P, Alt+1–9 | Projects |
+| ⌘K, ⌘0, ⌘1–4 | Ctrl+K / Ctrl+Shift+P, Ctrl+0, Ctrl+1–4 | Search, Home, tabs |
+| ⌥⌘← / ⌥⌘→, ⌘P, ⌃1–9 | Ctrl+Alt+← / → (or Ctrl+Tab / Ctrl+Shift+Tab), Ctrl+P, Alt+1–9 | Projects |
 | ⌥⌘F, ⌘S | Ctrl+Alt+F, Ctrl+S | Page frame, sidebar |
 | ⌘O, ⇧⌘R, ⌘], ⌘[, ⌘↩ | Ctrl+O, Ctrl+Shift+R, Ctrl+], Ctrl+[, Ctrl+Enter | Task open, rename, next/previous lane, done |
 | ⌘, | Ctrl+, | Settings |
+| — | Ctrl+/ | Keyboard shortcuts cheat sheet |
 
 Destructive items have no text-editing shortcut (Delete only acts on the board/list, not in fields).
 
