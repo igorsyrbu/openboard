@@ -65,7 +65,7 @@ while MCP records the client's `clientInfo.name` and app edits record `""`.
 
 Add it to Claude Code with `claude mcp add openboard -- openboard mcp`. Tools: `set_project_repository`, `list_projects`,
 `list_tasks`, `get_task`, `search_tasks`, `create_task`, `update_task`, `claim_task`,
-`release_task`, `archive_task`, `restore_task`. They take the same fields as the command, in
+`release_task`, `log_time`, `start_timer`, `stop_timer`, `list_time`, `archive_task`, `restore_task`. They take the same fields as the command, in
 snake_case (`append_notes`, `add_labels`, `include_done`, `archived`, `agent_session`). There is no delete tool: archive instead, which the user
 can undo in the app.
 

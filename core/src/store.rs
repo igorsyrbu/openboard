@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use rusqlite::{Connection, TransactionBehavior};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 
 use crate::db;
 use crate::error::CoreError;
@@ -865,7 +865,7 @@ impl ProjectStore {
                 [&task_id],
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
-            .ok();
+            .optional()?;
         let Some((id, started_at, note)) = running else {
             return Ok(None);
         };

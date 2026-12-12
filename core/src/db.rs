@@ -391,7 +391,6 @@ pub(crate) fn delete_change(conn: &Connection, seq: i64) -> Result<(), CoreError
     Ok(())
 }
 
-/// A task's changes, newest first; `None` gives every task's, oldest first, for export.
 /// Every logged time entry, oldest first, for export.
 pub(crate) fn all_time_entries(conn: &Connection) -> Result<Vec<TimeEntry>, CoreError> {
     let mut statement = conn.prepare_cached(
@@ -422,6 +421,7 @@ pub(crate) fn upsert_time_entry(conn: &Connection, entry: &TimeEntry) -> Result<
     Ok(())
 }
 
+/// A task's changes, newest first; `None` gives every task's, oldest first, for export.
 pub(crate) fn task_changes(conn: &Connection, task_id: Option<&str>) -> Result<Vec<TaskChange>, CoreError> {
     let order = if task_id.is_some() { "DESC" } else { "ASC" };
     let sql = format!(
