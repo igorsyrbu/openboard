@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -10,20 +11,20 @@ use crate::model::{
 
 type Migration = fn(&Connection) -> Result<(), CoreError>;
 
-const MIGRATIONS: &[Migration] = &[
-    create_projects_and_tasks,
-    add_lanes,
-    add_keys_numbers_and_labels,
-    add_kinds_cycles_and_modules,
-    add_project_themes,
-    add_pins,
-    add_task_history,
-    add_task_archive,
-    add_task_agent,
-    add_task_agent_claim,
-    add_task_commit_metadata,
-    add_project_repository,
-    add_history_actor,
+const MIGRATIONS: &[(&str, Migration)] = &[
+    ("create_projects_and_tasks", create_projects_and_tasks),
+    ("add_lanes", add_lanes),
+    ("add_keys_numbers_and_labels", add_keys_numbers_and_labels),
+    ("add_kinds_cycles_and_modules", add_kinds_cycles_and_modules),
+    ("add_project_themes", add_project_themes),
+    ("add_pins", add_pins),
+    ("add_task_history", add_task_history),
+    ("add_task_archive", add_task_archive),
+    ("add_task_agent", add_task_agent),
+    ("add_task_agent_claim", add_task_agent_claim),
+    ("add_task_commit_metadata", add_task_commit_metadata),
+    ("add_project_repository", add_project_repository),
+    ("add_history_actor", add_history_actor),
 ];
 
 pub(crate) const DEFAULT_LANES: [(&str, TaskStatus); 4] = [
@@ -50,10 +51,10 @@ pub(crate) fn prepare(conn: &Connection) -> Result<(), CoreError> {
     conn.execute_batch(
         "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA cache_size = -512;",
     )?;
-    // One migration per transaction, each reading the version inside it: the store opens its
-    // connection with BEGIN IMMEDIATE, so a second process opening the file at the same moment waits
-    // for the first one's migration and then sees it done, instead of running it again.
-    loop {
+    // Track applied migrations by name so parallel branches adding migrations never collide on
+    // `PRAGMA user_version` and skip an upstream migration. `PRAGMA user_version` stays updated
+    // for backward compatibility with older binaries checking for newer stores.
+    {
         let transaction = conn.unchecked_transaction()?;
         let applied: i64 = transaction.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         let applied = usize::try_from(applied).unwrap_or(usize::MAX);
@@ -62,13 +63,96 @@ pub(crate) fn prepare(conn: &Connection) -> Result<(), CoreError> {
                 message: format!("The data file was written by a newer OpenBoard (schema {applied})."),
             });
         }
-        let Some(migrate) = MIGRATIONS.get(applied) else {
+        transaction.execute_batch("CREATE TABLE IF NOT EXISTS schema_migration (name TEXT PRIMARY KEY);")?;
+        let recorded: i64 = transaction.query_row("SELECT COUNT(*) FROM schema_migration", [], |row| row.get(0))?;
+        if recorded == 0 && applied > 0 {
+            // Backfill from pre-named-migration stores, verifying each migration's schema effect
+            // exists so any migration previously skipped by a diverged `user_version` still runs.
+            for (name, _) in &MIGRATIONS[..applied] {
+                if migration_present(&transaction, name)? {
+                    transaction.execute("INSERT OR IGNORE INTO schema_migration (name) VALUES (?1)", [name])?;
+                }
+            }
+        }
+        transaction.commit()?;
+    }
+
+    // One migration per transaction, each reading applied names inside it: the store opens its
+    // connection with BEGIN IMMEDIATE, so a second process opening the file at the same moment waits
+    // for the first one's migration and then sees it done, instead of running it again.
+    loop {
+        let transaction = conn.unchecked_transaction()?;
+        let applied_names = applied_migrations(&transaction)?;
+        let next = MIGRATIONS.iter().find(|(name, _)| !applied_names.contains(*name));
+        let Some(&(name, migrate)) = next else {
+            let current: i64 = transaction.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+            let target = MIGRATIONS.len() as i64;
+            if current < target {
+                transaction.pragma_update(None, "user_version", target)?;
+            }
             transaction.commit()?;
             return Ok(());
         };
-        migrate(&transaction)?;
-        transaction.pragma_update(None, "user_version", applied as i64 + 1)?;
+        if !migration_present(&transaction, name)? {
+            migrate(&transaction)?;
+        }
+        transaction.execute("INSERT OR IGNORE INTO schema_migration (name) VALUES (?1)", [name])?;
+        let done = MIGRATIONS.iter().filter(|(n, _)| *n == name || applied_names.contains(*n)).count() as i64;
+        let current: i64 = transaction.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        if done > current {
+            transaction.pragma_update(None, "user_version", done)?;
+        }
         transaction.commit()?;
+    }
+}
+
+fn applied_migrations(conn: &Connection) -> Result<HashSet<String>, CoreError> {
+    let mut statement = conn.prepare("SELECT name FROM schema_migration")?;
+    let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+fn has_table(conn: &Connection, table: &str) -> Result<bool, CoreError> {
+    let found: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
+        [table],
+        |row| row.get(0),
+    )?;
+    Ok(found)
+}
+
+fn has_column(conn: &Connection, table: &str, column: &str) -> Result<bool, CoreError> {
+    if !has_table(conn, table)? {
+        return Ok(false);
+    }
+    let mut statement = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let cols = statement.query_map([], |row| row.get::<_, String>(1))?;
+    for col in cols {
+        if col? == column {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn migration_present(conn: &Connection, name: &str) -> Result<bool, CoreError> {
+    match name {
+        "create_projects_and_tasks" => Ok(has_table(conn, "project")? && has_table(conn, "task")?),
+        "add_lanes" => has_table(conn, "lane"),
+        "add_keys_numbers_and_labels" => has_table(conn, "label"),
+        "add_kinds_cycles_and_modules" => has_table(conn, "module"),
+        "add_project_themes" => has_column(conn, "project", "theme_colors"),
+        "add_pins" => has_table(conn, "pin"),
+        "add_task_history" => has_table(conn, "task_change"),
+        "add_task_archive" => has_column(conn, "task", "archived_at"),
+        "add_task_agent" => Ok(has_column(conn, "task", "agent")? && has_column(conn, "task", "agent_session")?),
+        "add_task_agent_claim" => has_column(conn, "task", "agent_claim"),
+        "add_task_commit_metadata" => {
+            Ok(has_column(conn, "task", "commit_id")? && has_column(conn, "task", "commit_date")?)
+        }
+        "add_project_repository" => has_table(conn, "project_repository"),
+        "add_history_actor" => has_column(conn, "task_change", "actor"),
+        _ => Ok(false),
     }
 }
 
@@ -983,4 +1067,65 @@ pub(crate) fn create_version_one_schema(conn: &Connection) -> Result<(), CoreErr
     create_projects_and_tasks(conn)?;
     conn.pragma_update(None, "user_version", 1)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repairs_migration_skipped_by_diverged_user_version() {
+        let conn = Connection::open_in_memory().unwrap();
+        // Simulate a legacy store that bumped user_version to 12 while skipping add_task_agent.
+        for (name, migrate) in MIGRATIONS {
+            if *name == "add_task_agent" {
+                continue;
+            }
+            migrate(&conn).unwrap();
+        }
+        conn.pragma_update(None, "user_version", MIGRATIONS.len() as i64).unwrap();
+        assert!(!has_column(&conn, "task", "agent").unwrap());
+
+        prepare(&conn).unwrap();
+
+        assert!(has_column(&conn, "task", "agent").unwrap());
+        assert!(has_column(&conn, "task", "agent_session").unwrap());
+        assert!(all_tasks(&conn).unwrap().is_empty());
+        let names = applied_migrations(&conn).unwrap();
+        assert_eq!(names.len(), MIGRATIONS.len());
+    }
+
+    #[test]
+    fn applies_missing_official_migrations_alongside_branch_migration() {
+        let conn = Connection::open_in_memory().unwrap();
+        // Apply first 8 migrations and record a hypothetical branch-only migration at slot 9.
+        for (name, migrate) in &MIGRATIONS[..8] {
+            migrate(&conn).unwrap();
+            conn.execute_batch("CREATE TABLE IF NOT EXISTS schema_migration (name TEXT PRIMARY KEY);").unwrap();
+            conn.execute("INSERT INTO schema_migration (name) VALUES (?1)", [name]).unwrap();
+        }
+        conn.execute("INSERT INTO schema_migration (name) VALUES ('add_branch_only_feature')", []).unwrap();
+        conn.pragma_update(None, "user_version", 9).unwrap();
+
+        prepare(&conn).unwrap();
+
+        assert!(has_column(&conn, "task", "agent").unwrap());
+        assert!(has_column(&conn, "task", "commit_id").unwrap());
+        assert!(has_table(&conn, "project_repository").unwrap());
+        let names = applied_migrations(&conn).unwrap();
+        assert!(names.contains("add_branch_only_feature"));
+        for (name, _) in MIGRATIONS {
+            assert!(names.contains(*name), "missing {name}");
+        }
+        let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
+        assert_eq!(version, MIGRATIONS.len() as i64);
+    }
+
+    #[test]
+    fn rejects_store_written_by_newer_openboard() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "user_version", MIGRATIONS.len() as i64 + 1).unwrap();
+        let err = prepare(&conn).unwrap_err();
+        assert!(err.to_string().contains("newer OpenBoard"));
+    }
 }
