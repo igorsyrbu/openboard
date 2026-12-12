@@ -366,23 +366,33 @@ public sealed class SidebarView
     {
         spaceBar.Children.Clear();
         spaceBar.ColumnDefinitions.Clear();
+        spaceBar.Padding = new Thickness(4, 2, 4, 6);
         spaceBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         spaceBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         spaceBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        listButton = Ui.IconButton("", "All projects (Ctrl+P)", Model.ShowProjectList).Id("spacebar-list");
-        listButton.Margin = new Thickness(8, 0, 0, 0);
+        listButton = Ui.IconButton("", "All projects (Ctrl+P)", Model.ShowProjectList, 15).Id("spacebar-list");
+        listButton.Foreground = secondaryInk;
+        listButton.Margin = new Thickness(6, 0, 0, 0);
         listButton.VerticalAlignment = VerticalAlignment.Center;
         spaceBar.Children.Add(listButton);
 
-        var dots = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        var dots = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         var current = Pager.TargetId ?? Pager.CurrentId(Model);
         foreach (var project in Model.Projects)
         {
             var isCurrent = project.Id == current;
+            var targetProject = project;
+            FrameworkElement DotGraphic() => new Microsoft.UI.Xaml.Shapes.Ellipse
+            {
+                Width = 6,
+                Height = 6,
+                Fill = tertiaryInk,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
             var content = isCurrent
-                ? Parts.ProjectIcon(project, 16, dotWhenEmpty: true, foreground: primaryInk)
-                : new Microsoft.UI.Xaml.Shapes.Ellipse { Width = 6, Height = 6, Fill = tertiaryInk, VerticalAlignment = VerticalAlignment.Center };
-            var dot = new Button
+                ? Parts.ProjectIcon(targetProject, 15, dotWhenEmpty: true, foreground: primaryInk)
+                : DotGraphic();
+            var button = new Button
             {
                 Content = content,
                 Width = 32,
@@ -392,10 +402,17 @@ public sealed class SidebarView
                 BorderBrush = Ui.Transparent,
                 CornerRadius = new CornerRadius(16),
             }.Tip(project.Name).Id($"spacebar-project-{project.Key}", project.Name);
+            if (!isCurrent)
+            {
+                button.PointerEntered += (_, _) =>
+                    button.Content = Parts.ProjectIcon(targetProject, 15, dotWhenEmpty: true, foreground: secondaryInk);
+                button.PointerExited += (_, _) =>
+                    button.Content = DotGraphic();
+            }
             var id = project.Id;
-            dot.Click += (_, _) => Pager.Show(id, Model);
-            dot.ContextFlyout = Parts.ProjectMenu(shell, project);
-            dots.Children.Add(dot);
+            button.Click += (_, _) => Pager.Show(id, Model);
+            button.ContextFlyout = Parts.ProjectMenu(shell, project);
+            dots.Children.Add(button);
         }
         var scroller = new ScrollViewer
         {
@@ -404,18 +421,19 @@ public sealed class SidebarView
             HorizontalScrollMode = ScrollMode.Enabled,
             VerticalScrollMode = ScrollMode.Disabled,
             VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            MaxWidth = 4 * 34 + 8,
+            MaxWidth = 4 * 38 + 8,
             HorizontalAlignment = HorizontalAlignment.Center,
         };
         Grid.SetColumn(scroller, 1);
         spaceBar.Children.Add(scroller);
-        var add = Ui.IconButton("", "New project (Ctrl+Shift+N)", Model.BeginNewProject).Id("spacebar-new-project");
-        add.Margin = new Thickness(0, 0, 8, 0);
+        var add = Ui.IconButton("", "New project (Ctrl+Shift+N)", Model.BeginNewProject, 15).Id("spacebar-new-project");
+        add.Foreground = secondaryInk;
+        add.Margin = new Thickness(0, 0, 6, 0);
         add.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(add, 2);
         spaceBar.Children.Add(add);
         var index = Model.Projects.ToList().FindIndex(project => project.Id == current);
-        if (index > 3) scroller.Loaded += (_, _) => scroller.ChangeView((index - 3) * 34, null, null, true);
+        if (index > 3) scroller.Loaded += (_, _) => scroller.ChangeView((index - 3) * 38, null, null, true);
     }
 
 
