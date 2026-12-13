@@ -122,8 +122,11 @@ public sealed class AppModel : INotifyPropertyChanged
             destination = Destination.Project(id);
         }
         Reload();
+        BindBoardProject();
         seenDataVersion = Attempt(() => store.DataVersion());
     }
+
+    private void BindBoardProject() => Settings.UseBoardProject(SpaceId);
 
     private bool Set<T>(ref T field, T value, [CallerMemberName] string name = "")
     {
@@ -151,6 +154,7 @@ public sealed class AppModel : INotifyPropertyChanged
                 Settings.Set(SettingKey.LastProjectId, id);
                 lastSpaceId = id;
             }
+            BindBoardProject();
             ReloadTasks();
         }
     }
@@ -372,6 +376,7 @@ public sealed class AppModel : INotifyPropertyChanged
         {
             Destination = Destination.Home;
         }
+        BindBoardProject();
         ReloadTasks();
     }
 

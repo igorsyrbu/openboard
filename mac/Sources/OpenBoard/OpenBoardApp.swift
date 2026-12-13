@@ -37,7 +37,8 @@ struct OpenBoardApp: App {
                 .modifier(Themed())
                 .defaultAppStorage(Launch.defaults)
         }
-        .defaultSize(width: 720, height: 560)
+        .defaultSize(width: 880, height: 700)
+        .windowResizability(.contentMinSize)
     }
 }
 
@@ -87,7 +88,6 @@ enum Launch {
             }
         } else {
             defaults = .standard
-            adoptPreviousSettings(into: defaults)
         }
         SettingKey.registerDefaults(in: defaults)
         return defaults
@@ -98,8 +98,6 @@ enum Launch {
         let path = testStore ?? defaultStorePath()
         // Test runs keep connector secrets in a file beside their store, never in the Keychain.
         if testStore != nil { setenv("OPENBOARD_SECRETS", "file", 1) }
-        // Data kept under the app's previous name (OpenAgile) comes along the first time.
-        if testStore == nil { _ = adoptPreviousData(storePath: path) }
         do {
             let store = try ProjectStore.open(path: path)
             if environment["APP_SEED"] == "1" {
@@ -123,17 +121,6 @@ enum Launch {
 
     static func isTemporary(_ path: String) -> Bool {
         path.hasPrefix("/tmp/") || path.hasPrefix("/private/tmp/")
-    }
-
-    /// Settings kept under the app's previous name (OpenAgile) come along once; ones already set stay.
-    private static func adoptPreviousSettings(into defaults: UserDefaults) {
-        let adopted = "adoptedPreviousSettings"
-        guard !defaults.bool(forKey: adopted),
-              let previous = defaults.persistentDomain(forName: "com.igorsyrbu.openagile") else { return }
-        for (key, value) in previous where defaults.object(forKey: key) == nil {
-            defaults.set(value, forKey: key)
-        }
-        defaults.set(true, forKey: adopted)
     }
 
     private static func defaultStorePath() -> String {

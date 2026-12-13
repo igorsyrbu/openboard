@@ -38,8 +38,8 @@ Recording:
 
 ### Checks
 - [ ] `cd core && cargo test` passes.
-- [ ] Mac app changed: `./build.sh` builds without warnings.
-- [ ] Windows app changed: `dotnet publish windows/src/OpenBoard.App` builds and `dotnet test windows/tests/OpenBoard.Core.Tests` passes.
+- [ ] Mac app changed: `mac/build.sh` builds without warnings.
+- [ ] Windows app changed: `dotnet publish src/OpenBoard.App` builds and `dotnet test tests/OpenBoard.Core.Tests` passes (run from `windows/`).
 - [ ] Linux app changed: `cd linux && cargo test && cargo clippy --all-targets` passes.
 
 ### If it applies
@@ -47,5 +47,6 @@ Recording:
 - [ ] Rules or data change: done in the Rust core, with a test.
 - [ ] New stored field: a migration appended to `MIGRATIONS` in `core/src/db.rs`.
 - [ ] New action: a menu item and a keyboard shortcut (`AppCommands.swift` on Mac, `Commands.cs` on Windows).
-- [ ] UI change: looked at it in light and dark (`tools/snap.sh` on Mac).
+- [ ] UI change: looked at it in light and dark (`mac/tools/snap.sh` on Mac).
 - [ ] `openboard` command or MCP tools changed: the guide part of `AGENTS.md` is updated.
+- [ ] Feature added, finished, changed, or removed in an app: its row in `FEATURE_PARITY.md` is updated (✅, ◐ with what's missing, or ❌), and the Summary counts with it.

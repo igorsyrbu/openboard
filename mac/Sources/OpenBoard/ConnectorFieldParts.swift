@@ -59,12 +59,14 @@ struct MappingField: View {
                 }
             }
             HStack {
-                TextField("From", text: $newKey)
+                TextField("From", text: $newKey, prompt: Text("From"))
                     .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
                 Image(systemName: "arrow.right")
                     .foregroundStyle(.tertiary)
-                TextField("To", text: $newValue)
+                TextField("To", text: $newValue, prompt: Text("To"))
                     .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
                 Button("Add") {
                     var edited = mapping
                     edited[newKey.trimmingCharacters(in: .whitespaces)] = newValue.trimmingCharacters(in: .whitespaces)

@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "author": "OpenBoard",
   "homepage": "https://github.com/igorsyrbu/openboard/blob/main/samples/connector/s3/README.md",
-  "run": { "macos": "bin/s3", "linux": "bin/s3" },
+  "run": { "macos": "bin/s3", "linux": "bin/s3", "windows": "bin/s3.cmd" },
   "mode": "schedule",
   "every": "1m",
   "permissions": ["read", "apply", "network"],

@@ -58,22 +58,28 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 8.0.x
+      # dotnet runs from windows/, where global.json pins the SDK.
       - name: Test the C# core against the Rust DLL
-        run: dotnet test windows/tests/OpenBoard.Core.Tests -c Release --logger "console;verbosity=normal"
+        working-directory: windows
+        run: dotnet test tests/OpenBoard.Core.Tests -c Release --logger "console;verbosity=normal"
 
       - name: Publish the app (x64)
+        working-directory: windows
         shell: pwsh
         run: |
-          dotnet publish windows/src/OpenBoard.App -c Release -r win-x64 -p:Platform=x64 `
+          $root = (Resolve-Path ..).Path
+          dotnet publish src/OpenBoard.App -c Release -r win-x64 -p:Platform=x64 `
             -p:Version=${{ steps.version.outputs.value }} `
-            -p:CoreLibraryDir="$PWD/core/target/release/" -o "$PWD/dist/OpenBoard-windows-x64"
+            -p:CoreLibraryDir="$root/core/target/release/" -o "$root/dist/OpenBoard-windows-x64"
           if ($LASTEXITCODE -ne 0) { exit 1 }
       - name: Publish the app (ARM64)
+        working-directory: windows
         shell: pwsh
         run: |
-          dotnet publish windows/src/OpenBoard.App -c Release -r win-arm64 -p:Platform=ARM64 `
+          $root = (Resolve-Path ..).Path
+          dotnet publish src/OpenBoard.App -c Release -r win-arm64 -p:Platform=ARM64 `
             -p:Version=${{ steps.version.outputs.value }} `
-            -p:CoreLibraryDir="$PWD/core/target/aarch64-pc-windows-msvc/release/" -o "$PWD/dist/OpenBoard-windows-arm64"
+            -p:CoreLibraryDir="$root/core/target/aarch64-pc-windows-msvc/release/" -o "$root/dist/OpenBoard-windows-arm64"
           if ($LASTEXITCODE -ne 0) { exit 1 }
       - name: Check the published files
         shell: pwsh

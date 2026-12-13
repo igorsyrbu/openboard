@@ -148,6 +148,12 @@ pub fn run(store: &Arc<ProjectStore>, store_path: &str, args: &[String]) -> Resu
                 Some(Value::String(value.join(" ")))
             };
             connectors.set(id, key, value, project.as_deref())?;
+            if secret && let Some(file) = connectors.secrets_in_file(id) {
+                eprintln!(
+                    "No Secret Service was found, so {id}'s secrets are kept in {}, a plain file only you can read. Install and start a keyring (GNOME Keyring, KWallet) and set them again to move them there.",
+                    file.display()
+                );
+            }
             Ok(details(&connectors.get(id)?, store))
         }
         "enable" | "disable" => {

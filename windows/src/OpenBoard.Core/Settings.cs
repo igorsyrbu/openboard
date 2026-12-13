@@ -34,6 +34,7 @@ public static class SettingKey
     public const string FoldedSidebarSections = "foldedSidebarSections";
     public const string SidebarAutoHides = "sidebarAutoHides";
     public const string CardStyle = "cardStyle";
+    public const string BoardPrefs = "boardPrefs";
     public const string PageFrame = "pageFrame";
     public const string PageFrameWidth = "pageFrameWidth";
     public const string PageCornerRadius = "pageCornerRadius";
@@ -54,6 +55,26 @@ public static class PageFrame
     public const double DefaultCornerRadius = 10;
     public const double MinWidth = 2, MaxWidth = 16;
     public const double MinCorner = 0, MaxCorner = 20;
+}
+
+public static class BoardSettings
+{
+    public static readonly HashSet<string> Keys = new(StringComparer.Ordinal)
+    {
+        SettingKey.Density,
+        SettingKey.ShowTaskId,
+        SettingKey.ShowPriority,
+        SettingKey.ShowDueDate,
+        SettingKey.ShowLabels,
+        SettingKey.ShowModule,
+        SettingKey.ShowBacklogColumn,
+        SettingKey.WorkLayout,
+        SettingKey.DoneWindow,
+        SettingKey.Swimlanes,
+        SettingKey.CardStyle,
+    };
+
+    public static bool IsKey(string key) => Keys.Contains(key);
 }
 
 public sealed class AppSettings
@@ -96,13 +117,29 @@ public sealed class AppSettings
     private readonly string? path;
     private readonly JsonObject values;
     private readonly object gate = new();
+    private string? boardProjectId;
 
     public event Action<string>? Changed;
+
+    public string? BoardProjectId
+    {
+        get { lock (gate) return boardProjectId; }
+    }
 
     private AppSettings(string? path, JsonObject values)
     {
         this.path = path;
         this.values = values;
+    }
+
+    public void UseBoardProject(string? projectId)
+    {
+        lock (gate)
+        {
+            if (boardProjectId == projectId) return;
+            boardProjectId = projectId;
+        }
+        Changed?.Invoke(SettingKey.BoardPrefs);
     }
 
     public static AppSettings Load(string path)
@@ -172,7 +209,12 @@ public sealed class AppSettings
 
     public bool Has(string key)
     {
-        lock (gate) return values.ContainsKey(key);
+        lock (gate)
+        {
+            if (BoardSettings.IsKey(key) && boardProjectId is { } id && ProjectBoard(id, create: false) is { } prefs && prefs.ContainsKey(key))
+                return true;
+            return values.ContainsKey(key);
+        }
     }
 
     public void Set(string key, string value) => Put(key, value);
@@ -190,17 +232,45 @@ public sealed class AppSettings
     {
         lock (gate)
         {
+            if (BoardSettings.IsKey(key) && boardProjectId is { } id
+                && ProjectBoard(id, create: false) is { } prefs
+                && prefs.TryGetPropertyValue(key, out var projectNode) && projectNode is not null)
+                return projectNode;
             if (values.TryGetPropertyValue(key, out var node) && node is not null) return node;
         }
         return Defaults.TryGetValue(key, out var fallback) ? fallback : null;
+    }
+
+    private JsonObject? ProjectBoard(string projectId, bool create)
+    {
+        if (values[SettingKey.BoardPrefs] is not JsonObject prefs)
+        {
+            if (!create) return null;
+            prefs = new JsonObject();
+            values[SettingKey.BoardPrefs] = prefs;
+        }
+        if (prefs[projectId] is JsonObject project) return project;
+        if (!create) return null;
+        project = new JsonObject();
+        prefs[projectId] = project;
+        return project;
     }
 
     private void Put(string key, JsonNode value)
     {
         lock (gate)
         {
-            if (values.TryGetPropertyValue(key, out var old) && JsonNode.DeepEquals(old, value)) return;
-            values[key] = value;
+            if (BoardSettings.IsKey(key) && boardProjectId is { } id)
+            {
+                var prefs = ProjectBoard(id, create: true)!;
+                if (prefs.TryGetPropertyValue(key, out var old) && JsonNode.DeepEquals(old, value)) return;
+                prefs[key] = value;
+            }
+            else
+            {
+                if (values.TryGetPropertyValue(key, out var old) && JsonNode.DeepEquals(old, value)) return;
+                values[key] = value;
+            }
         }
         Save();
         Changed?.Invoke(key);

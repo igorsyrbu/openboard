@@ -587,7 +587,7 @@ enum SnapshotRunner {
     /// saves `settings-search-light/dark.png` and `settings-search-reveal.png`.
     private static func checkSettingsWindowSearch(model: AppModel, settings: NSWindow, output: URL) async {
         let size = settings.contentRect(forFrameRect: settings.frame).size
-        log("SETTINGS window \(Int(size.width)) x \(Int(size.height))")
+        log("SETTINGS window \(Int(size.width)) x \(Int(size.height)), resizable \(settings.styleMask.contains(.resizable)), min \(Int(settings.contentMinSize.width)) x \(Int(settings.contentMinSize.height))")
         if let split = views(in: settings.contentView, of: NSSplitView.self).first, let sidebar = split.arrangedSubviews.first {
             let before = Int(sidebar.frame.width)
             split.setPosition(320, ofDividerAt: 0)

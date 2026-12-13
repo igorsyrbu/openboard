@@ -167,7 +167,8 @@ public sealed class SettingsWindow : Window
     {
         if (key == SettingKey.Appearance) root.RequestedTheme = shell.Root.RequestedTheme;
         if (key is SettingKey.AppIcon or SettingKey.AppIconLook) AppIcon.Apply(this, Settings);
-        if (key is SettingKey.LastBackupAt) DispatcherQueue.TryEnqueue(Render);
+        if (key is SettingKey.LastBackupAt or SettingKey.BoardPrefs || BoardSettings.IsKey(key))
+            DispatcherQueue.TryEnqueue(Render);
     }
 
     private void Render()
@@ -402,7 +403,10 @@ public sealed class SettingsWindow : Window
             accents.Children.Add(button);
         }
         yield return Card(SettingEntry.Accent, "Choose a color for buttons and selection highlights. The first swatch follows Windows.", accents, "", stacked: true);
-        yield return Card(SettingEntry.Density, null, Choice(SettingKey.Density, CardDensity.Comfortable, value => value.Title(), "setting-density"), "");
+        var densityNote = Model.SpaceProject is { } densityProject
+            ? $"Spacing on {densityProject.Name} board cards."
+            : "Spacing on board cards.";
+        yield return Card(SettingEntry.Density, densityNote, Choice(SettingKey.Density, CardDensity.Comfortable, value => value.Title(), "setting-density"), "");
         yield return Card(SettingEntry.TintedOverlays, "Experimental appearance for the search palette and menus.", Switch(SettingKey.TintedOverlays, "setting-tinted-overlays"), "");
         yield return Heading("Page frame");
         var frame = Settings.Bool(SettingKey.PageFrame);
@@ -425,6 +429,8 @@ public sealed class SettingsWindow : Window
 
     private IEnumerable<FrameworkElement> Board()
     {
+        if (Model.SpaceProject is { } boardProject)
+            yield return Footnote($"These board options apply to {boardProject.Name}.");
         yield return Card(SettingEntry.CardStyle, "Acrylic cards let the project's theme show through the board.", Choice(SettingKey.CardStyle, CardStyle.Glass, value => value.Title(), "setting-card-style"), "");
         yield return Heading("Show on cards");
         yield return Card(SettingEntry.ShowTaskId, null, Switch(SettingKey.ShowTaskId, "setting-show-id"));

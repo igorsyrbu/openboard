@@ -270,6 +270,9 @@ impl ConnectorHub {
         if scheduler.is_some() {
             return true;
         }
+        if super::is_in_memory(&self.store_path) {
+            return false;
+        }
         let live = Arc::clone(&self.live);
         let started = Scheduler::start(
             self.connectors.root().to_path_buf(),
@@ -666,6 +669,16 @@ mod tests {
         assert!(hub.list().unwrap().is_empty());
         std::fs::remove_dir_all(dir).unwrap();
         std::fs::remove_dir_all(source.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn an_in_memory_store_runs_no_connectors_and_writes_no_folder() {
+        let store = ProjectStore::open(crate::store::IN_MEMORY.into()).unwrap();
+        let hub = ConnectorHub::new(store, crate::store::IN_MEMORY.into());
+        assert!(!hub.start());
+        assert!(hub.connectors.root().starts_with(std::env::temp_dir()));
+        assert!(!hub.connectors.root().exists());
+        assert!(hub.list().unwrap().is_empty());
     }
 
     fn tempfile_dir() -> std::path::PathBuf {

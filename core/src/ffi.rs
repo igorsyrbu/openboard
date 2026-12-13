@@ -130,23 +130,6 @@ pub extern "C" fn ob_default_store_path() -> *mut c_char {
     owned(crate::cli::default_store_path().to_string_lossy().into_owned())
 }
 
-/// Copies data kept under the app's previous name next to `path` when there is no store there yet.
-/// Returns 1 when it copied, 0 otherwise (including on any error).
-///
-/// # Safety
-/// `path` must be null or a NUL-terminated string.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn ob_adopt_previous_data(path: *const c_char) -> i32 {
-    catch_unwind(|| {
-        // SAFETY: the caller passes null or a NUL-terminated string.
-        match unsafe { text(path) } {
-            Ok(path) => i32::from(crate::previous::adopt_data(std::path::Path::new(&path)).unwrap_or(false)),
-            Err(_) => 0,
-        }
-    })
-    .unwrap_or(0)
-}
-
 /// The agent guide (`openboard help`), for the app's Help menu.
 #[unsafe(no_mangle)]
 pub extern "C" fn ob_guide() -> *mut c_char {

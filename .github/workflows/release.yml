@@ -43,7 +43,7 @@ jobs:
         run: |
           [[ "$GITHUB_REF_TYPE" == tag ]] || { echo "Run this on a tag (Use workflow from › Tags), like v0.1.0."; exit 1; }
           version="${GITHUB_REF_NAME#v}"
-          VERSION="$version" ./build.sh --dmg
+          VERSION="$version" mac/build.sh --dmg
           cp "dist/OpenBoard-$version.dmg" dist/OpenBoard.dmg
       - name: Publish the release
         env:
@@ -101,17 +101,21 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 8.0.x
+      # dotnet runs from windows/, where global.json pins the SDK.
       - name: Test the C# core against the Rust DLL
-        run: dotnet test windows/tests/OpenBoard.Core.Tests -c Release --logger "console;verbosity=normal"
+        working-directory: windows
+        run: dotnet test tests/OpenBoard.Core.Tests -c Release --logger "console;verbosity=normal"
       - name: Publish the app (x64 and ARM64)
+        working-directory: windows
         shell: pwsh
         run: |
           $version = $env:GITHUB_REF_NAME.Substring(1)
-          dotnet publish windows/src/OpenBoard.App -c Release -r win-x64 -p:Platform=x64 `
-            -p:Version=$version -p:CoreLibraryDir="$PWD/core/target/release/" -o "$PWD/dist/OpenBoard-windows-x64"
+          $root = (Resolve-Path ..).Path
+          dotnet publish src/OpenBoard.App -c Release -r win-x64 -p:Platform=x64 `
+            -p:Version=$version -p:CoreLibraryDir="$root/core/target/release/" -o "$root/dist/OpenBoard-windows-x64"
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          dotnet publish windows/src/OpenBoard.App -c Release -r win-arm64 -p:Platform=ARM64 `
-            -p:Version=$version -p:CoreLibraryDir="$PWD/core/target/aarch64-pc-windows-msvc/release/" -o "$PWD/dist/OpenBoard-windows-arm64"
+          dotnet publish src/OpenBoard.App -c Release -r win-arm64 -p:Platform=ARM64 `
+            -p:Version=$version -p:CoreLibraryDir="$root/core/target/aarch64-pc-windows-msvc/release/" -o "$root/dist/OpenBoard-windows-arm64"
           if ($LASTEXITCODE -ne 0) { exit 1 }
       - name: Check the published files
         shell: pwsh

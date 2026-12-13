@@ -245,6 +245,49 @@ public class ModelTests
     }
 
     [Fact]
+    public void SwitchingProjectsKeepsBoardLayoutAndBacklogColumn()
+    {
+        using var temp = new TempStore(seeded: true);
+        var settingsPath = Path.Combine(temp.Folder, "settings.json");
+        var settings = AppSettings.Load(settingsPath);
+        var model = temp.Model(settings);
+        var school = model.Projects[0];
+        var main = model.Projects[1];
+
+        model.Destination = Destination.Project(school.Id);
+        Assert.Equal(school.Id, model.Settings.BoardProjectId);
+        model.Settings.Set(SettingKey.WorkLayout, WorkLayout.List);
+        model.Settings.Set(SettingKey.ShowBacklogColumn, false);
+
+        model.Destination = Destination.Project(main.Id);
+        Assert.Equal(main.Id, model.Settings.BoardProjectId);
+        Assert.Equal(WorkLayout.Kanban, model.Settings.Choice(SettingKey.WorkLayout, WorkLayout.List));
+        Assert.True(model.Settings.Bool(SettingKey.ShowBacklogColumn));
+        model.Settings.Set(SettingKey.WorkLayout, WorkLayout.Kanban);
+        model.Settings.Set(SettingKey.ShowBacklogColumn, true);
+
+        model.Destination = Destination.Project(school.Id);
+        Assert.Equal(WorkLayout.List, model.Settings.Choice(SettingKey.WorkLayout, WorkLayout.Kanban));
+        Assert.False(model.Settings.Bool(SettingKey.ShowBacklogColumn));
+
+        PaletteCommand.Available(model).Single(command => command.Id == "layout-kanban").Run(model);
+        Assert.Equal(WorkLayout.Kanban, model.Settings.Choice(SettingKey.WorkLayout, WorkLayout.List));
+        model.Destination = Destination.Project(main.Id);
+        Assert.Equal(WorkLayout.Kanban, model.Settings.Choice(SettingKey.WorkLayout, WorkLayout.List));
+        model.Destination = Destination.Project(school.Id);
+        Assert.Equal(WorkLayout.Kanban, model.Settings.Choice(SettingKey.WorkLayout, WorkLayout.List));
+
+        var reloaded = AppSettings.Load(settingsPath);
+        var again = temp.Model(reloaded);
+        again.Destination = Destination.Project(school.Id);
+        Assert.Equal(WorkLayout.Kanban, again.Settings.Choice(SettingKey.WorkLayout, WorkLayout.List));
+        Assert.False(again.Settings.Bool(SettingKey.ShowBacklogColumn));
+        again.Destination = Destination.Project(main.Id);
+        Assert.Equal(WorkLayout.Kanban, again.Settings.Choice(SettingKey.WorkLayout, WorkLayout.List));
+        Assert.True(again.Settings.Bool(SettingKey.ShowBacklogColumn));
+    }
+
+    [Fact]
     public void BackupsKeepTheNewestFourteen()
     {
         using var temp = new TempStore(seeded: true);

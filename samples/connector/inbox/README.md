@@ -38,4 +38,5 @@ shows what each run did.
   `{"error": …, "setting": "file"}` lines for the app, and writes the rest to stderr, which goes
   to its log.
 
-It runs on macOS and Linux. On Windows it would need a `windows` entry in `run` that starts Python.
+On macOS and Linux it starts the Python script. On Windows, `bin/inbox.cmd` starts the same script
+with `py -3` or `python`.

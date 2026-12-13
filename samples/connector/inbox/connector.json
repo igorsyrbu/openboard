@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "author": "OpenBoard",
   "homepage": "https://github.com/igorsyrbu/openboard/blob/main/CONNECTORS.md",
-  "run": { "macos": "bin/inbox", "linux": "bin/inbox" },
+  "run": { "macos": "bin/inbox", "linux": "bin/inbox", "windows": "bin/inbox.cmd" },
   "mode": "schedule",
   "every": "1m",
   "permissions": ["read", "write-tasks"],

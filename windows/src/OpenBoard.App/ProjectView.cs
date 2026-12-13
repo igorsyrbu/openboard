@@ -578,18 +578,24 @@ public sealed class ProjectView
             return Ui.Unavailable("", "No Modules Yet", "A module groups related work, like an epic or a feature, so you can see how far it is.",
                 Ui.Button("New Module", () => Model.IsCreatingModule = true, accent: true)).Margin(0, 80, 0, 0);
         }
-        var grid = new VariableSizedWrapGrid { Orientation = Orientation.Horizontal, ItemWidth = 300, ItemHeight = 196, Margin = new Thickness(24) };
+        var grid = new VariableSizedWrapGrid { Orientation = Orientation.Horizontal, ItemWidth = 300, ItemHeight = 220, Margin = new Thickness(24) };
         foreach (var module in Model.Modules)
         {
             var progress = Parts.Progress(Model.TasksInModule(module));
             var more = Ui.IconButton("", "More", () => { }, 14);
             more.Flyout = Parts.ModuleMenu(shell, module);
+            var view = Ui.Button("View on Board", () => Model.ShowWorkItems(module: module));
+            view.HorizontalAlignment = HorizontalAlignment.Stretch;
+            view.Id($"module-view-{module.Name}");
             var card = Ui.Card(Ui.Column(10,
                 Ui.Columns("auto,*,auto", Ui.Icon("", 16, Ui.TextSecondary).Margin(0, 0, 8, 0), Ui.BodyStrong(module.Name), more),
                 Ui.Text(module.Description.Length == 0 ? "No description." : module.Description, 13, null, Ui.TextSecondary, wrap: true).Height(38),
                 Parts.ProgressBar(progress.Fraction, Ui.Accent),
                 Ui.Columns("*,auto", Ui.Caption($"{progress.Done} of {progress.Total} done"), Ui.Text(progress.Percent, 12, FontWeights.SemiBold)),
-                Ui.Button("View on Board", () => Model.ShowWorkItems(module: module)).Id($"module-view-{module.Name}"))).Margin(0, 0, 12, 12).Id($"module-card-{module.Name}", module.Name);
+                view)).Margin(0, 0, 12, 12);
+            card.HorizontalAlignment = HorizontalAlignment.Stretch;
+            card.VerticalAlignment = VerticalAlignment.Stretch;
+            card.Id($"module-card-{module.Name}", module.Name);
             card.ContextFlyout = Parts.ModuleMenu(shell, module);
             grid.Children.Add(card);
         }
@@ -604,17 +610,23 @@ public sealed class ProjectView
             return Ui.Unavailable("", "No Labels Yet", "Labels sort work across modules, like Bug, Design, or Docs.",
                 Ui.Button("Add Labels", () => Model.ProjectBeingEdited = project, accent: true)).Margin(0, 80, 0, 0);
         }
-        var grid = new VariableSizedWrapGrid { Orientation = Orientation.Horizontal, ItemWidth = 260, ItemHeight = 156, Margin = new Thickness(24) };
+        var grid = new VariableSizedWrapGrid { Orientation = Orientation.Horizontal, ItemWidth = 260, ItemHeight = 168, Margin = new Thickness(24) };
         foreach (var label in Model.Labels)
         {
             var tasks = Model.TasksWithLabel(label);
             var progress = Parts.Progress(tasks);
+            var view = Ui.Button("View on Board", () => Model.ShowWorkItems(label: label));
+            view.HorizontalAlignment = HorizontalAlignment.Stretch;
+            view.Id($"label-view-{label.Name}");
             var card = Ui.Card(Ui.Column(10,
                 Ui.Columns("auto,*,auto", Ui.Dot(Ui.Token(label.Color), 10).Margin(0, 0, 8, 0), Ui.BodyStrong(label.Name),
                     Ui.Caption($"{tasks.Count} {(tasks.Count == 1 ? "item" : "items")}")),
                 Parts.ProgressBar(progress.Fraction, Ui.Solid(Ui.Token(label.Color))),
                 Ui.Columns("*,auto", Ui.Caption($"{progress.Done} of {progress.Total} done"), Ui.Text(progress.Percent, 12, FontWeights.SemiBold)),
-                Ui.Button("View on Board", () => Model.ShowWorkItems(label: label)).Id($"label-view-{label.Name}"))).Margin(0, 0, 12, 12).Id($"label-card-{label.Name}", label.Name);
+                view)).Margin(0, 0, 12, 12);
+            card.HorizontalAlignment = HorizontalAlignment.Stretch;
+            card.VerticalAlignment = VerticalAlignment.Stretch;
+            card.Id($"label-card-{label.Name}", label.Name);
             grid.Children.Add(card);
         }
         return grid.Id("labels-page", "Project labels");

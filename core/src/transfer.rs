@@ -385,8 +385,7 @@ fn lane_for(connection: &Connection, task: &TaskItem) -> Result<Lane, CoreError>
 }
 
 fn validate(file: &ExportFile) -> Result<(), CoreError> {
-    // Files exported under the app's previous name still import.
-    if file.format != FORMAT && file.format != crate::previous::EXPORT_FORMAT {
+    if file.format != FORMAT {
         return Err(CoreError::import(format!("Unknown file format '{}'.", file.format)));
     }
     if file.version > VERSION {
@@ -545,14 +544,10 @@ mod tests {
     }
 
     #[test]
-    fn files_exported_under_the_previous_name_import() {
+    fn files_of_another_format_are_refused() {
         let source = ProjectStore::open(IN_MEMORY.into()).unwrap();
         source.import_json(include_str!("../../samples/sample-data.json").into(), ImportMode::Replace).unwrap();
-        let json = source.export_json().unwrap().replacen("\"openboard\"", "\"openagile\"", 1);
-        assert!(json.contains("\"format\": \"openagile\""));
         let store = ProjectStore::open(IN_MEMORY.into()).unwrap();
-        assert_eq!(store.import_json(json, ImportMode::Replace).unwrap().projects, 5);
-
         let other = source.export_json().unwrap().replacen("\"openboard\"", "\"somethingelse\"", 1);
         assert!(store.import_json(other, ImportMode::Replace).is_err());
     }

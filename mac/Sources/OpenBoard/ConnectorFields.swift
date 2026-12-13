@@ -15,18 +15,37 @@ struct ConnectorFieldRow: View {
     @ViewState private var refused: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            control
-            if let message = refused ?? error {
-                Label(message, systemImage: "exclamationmark.circle.fill")
-                    .font(.caption)
-                    .foregroundStyle(.red)
-            } else if !field.help.isEmpty {
-                Text(field.help)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+        if let input {
+            // A box to type in, with its help under it, like a form: the label on the left.
+            LabeledContent(field.label) {
+                VStack(alignment: .leading, spacing: 4) {
+                    input
+                    note
+                }
+                .multilineTextAlignment(.leading)
+                .frame(width: ConnectorInput.width, alignment: .leading)
             }
+        } else {
+            VStack(alignment: .leading, spacing: 4) {
+                control
+                note
+            }
+        }
+    }
+
+    /// The error, or else the field's help.
+    @ViewBuilder
+    private var note: some View {
+        if let message = refused ?? error {
+            Label(message, systemImage: "exclamationmark.circle.fill")
+                .font(.caption)
+                .foregroundStyle(.red)
+                .fixedSize(horizontal: false, vertical: true)
+        } else if !field.help.isEmpty {
+            Text(field.help)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -34,11 +53,41 @@ struct ConnectorFieldRow: View {
         field.label
     }
 
+    /// "Optional" or "Required" when the manifest gives no placeholder.
+    private var prompt: String {
+        field.placeholder.isEmpty ? (field.required ? "Required" : "Optional") : field.placeholder
+    }
+
+    /// The fields typed into: text, numbers, lists, secrets, and names typed without a project.
+    private var input: AnyView? {
+        switch field.kind {
+        case "secret":
+            AnyView(SecretField(label: label, isSaved: value?.secretSaved ?? false, save: save))
+        case "list":
+            AnyView(TextSettingField(label: label, prompt: field.placeholder.isEmpty ? "One per line" : field.placeholder,
+                                     text: ((current as? [Any]) ?? []).compactMap { $0 as? String }.joined(separator: "\n"),
+                                     lines: true) { text in
+                let lines = text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+                save(lines.isEmpty ? nil : json(lines))
+            })
+        case "number":
+            AnyView(TextSettingField(label: label, prompt: prompt, text: currentText) { text in
+                let trimmed = text.trimmingCharacters(in: .whitespaces)
+                save(trimmed.isEmpty ? nil : (Double(trimmed) != nil ? trimmed : json(trimmed)))
+            })
+        case "lane", "label", "module":
+            // A menu of the project's names; typed when the setting is the connector's own.
+            projectID == nil ? AnyView(TextSettingField(label: label, prompt: prompt, text: currentText, save: saveText)) : nil
+        case "toggle", "choice", "project", "folder", "file", "mapping":
+            nil
+        default:
+            AnyView(TextSettingField(label: label, prompt: prompt, text: currentText, save: saveText))
+        }
+    }
+
     @ViewBuilder
     private var control: some View {
         switch field.kind {
-        case "secret":
-            SecretField(label: label, isSaved: value?.secretSaved ?? false, save: save)
         case "toggle":
             Toggle(label, isOn: Binding(
                 get: { (current as? Bool) ?? false },
@@ -60,29 +109,15 @@ struct ConnectorFieldRow: View {
                         Text(currentText).tag(currentText)
                     }
                 }
-            } else {
-                TextSettingField(label: label, prompt: field.placeholder, text: currentText, save: saveText)
             }
         case "folder", "file":
             PathField(label: label, path: currentText, isFolder: field.kind == "folder", save: saveText)
-        case "list":
-            TextSettingField(label: label, prompt: field.placeholder.isEmpty ? "One per line" : field.placeholder,
-                             text: ((current as? [Any]) ?? []).compactMap { $0 as? String }.joined(separator: "\n"),
-                             lines: true) { text in
-                let lines = text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-                save(lines.isEmpty ? nil : json(lines))
-            }
         case "mapping":
             MappingField(label: label, mapping: (current as? [String: Any])?.compactMapValues { $0 as? String } ?? [:]) {
                 save($0.isEmpty ? nil : json($0))
             }
-        case "number":
-            TextSettingField(label: label, prompt: field.placeholder, text: currentText) { text in
-                let trimmed = text.trimmingCharacters(in: .whitespaces)
-                save(trimmed.isEmpty ? nil : (Double(trimmed) != nil ? trimmed : json(trimmed)))
-            }
         default:
-            TextSettingField(label: label, prompt: field.placeholder, text: currentText, save: saveText)
+            EmptyView()
         }
     }
 
@@ -124,6 +159,11 @@ struct ConnectorFieldRow: View {
     }
 }
 
+/// How a connector's typed fields look: a bordered box of one width, so they read as inputs.
+enum ConnectorInput {
+    static let width: CGFloat = 300
+}
+
 /// Text that saves on Return or when the field loses focus, not on every keystroke.
 private struct TextSettingField: View {
     let label: String
@@ -138,6 +178,8 @@ private struct TextSettingField: View {
         TextField(label, text: Binding(get: { draft ?? text }, set: { draft = $0 }),
                   prompt: prompt.isEmpty ? nil : Text(prompt), axis: lines ? .vertical : .horizontal)
             .lineLimit(lines ? 2...6 : 1...1)
+            .labelsHidden()
+            .textFieldStyle(.roundedBorder)
             .focused($isFocused)
             .onSubmit(commit)
             .onChange(of: isFocused) { if !isFocused { commit() } }
@@ -160,27 +202,25 @@ private struct SecretField: View {
 
     var body: some View {
         if isSaved && !isReplacing {
-            LabeledContent(label) {
-                HStack(spacing: 8) {
-                    Label("Saved", systemImage: "lock.fill")
-                        .foregroundStyle(.secondary)
-                    Button("Replace…") { isReplacing = true }
-                    Button("Remove") { save(nil) }
-                }
+            HStack(spacing: 8) {
+                Label("Saved", systemImage: "lock.fill")
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                Button("Replace…") { isReplacing = true }
+                Button("Remove") { save(nil) }
             }
         } else {
-            LabeledContent(label) {
-                HStack(spacing: 8) {
-                    SecureField(label, text: $draft, prompt: Text(isSaved ? "New value" : "Not saved"))
-                        .labelsHidden()
-                        .onSubmit(commit)
-                    Button("Save", action: commit)
-                        .disabled(draft.isEmpty)
-                    if isReplacing {
-                        Button("Cancel") {
-                            draft = ""
-                            isReplacing = false
-                        }
+            HStack(spacing: 8) {
+                SecureField(label, text: $draft, prompt: Text(isSaved ? "New value" : "Not saved"))
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit(commit)
+                Button("Save", action: commit)
+                    .disabled(draft.isEmpty)
+                if isReplacing {
+                    Button("Cancel") {
+                        draft = ""
+                        isReplacing = false
                     }
                 }
             }

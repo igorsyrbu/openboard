@@ -26,9 +26,6 @@ internal static partial class Native
     [LibraryImport(Library, EntryPoint = "ob_default_store_path")]
     private static partial IntPtr ob_default_store_path();
 
-    [LibraryImport(Library, EntryPoint = "ob_adopt_previous_data", StringMarshalling = StringMarshalling.Utf8)]
-    private static partial int ob_adopt_previous_data(string path);
-
     [LibraryImport(Library, EntryPoint = "ob_guide")]
     private static partial IntPtr ob_guide();
 
@@ -91,8 +88,6 @@ internal static partial class Native
     }
 
     public static string DefaultStorePath() => Take(ob_default_store_path()) ?? "";
-
-    public static bool AdoptPreviousData(string path) => ob_adopt_previous_data(path) == 1;
 
     public static string Guide() => Take(ob_guide()) ?? "";
 

@@ -112,23 +112,32 @@ struct EveryPicker: View {
             }
             if showsCustom {
                 LabeledContent("Schedule") {
-                    TextField("Schedule", text: Binding(get: { draft ?? connector.every }, set: { draft = $0 }),
-                              prompt: Text("0 9 * * 1-5 or 2h"))
-                        .labelsHidden()
-                        .font(.body.monospaced())
-                        .multilineTextAlignment(.trailing)
-                        .onSubmit(commit)
+                    VStack(alignment: .leading, spacing: 4) {
+                        TextField("Schedule", text: Binding(get: { draft ?? connector.every }, set: { draft = $0 }),
+                                  prompt: Text("0 9 * * 1-5 or 2h"))
+                            .labelsHidden()
+                            .textFieldStyle(.roundedBorder)
+                            .font(.body.monospaced())
+                            .onSubmit(commit)
+                        if let refused {
+                            Label(refused, systemImage: "exclamationmark.circle.fill")
+                                .font(.caption)
+                                .foregroundStyle(.red)
+                                .fixedSize(horizontal: false, vertical: true)
+                        } else {
+                            Text("A duration (30m, 2h) or a cron line in local time: minute, hour, day, month, weekday, like 0 9 * * 1-5 for weekdays at 9, or @daily.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .multilineTextAlignment(.leading)
+                    .frame(width: ConnectorInput.width, alignment: .leading)
                 }
-            }
-            if let refused {
+            } else if let refused {
                 Label(refused, systemImage: "exclamationmark.circle.fill")
                     .font(.caption)
                     .foregroundStyle(.red)
-            } else if showsCustom {
-                Text("A duration (30m, 2h) or a cron line in local time: minute, hour, day, month, weekday, like 0 9 * * 1-5 for weekdays at 9, or @daily.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
             }
             if let next = connector.nextRun {
                 Text("Next run \(Self.when(next))")

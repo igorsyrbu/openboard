@@ -1,5 +1,5 @@
 [env]
-# Must match LSMinimumSystemVersion in Info.plist.in and .macOS(.v15) in Package.swift.
+# Must match LSMinimumSystemVersion in mac/Info.plist.in and .macOS(.v15) in mac/Package.swift.
 MACOSX_DEPLOYMENT_TARGET = "15.0"
 
 [target.x86_64-pc-windows-msvc]

@@ -1,6 +1,6 @@
 # OpenBoard for Windows: feature parity checklist
 
-Audit of the macOS app (`Sources/OpenBoard`, 11k lines of SwiftUI/AppKit), the Rust core (`core/`), the
+Audit of the macOS app (`mac/Sources/OpenBoard`, 11k lines of SwiftUI/AppKit), the Rust core (`core/`), the
 `openboard` command and MCP server, and the build and release tooling. Every row is a behavior the
 Windows app (`windows/`) must have. The right column names where it lives on Windows and how it is
 checked: **R** a Rust test (`cargo test`), **C** a core test (`windows/tests/OpenBoard.Core.Tests`, runs
@@ -15,15 +15,14 @@ macOS-only mechanisms are replaced by the Windows way of doing the same job; tho
 |---|---|---|---|
 | 1.1 | Rust core: projects, lanes, labels, modules, cycles, tasks, pins, history, archive, search, export/import | Same crate, built as `openboard_core.dll` | R |
 | 1.2 | SQLite store with migrations; same file format | Same `db.rs`, SQLite bundled on Windows | R, C |
-| 1.3 | Export format v9, imports of every older version and `openagile` files | Same `transfer.rs`; Import/Export menus | R, C |
+| 1.3 | Export format v9, imports of every older version | Same `transfer.rs`; Import/Export menus | R, C |
 | 1.4 | `openboard` command (projects, tasks, show, search, add, edit, move, done, claim, release, archive, restore, delete, help) | `bin/openboard.exe` | R, CI smoke |
 | 1.5 | `openboard mcp` stdio MCP server | Same binary | R, CI smoke |
 | 1.6 | Default store `~/Library/Application Support/OpenBoard/OpenBoard.sqlite` | `%APPDATA%\OpenBoard\OpenBoard.sqlite` (CLI and app agree) | R |
 | 1.7 | `--store` / `OPENBOARD_STORE` | Same | R |
-| 1.8 | Data under the previous name (OpenAgile) adopted on first start | Same (`%APPDATA%\OpenAgile`) | R |
-| 1.9 | App reloads within ~1 s after another connection writes (`data_version`) | Same 1 s poll, skipped while dragging/renaming/drafting | C, U |
-| 1.10 | Swift↔Rust bridge (UniFFI) | C ABI JSON bridge (`core/src/ffi.rs`): panic-safe, null-safe, owned strings freed by Rust; C# `ProjectStore` wrapper | R, C |
-| 1.11 | The command reachable from a shell (`~/.local/bin/openboard` link) | Settings › General › "Add openboard to PATH" (user PATH) | U (button present) |
+| 1.8 | App reloads within ~1 s after another connection writes (`data_version`) | Same 1 s poll, skipped while dragging/renaming/drafting | C, U |
+| 1.9 | Swift↔Rust bridge (UniFFI) | C ABI JSON bridge (`core/src/ffi.rs`): panic-safe, null-safe, owned strings freed by Rust; C# `ProjectStore` wrapper | R, C |
+| 1.10 | The command reachable from a shell (`~/.local/bin/openboard` link) | Settings › General › "Add openboard to PATH" (user PATH) | U (button present) |
 
 ## 2. Window and chrome
 
@@ -191,7 +190,7 @@ macOS-only mechanisms are replaced by the Windows way of doing the same job; tho
 | 16.4 | Board | Card style, card fields, backlog column, done window | U |
 | 16.5 | Data | Data file path + Show in Explorer, daily automatic backups (14 kept), last backup, Show Backups, Back Up Now, Import, Export (Add `openboard` to PATH is under General) | C (backups), U |
 | 16.6 | Icon | Look light/dark, 10 styles | U |
-| 16.7 | Settings persisted; previous-name settings adopted; test runs use cleared settings and `APP_SET` | `%APPDATA%\OpenBoard\settings.json` | C |
+| 16.7 | Settings persisted; test runs use cleared settings and `APP_SET` | `%APPDATA%\OpenBoard\settings.json` | C |
 | 16.8 | Search settings (in Settings window and from ⌘K / Ctrl+K), jump and highlight | `SettingsCatalog` + sidebar search box + `Reveal` | C, U |
 
 ## 17. Menus and keyboard shortcuts
@@ -220,14 +219,14 @@ Destructive items have no text-editing shortcut (Delete only acts on the board/l
 |---|---|---|---|
 | 18.1 | `APP_STORE` (only in /tmp for tests), `APP_SEED=1`, `APP_SET` | Same variables; test stores must be under `%TEMP%` | U |
 | 18.2 | Seed data (3 projects) | Ported | C, U |
-| 18.3 | `tools/snap.sh` snapshot checks (MODAL, SHORTCUT, SEARCH, NEWPROJECT, PROJECTMENU, PROJECTLIST, PINS, COMMAND, RENAME, HISTORY, CREATE, MARKDOWN, EDIT, DROP, AGENT, ARCHIVE) | `windows/tests/ui/run.ps1` with WinApp CLI (`winapp ui`) + screenshots light/dark | U |
+| 18.3 | `mac/tools/snap.sh` snapshot checks (MODAL, SHORTCUT, SEARCH, NEWPROJECT, PROJECTMENU, PROJECTLIST, PINS, COMMAND, RENAME, HISTORY, CREATE, MARKDOWN, EDIT, DROP, AGENT, ARCHIVE) | `windows/tests/ui/run.ps1` with WinApp CLI (`winapp ui`) + screenshots light/dark | U |
 | 18.4 | Release: DMG on tag | GitHub Actions `release.yml`: self-contained zips (x64, arm64) with app + `openboard.exe`, attached to the release after the DMG job | CI |
 
 ## Not ported, on purpose
 
 - macOS-only mechanics with no Windows counterpart: the AppKit right-click fallback menu
   (`SidebarMenuFallback`, a SwiftUI bug workaround), the traffic-light repositioning, `ApplePersistenceIgnoreState`,
-  the `.icns` gray-box rules, and the memory stress runner (`tools/stress.sh`, measures AppKit/SwiftUI leaks).
+  the `.icns` gray-box rules, and the memory stress runner (`mac/tools/stress.sh`, measures AppKit/SwiftUI leaks).
 - The website (`site/`) is unchanged; it is not part of the app.
 
 ## Native bridge pointer ownership

@@ -37,7 +37,6 @@ public sealed class App : Application, IXamlMetadataProvider
         ProjectStore store;
         try
         {
-            if (!launch.IsTest) ProjectStore.AdoptPreviousData(launch.StorePath);
             store = ProjectStore.Open(launch.StorePath);
             if (launch.Seed) SeedData.FillIfEmpty(store);
         }

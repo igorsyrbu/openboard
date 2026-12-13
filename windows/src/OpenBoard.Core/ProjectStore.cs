@@ -26,8 +26,6 @@ public sealed class ProjectStore : IDisposable
 
     public static string DefaultPath() => Native.DefaultStorePath();
 
-    public static bool AdoptPreviousData(string path) => Native.AdoptPreviousData(path);
-
     public static string AgentGuide() => Native.Guide();
 
     public void Dispose() => handle.Dispose();

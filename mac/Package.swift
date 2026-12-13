@@ -2,8 +2,9 @@
 import Foundation
 import PackageDescription
 
-let packageRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().path
-let rustCoreLibrary = "\(packageRoot)/core/target/release/libopenboard_core.a"
+// The package lives in mac/; the Rust core is beside it in core/.
+let repositoryRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().path
+let rustCoreLibrary = "\(repositoryRoot)/core/target/release/libopenboard_core.a"
 // Release builds optimize for size; build.sh retries with -O if a compiler crashes on that.
 let releaseOptimization = ProcessInfo.processInfo.environment["OPENBOARD_SWIFT_OPTIMIZE"] ?? "-Osize"
 // Swift 6.2.4 emits incomplete DWARF 5 name indexes (including KeyPath entries),

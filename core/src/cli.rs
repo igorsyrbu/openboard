@@ -251,10 +251,7 @@ fn take_store_option(args: &mut Vec<String>) -> Option<String> {
 
 /// The store the app and the command share when no other path is given.
 pub fn default_store() -> String {
-    let path = default_store_path();
-    // Data kept under the app's previous name comes along the first time.
-    let _ = crate::previous::adopt_data(&path);
-    path.to_string_lossy().into_owned()
+    default_store_path().to_string_lossy().into_owned()
 }
 
 /// Where the app keeps its data on this platform, and so where the command looks by default:

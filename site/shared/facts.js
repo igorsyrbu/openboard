@@ -1,7 +1,7 @@
 // Facts every site version shows. Change them here, not in the pages: each page
 // has the same text written in, and this script fills [data-fact] and
 // [data-fact-href] elements from it. The Pages workflow sets `version` from
-// build.sh on every deploy, so a release needs no edit here.
+// the latest release on every deploy, so a release needs no edit here.
 window.FACTS = {
   name: "OpenBoard",
   version: "0.1.0",
