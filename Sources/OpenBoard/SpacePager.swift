@@ -3,13 +3,14 @@ import SwiftUI
 
 /// Slides the sidebar from one project's page to the next, like Arc's Spaces: a two-finger swipe in the
 /// sidebar drags the pages and the theme colors under the fingers, and a click on a project icon plays
-/// the same slide. The model's current project is the page at `offset`; the neighbor page sits one
+/// the same slide. The mouse's back and forward buttons over the sidebar slide to the previous and next
+/// project too. The model's current project is the page at `offset`; the neighbor page sits one
 /// sidebar width to its left or right.
 ///
-/// The content area switches projects near the end of a slide, when the page has only a few points left
-/// to travel: switching rebuilds the board, and doing that early would drop frames while the page moves
-/// fast. The pages keep their own anchor until the spring has fully settled, and only then become the
-/// new project's page at offset zero, so nothing on screen jumps.
+/// The content area switches projects halfway through a slide's time, when the page has only about an
+/// eighth of the way left to travel: switching rebuilds the board, and doing that earlier would drop
+/// frames while the page moves fast. The pages keep their own anchor until the spring has fully settled,
+/// and only then become the new project's page at offset zero, so nothing on screen jumps.
 ///
 /// Only small views read `offset` (the pages and the theme backgrounds), so a scroll event redraws
 /// those and nothing else.
@@ -46,11 +47,11 @@ final class SpacePager {
     /// Release and snap-back take a set time however fast the fingers moved, so even a flick shows the
     /// whole slide. The more of the page is left to travel, the longer it takes.
     static func slideDuration(remaining fraction: CGFloat) -> Double {
-        0.32 + 0.25 * Double(fraction.clamped(to: 0...1))
+        0.2 + 0.12 * Double(fraction.clamped(to: 0...1))
     }
 
     /// A click or shortcut slides the whole width.
-    static let clickDuration = 0.42
+    static let clickDuration = 0.26
 
     static func slide(duration: Double) -> Animation {
         .timingCurve(0.3, 0.55, 0.25, 1, duration: duration)
@@ -112,12 +113,20 @@ final class SpacePager {
         }
     }
 
-    // MARK: Trackpad
+    // MARK: Trackpad and mouse buttons
 
-    /// Takes a scroll event from the sidebar's window. Returns `true` when the swipe used it, so the
-    /// scroll view under the pointer doesn't scroll too. `inside` says whether the pointer is over the
-    /// sidebar; only gestures that start there count.
+    /// Takes a scroll or mouse button event from the sidebar's window. Returns `true` when the pager used
+    /// it, so the scroll view under the pointer doesn't scroll too. `inside` says whether the pointer is
+    /// over the sidebar; only gestures and clicks that start there count. The back and forward buttons
+    /// slide one project at a time, with the same setting as the swipe.
     func handle(_ event: NSEvent, inside: Bool, model: AppModel) -> Bool {
+        if event.type == .otherMouseDown {
+            // Buttons count from 0: 3 is back, 4 is forward.
+            guard inside, model.defaults.bool(forKey: SettingKey.swipeBetweenProjects),
+                  event.buttonNumber == 3 || event.buttonNumber == 4 else { return false }
+            showAdjacent(event.buttonNumber == 3 ? -1 : 1, model: model)
+            return true
+        }
         guard event.hasPreciseScrollingDeltas else { return false }
         if !event.momentumPhase.isEmpty {
             let swallows = swallowsMomentum
@@ -220,7 +229,7 @@ final class SpacePager {
         }
     }
 
-    /// Glides the neighbor into place. The content area switches when the page is almost there; the
+    /// Glides the neighbor into place. The content area switches when the page is most of the way there; the
     /// pages hand over once the spring has settled.
     private func slide(to target: String, model: AppModel, duration: Double = SpacePager.clickDuration) {
         if anchorID == nil {
@@ -234,7 +243,7 @@ final class SpacePager {
             offset = -neighborSide * width
             leadingID = target
         }
-        after(duration * 0.78, generation: sliding) {
+        after(duration * 0.5, generation: sliding) {
             guard self.pendingTarget == target, target != Self.draftID else { return }
             self.withoutAnimation { model.destination = .project(target) }
         }
@@ -299,7 +308,7 @@ final class SpacePager {
     }
 }
 
-/// Hands the window's scroll events to the pager, with whether the pointer is over this view.
+/// Hands the window's scroll and mouse button events to the pager, with whether the pointer is over this view.
 /// The view itself never takes clicks.
 struct SwipeCatcher: NSViewRepresentable {
     let handle: (NSEvent, Bool) -> Bool
@@ -328,7 +337,7 @@ struct SwipeCatcher: NSViewRepresentable {
             super.viewDidMoveToWindow()
             stopMonitoring()
             guard window != nil else { return }
-            monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .otherMouseDown]) { [weak self] event in
                 guard let self, let window = self.window, event.window === window else { return event }
                 let inside = self.bounds.contains(self.convert(event.locationInWindow, from: nil))
                 return self.handle?(event, inside) == true ? nil : event

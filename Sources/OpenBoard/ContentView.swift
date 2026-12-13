@@ -82,6 +82,9 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { _ in
             isFullScreen = false
         }
+        .sheet(item: $model.commitBeingViewed) { commit in
+            CommitDetailSheet(commit: commit)
+        }
         .sheet(item: $model.taskDraft) { draft in
             NewTaskSheet(model: model, draft: draft)
         }
@@ -284,7 +287,7 @@ private struct EditedProject: Identifiable {
     var id: String { project.id }
 }
 
-private func isPresent<Value>(_ model: AppModel, _ keyPath: ReferenceWritableKeyPath<AppModel, Value?>) -> Binding<Bool> {
+func isPresent<Value>(_ model: AppModel, _ keyPath: ReferenceWritableKeyPath<AppModel, Value?>) -> Binding<Bool> {
     Binding(
         get: { model[keyPath: keyPath] != nil },
         set: { if !$0 { model[keyPath: keyPath] = nil } }

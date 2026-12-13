@@ -31,12 +31,16 @@ extension AppModel {
     /// Creates the task described by `draft`. Returns `false` and shows the error when the store refuses.
     @discardableResult
     func create(_ draft: TaskDraft) -> Bool {
+        guard let draft = resolvingCommit(in: draft) else { return false }
+
         guard var task = attempt({ try store.createTask(laneId: draft.laneID, title: draft.title, atTop: newTasksGoOnTop) })
         else { return false }
         task.notes = draft.notes
         task.kind = draft.kind
         task.priority = draft.priority
         task.dueDate = draft.dueDate
+        task.commitId = draft.commitID
+        task.commitDate = draft.commitDate
         task.moduleId = draft.moduleID
         attempt { try store.updateTask(task: task) }
         if !draft.labelIDs.isEmpty {
@@ -44,6 +48,22 @@ extension AppModel {
         }
         reloadTasks()
         return true
+    }
+
+    /// Share resolution and offline-reference handling between both sheet actions.
+    private func resolvingCommit(in draft: TaskDraft) -> TaskDraft? {
+        var draft = draft
+        if let id = draft.commitID {
+            // Existing references remain usable when the local repository is offline.
+            if let existing = tasks.first(where: { $0.id == draft.editingTaskID }), existing.commitId == id {
+                draft.commitDate = existing.commitDate
+            } else {
+                guard let commit = attempt({ try store.resolveCommit(projectId: draft.projectID, id: id) }) else { return nil }
+                draft.commitID = commit.id
+                draft.commitDate = commit.timestamp
+            }
+        } else { draft.commitDate = nil }
+        return draft
     }
 
     /// Opens a work item in the large sheet, the one New work item uses.
@@ -54,7 +74,10 @@ extension AppModel {
     /// Saves the sheet's edits to the work item it opened. Returns `false` for an empty title.
     @discardableResult
     func apply(_ draft: TaskDraft) -> Bool {
+        guard let draft = resolvingCommit(in: draft) else { return false }
+
         guard let id = draft.editingTaskID, let task = tasks.first(where: { $0.id == id }) else { return false }
+        let base = draft.base ?? task
         let title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { return false }
         var edited = task
@@ -63,12 +86,14 @@ extension AppModel {
         edited.kind = draft.kind
         edited.priority = draft.priority
         edited.dueDate = draft.dueDate
+        edited.commitId = draft.commitID
+        edited.commitDate = draft.commitDate
         edited.moduleId = draft.moduleID
-        save(edited)
-        if Set(task.labelIds) != draft.labelIDs {
+        save(edited, from: base)
+        if Set(base.labelIds) != draft.labelIDs {
             attempt { try store.setTaskLabels(taskId: id, labelIds: Array(draft.labelIDs)) }
         }
-        if draft.laneID != task.laneId, let lane = lanes(forProject: task.projectId).first(where: { $0.id == draft.laneID }) {
+        if draft.laneID != base.laneId, let lane = lanes(forProject: task.projectId).first(where: { $0.id == draft.laneID }) {
             moveTask(id, to: lane, at: 0)
         }
         reloadTasks()
@@ -115,7 +140,7 @@ extension AppModel {
     func setPriority(_ priority: Priority, of task: TaskItem) {
         var edited = task
         edited.priority = priority
-        save(edited)
+        save(edited, from: task)
     }
 
     /// Saves edits from the inspector without reloading, so nothing reorders while someone types.
@@ -126,7 +151,7 @@ extension AppModel {
         guard !trimmed.isEmpty, trimmed != task.title else { return }
         var edited = task
         edited.title = trimmed
-        save(edited)
+        save(edited, from: task)
     }
 
     /// Selects the task, or starts renaming it when it is already selected (like a name in Finder).
@@ -138,11 +163,14 @@ extension AppModel {
         }
     }
 
-    func save(_ task: TaskItem) {
-        guard let index = tasks.firstIndex(where: { $0.id == task.id }),
-              tasks[index] != task,
-              !task.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              let saved = attempt({ try store.updateTask(task: task) })
+    /// Saves what an editor changed from `base`, the task as that editor last showed it: fields it
+    /// didn't change keep what they are now in the store, so an edit that came in meanwhile (from an
+    /// agent, the command, or the board) isn't put back.
+    func save(_ edited: TaskItem, from base: TaskItem) {
+        guard edited != base,
+              let index = tasks.firstIndex(where: { $0.id == edited.id }),
+              !edited.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let saved = attempt({ try store.updateTaskFrom(base: base, edited: edited) })
         else { return }
         replaceLocally(saved, at: index)
     }
@@ -175,6 +203,13 @@ extension AppModel {
         attempt { try store.archiveTask(id: task.id) }
         reloadTasks()
         reloadPins()
+    }
+
+    /// Hands a task an agent holds back, so another agent can claim it. The app never claims.
+    func releaseTask(_ task: TaskItem) {
+        guard task.agentSession.holds else { return }
+        attempt { try store.releaseTask(id: task.id, agent: task.agent, claim: nil) }
+        reloadTasks()
     }
 
     func restoreTask(_ task: TaskItem) {

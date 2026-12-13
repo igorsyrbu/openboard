@@ -41,10 +41,27 @@ public static class TaskSheet
             TextWrapping = TextWrapping.Wrap,
             MaxHeight = 110,
         }.Id("sheet-title");
-        var notes = new MarkdownEditor(shell) { Placeholder = "Add a description…", MinEditorHeight = 220 };
+        var notes = new MarkdownEditor(shell) { Placeholder = "Add a description…", MinEditorHeight = 180 };
         notes.Text = draft.Notes;
         notes.Element.Id("sheet-notes");
-        var notesScroll = new ScrollViewer { Content = notes.Element, MaxHeight = 460, HorizontalScrollMode = ScrollMode.Disabled };
+        var notesScroll = new ScrollViewer
+        {
+            Content = notes.Element,
+            MaxHeight = 360,
+            HorizontalScrollMode = ScrollMode.Disabled,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollMode = ScrollMode.Auto,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+        };
+        var notesFrame = new Border
+        {
+            Child = notesScroll,
+            MaxHeight = 360,
+            CornerRadius = new CornerRadius(6),
+            Clip = new Microsoft.UI.Xaml.Media.RectangleGeometry { Rect = new Windows.Foundation.Rect(0, 0, 772, 360) },
+        };
+        notesFrame.SizeChanged += (_, e) =>
+            notesFrame.Clip = new Microsoft.UI.Xaml.Media.RectangleGeometry { Rect = new Windows.Foundation.Rect(0, 0, e.NewSize.Width, e.NewSize.Height) };
         var properties = new FlowPanel { Spacing = 6 };
         var createsMore = new ToggleSwitch { OnContent = "Create more", OffContent = "Create more", IsOn = false }.Id("sheet-create-more");
 
@@ -164,12 +181,15 @@ public static class TaskSheet
         var content = Ui.Column(14,
             header,
             title,
-            notesScroll,
+            notesFrame,
             properties,
             new Border { Height = 1, Background = Ui.Divider },
             isEditing ? null : createsMore);
         content.Width = 772;
         content.KeyboardAccelerators.Add(save);
+        dialog.Tag = new Func<bool>(() =>
+            string.Equals(title.Text.Trim(), source.Title.Trim(), StringComparison.Ordinal) &&
+            string.Equals(notes.Text.Trim(), source.Notes.Trim(), StringComparison.Ordinal));
         dialog.Content = content;
         return dialog;
     }

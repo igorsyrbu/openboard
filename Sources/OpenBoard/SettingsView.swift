@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 enum SettingsTab: String, CaseIterable {
-    case general, appearance, sidebar, board, data, icon
+    case general, appearance, sidebar, board, data, connectors, icon
 }
 
 /// The Settings window, laid out like System Settings: the panes in a sidebar with a search field
@@ -100,6 +100,7 @@ struct SettingsView: View {
         case .sidebar: SidebarSettings()
         case .board: BoardSettings()
         case .data: DataSettings(model: model)
+        case .connectors: ConnectorsSettings(model: model)
         case .icon: IconSettings()
         }
     }
@@ -127,6 +128,7 @@ struct SettingsView: View {
 }
 
 private struct GeneralSettings: View {
+    @AppStorage(SettingKey.commitDestination) private var commitDestination: CommitDestination = .openboard
     @AppStorage(SettingKey.launchPage) private var launchPage: LaunchPage = .lastProject
     @AppStorage(SettingKey.newTaskPosition) private var newTaskPosition: NewTaskPosition = .bottom
     @AppStorage(SettingKey.confirmDeletes) private var confirmDeletes = true
@@ -141,6 +143,10 @@ private struct GeneralSettings: View {
                 ForEach(NewTaskPosition.allCases) { Text($0.title).tag($0) }
             }
             .settingAnchor(.newTaskPosition)
+            Picker(SettingEntry.commitDestination.title, selection: $commitDestination) {
+                ForEach(CommitDestination.allCases) { Text($0.title).tag($0) }
+            }
+            .settingAnchor(.commitDestination)
             Toggle(SettingEntry.confirmDeletes.title, isOn: $confirmDeletes)
                 .settingAnchor(.confirmDeletes)
         }
@@ -182,6 +188,7 @@ private struct SidebarSettings: View {
 private struct AppearanceSettings: View {
     @AppStorage(SettingKey.appearance) private var appearance: AppAppearance = .system
     @AppStorage(SettingKey.accent) private var accent: AccentChoice = .blue
+    @AppStorage(SettingKey.interfaceStyle) private var interfaceStyle: SurfaceStyle = .glass
     @AppStorage(SettingKey.density) private var density: CardDensity = .comfortable
 
     var body: some View {
@@ -217,6 +224,11 @@ private struct AppearanceSettings: View {
                 }
             }
             .settingAnchor(.accent)
+            Picker(SettingEntry.interfaceStyle.title, selection: $interfaceStyle) {
+                ForEach(SurfaceStyle.allCases) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .settingAnchor(.interfaceStyle)
             Picker(SettingEntry.density.title, selection: $density) {
                 ForEach(CardDensity.allCases) { Text($0.title).tag($0) }
             }
@@ -365,14 +377,15 @@ struct CardPropertyToggles: View {
 
 private struct BoardSettings: View {
     @AppStorage(SettingKey.doneWindow) private var doneWindow: DoneWindow = .month
+    @AppStorage(SettingKey.swimlanes) private var swimlanes: SwimlaneGroup = .none
     @AppStorage(SettingKey.showBacklogColumn) private var showsBacklog = true
-    @AppStorage(SettingKey.cardStyle) private var cardStyle: CardStyle = .glass
+    @AppStorage(SettingKey.cardStyle) private var cardStyle: SurfaceStyle = .glass
 
     var body: some View {
         Form {
             Section {
                 Picker(SettingEntry.cardStyle.title, selection: $cardStyle) {
-                    ForEach(CardStyle.allCases) { Text($0.title).tag($0) }
+                    ForEach(SurfaceStyle.allCases) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.segmented)
                 .settingAnchor(.cardStyle)
@@ -389,6 +402,10 @@ private struct BoardSettings: View {
             Section {
                 Toggle(SettingEntry.showBacklogColumn.title, isOn: $showsBacklog)
                     .settingAnchor(.showBacklogColumn)
+                Picker(SettingEntry.swimlanes.title, selection: $swimlanes) {
+                    ForEach(SwimlaneGroup.allCases) { Text($0.title).tag($0) }
+                }
+                .settingAnchor(.swimlanes)
             }
             Section {
                 Picker(SettingEntry.doneWindow.title, selection: $doneWindow) {

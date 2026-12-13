@@ -122,6 +122,81 @@ pub struct Pin {
     pub sort_order: i64,
 }
 
+/// How a work item links to another work item or an external evidence reference.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, uniffi::Enum)]
+#[serde(rename_all = "lowercase")]
+pub enum LinkKind {
+    Blocks,
+    Relates,
+    Evidence,
+}
+
+impl LinkKind {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Blocks => "blocks",
+            Self::Relates => "relates",
+            Self::Evidence => "evidence",
+        }
+    }
+
+    pub(crate) fn parse(value: &str) -> Option<Self> {
+        match value {
+            "blocks" => Some(Self::Blocks),
+            "relates" => Some(Self::Relates),
+            "evidence" => Some(Self::Evidence),
+            _ => None,
+        }
+    }
+}
+
+impl ToSql for LinkKind {
+    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
+        Ok(self.as_str().into())
+    }
+}
+
+impl FromSql for LinkKind {
+    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
+        let text = value.as_str()?;
+        Self::parse(text).ok_or_else(|| FromSqlError::Other(format!("unknown link kind '{text}'").into()))
+    }
+}
+
+/// A work item tied to an item outside OpenBoard by a connector: a GitHub issue, a Linear ticket.
+/// A task has at most one per connector, and an outside item belongs to one task. `agreed` is what
+/// both sides last agreed on (a JSON object the connector writes), so a two-way connector can tell
+/// which side changed a field since.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+pub struct OutsideLink {
+    pub id: String,
+    pub task_id: String,
+    /// The connector's name, like `github`: letters, digits, `.`, `-`, `_`.
+    pub connector: String,
+    /// The item's id over there, like `owner/repo#24`.
+    pub outside_id: String,
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub agreed: String,
+    pub created_at: i64,
+    #[serde(default)]
+    pub updated_at: i64,
+}
+
+/// A link from a work item to another work item (`blocks`, `relates`) or to an evidence URL/path (`evidence`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+pub struct ItemLink {
+    pub id: String,
+    pub source_item: String,
+    pub kind: LinkKind,
+    #[serde(default)]
+    pub target_item: Option<String>,
+    #[serde(default)]
+    pub target_ref: Option<String>,
+    pub created_at: i64,
+}
+
 /// Theme colors as stored: `#RRGGBB` in upper case, at most three.
 pub(crate) fn normalized_theme_colors(colors: &[String]) -> Result<Vec<String>, CoreError> {
     if colors.len() > MAX_THEME_COLORS {
@@ -150,6 +225,21 @@ pub enum TaskKind {
     Feature,
     Improvement,
 }
+
+/// Where an agent is with a task. `Working` and `Blocked` hold it: no other agent can claim it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, uniffi::Enum)]
+#[serde(rename_all = "lowercase")]
+pub enum AgentSession {
+    #[default]
+    #[serde(rename = "")]
+    None,
+    Working,
+    Blocked,
+    Idle,
+}
+
+/// The longest agent name, in characters.
+pub const MAX_AGENT_NAME: usize = 32;
 
 /// A time box for a project, from `start_date` to `end_date` inclusive (both `YYYY-MM-DD`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
@@ -213,6 +303,12 @@ pub struct TaskItem {
     pub created_at: i64,
     #[serde(default)]
     pub completed_at: Option<i64>,
+    /// Full resolved Git commit object ID, independent of task completion.
+    #[serde(default)]
+    pub commit_id: Option<String>,
+    /// Read-only Git committer timestamp (ISO 8601 with timezone).
+    #[serde(default)]
+    pub commit_date: Option<String>,
     #[serde(default)]
     pub label_ids: Vec<String>,
     #[serde(default)]
@@ -224,6 +320,18 @@ pub struct TaskItem {
     /// When the task was archived: hidden from the board, lists, and search, and kept until restored.
     #[serde(default)]
     pub archived_at: Option<i64>,
+    /// The agent that holds the task or held it last, like `claude`. Empty when no agent took it.
+    #[serde(default)]
+    pub agent: String,
+    /// What that agent is doing with it. Only `claim_task`, `release_task`, and `set_agent_session`
+    /// change these two fields.
+    #[serde(default)]
+    pub agent_session: AgentSession,
+    /// The key of the claim that holds the task: one agent session's, so two sessions with the same
+    /// name don't share a claim. `claim_task` makes it and hands it to that session only; empty when
+    /// nothing holds the task. Never exported: a claim in a file is stale.
+    #[serde(default, skip_serializing)]
+    pub agent_claim: String,
 }
 
 /// One change to a task, for its history: which field, from what, to what, and when. Values are the
@@ -239,6 +347,16 @@ pub struct TaskChange {
     pub old_value: String,
     #[serde(default)]
     pub new_value: String,
+    #[serde(default)]
+    pub actor: String,
+    /// Empty for an edit made on this device. For one from another device or a connector:
+    /// `applied`, `older` (kept, not applied: a newer edit won), `refused` (it broke a rule), or
+    /// `renumbered`.
+    #[serde(default)]
+    pub outcome: String,
+    /// This entry's number in this store, for restoring it (`t<seq>`). Export files leave it out.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub seq: i64,
 }
 
 /// Everything a project starts with, from the New Project form in the sidebar.
@@ -446,6 +564,79 @@ impl FromSql for TaskKind {
     }
 }
 
+impl AgentSession {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "",
+            Self::Working => "working",
+            Self::Blocked => "blocked",
+            Self::Idle => "idle",
+        }
+    }
+
+    pub(crate) fn parse(value: &str) -> Option<Self> {
+        match value {
+            "" => Some(Self::None),
+            "working" => Some(Self::Working),
+            "blocked" => Some(Self::Blocked),
+            "idle" => Some(Self::Idle),
+            _ => None,
+        }
+    }
+
+    /// Whether an agent in this session holds the task.
+    pub fn holds(self) -> bool {
+        matches!(self, Self::Working | Self::Blocked)
+    }
+}
+
+impl ToSql for AgentSession {
+    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
+        Ok(self.as_str().into())
+    }
+}
+
+impl FromSql for AgentSession {
+    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
+        let text = value.as_str()?;
+        Self::parse(text).ok_or_else(|| FromSqlError::Other(format!("unknown agent session '{text}'").into()))
+    }
+}
+
+/// Most characters a claim key may have.
+pub const MAX_CLAIM_KEY: usize = 64;
+
+/// A claim key as given back by an agent: 1 to `MAX_CLAIM_KEY` letters, digits, dots, dashes, or
+/// underscores, compared as given.
+pub(crate) fn normalize_claim_key(value: &str) -> Result<String, CoreError> {
+    let key = value.trim();
+    let valid = !key.is_empty()
+        && key.chars().count() <= MAX_CLAIM_KEY
+        && key.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'));
+    if !valid {
+        return Err(CoreError::invalid(format!(
+            "'{key}' is not a claim key: pass back the claim that claim_task returned."
+        )));
+    }
+    Ok(key.to_string())
+}
+
+/// An agent name in its stored form: trimmed and lowercase, 1 to `MAX_AGENT_NAME` letters, digits,
+/// dots, dashes, or underscores.
+pub(crate) fn normalize_agent(value: &str) -> Result<String, CoreError> {
+    let name = value.trim().to_lowercase();
+    let valid = !name.is_empty()
+        && name.chars().count() <= MAX_AGENT_NAME
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'));
+    if !valid {
+        return Err(CoreError::invalid(format!(
+            "'{}' is not an agent name: use 1 to {MAX_AGENT_NAME} letters, digits, '.', '-', or '_', like claude.",
+            value.trim()
+        )));
+    }
+    Ok(name)
+}
+
 pub(crate) fn validate_cycle_dates(start: &str, end: &str) -> Result<(), CoreError> {
     validate_date(start)?;
     validate_date(end)?;
@@ -461,6 +652,42 @@ pub(crate) fn required_text(value: &str, field: &str) -> Result<String, CoreErro
         return Err(CoreError::invalid(format!("{field} cannot be empty.")));
     }
     Ok(trimmed.to_string())
+}
+
+pub(crate) fn validate_commit_metadata(id: Option<&str>, date: Option<&str>) -> Result<(), CoreError> {
+    match (id, date) {
+        (None, None) => Ok(()),
+        (Some(id), Some(date)) => {
+            if ![40, 64].contains(&id.len()) || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err(CoreError::invalid("A resolved commit requires its full Git hash."));
+            }
+            let bytes = date.as_bytes();
+            if bytes.len() != 25
+                || bytes[10] != b'T'
+                || bytes[13] != b':'
+                || bytes[16] != b':'
+                || !b"+-".contains(&bytes[19])
+                || bytes[22] != b':'
+                || !date.is_ascii()
+            {
+                return Err(CoreError::invalid("A commit requires Git's exact ISO 8601 timestamp with timezone."));
+            }
+            validate_date(&date[..10])?;
+            for (start, max) in [(11, 23), (14, 59), (17, 59), (20, 23), (23, 59)] {
+                if !date[start..start + 2].bytes().all(|b| b.is_ascii_digit())
+                    || date[start..start + 2].parse::<u32>().map_or(true, |n| n > max)
+                {
+                    return Err(CoreError::invalid("Invalid commit timestamp."));
+                }
+            }
+            Ok(())
+        }
+        _ => Err(CoreError::invalid("A commit hash and its Git timestamp must be stored together.")),
+    }
+}
+
+fn is_zero(value: &i64) -> bool {
+    *value == 0
 }
 
 pub(crate) fn validate_date(value: &str) -> Result<(), CoreError> {

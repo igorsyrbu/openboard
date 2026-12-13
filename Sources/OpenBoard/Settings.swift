@@ -10,11 +10,14 @@ enum SettingKey {
     static let showTaskID = "showTaskID"
     static let showPriority = "showPriority"
     static let showDueDate = "showDueDate"
+    static let commitDestination = "commitDestination"
+    static let showCommitDate = "showCommitDate"
     static let showLabels = "showLabels"
     static let showModule = "showModule"
     static let showBacklogColumn = "showBacklogColumn"
     static let workLayout = "workLayout"
     static let doneWindow = "doneWindow"
+    static let swimlanes = "swimlanes"
     static let launchPage = "launchPage"
     static let lastProjectID = "lastProjectID"
     static let newTaskPosition = "newTaskPosition"
@@ -29,6 +32,7 @@ enum SettingKey {
     static let foldedSidebarSections = "foldedSidebarSections"
     static let sidebarAutoHides = "sidebarAutoHides"
     static let cardStyle = "cardStyle"
+    static let interfaceStyle = "interfaceStyle"
     static let pageFrame = "pageFrame"
     static let pageFrameWidth = "pageFrameWidth"
     static let pageCornerRadius = "pageCornerRadius"
@@ -44,11 +48,14 @@ enum SettingKey {
             showTaskID: true,
             showPriority: true,
             showDueDate: true,
+            showCommitDate: true,
+            commitDestination: CommitDestination.openboard.rawValue,
             showLabels: true,
             showModule: true,
             showBacklogColumn: true,
             workLayout: WorkLayout.kanban.rawValue,
             doneWindow: DoneWindow.month.rawValue,
+            swimlanes: SwimlaneGroup.none.rawValue,
             launchPage: LaunchPage.lastProject.rawValue,
             newTaskPosition: NewTaskPosition.bottom.rawValue,
             confirmDeletes: true,
@@ -59,7 +66,8 @@ enum SettingKey {
             sidebarWidth: Sidebar.defaultWidth,
             foldedSidebarSections: "",
             sidebarAutoHides: true,
-            cardStyle: CardStyle.glass.rawValue,
+            cardStyle: SurfaceStyle.glass.rawValue,
+            interfaceStyle: SurfaceStyle.glass.rawValue,
             pageFrame: true,
             pageFrameWidth: PageFrame.defaultWidth,
             pageCornerRadius: PageFrame.defaultCornerRadius,
@@ -201,8 +209,24 @@ enum WorkLayout: String, CaseIterable, Identifiable {
     }
 }
 
-/// Board cards drawn solid, or as Liquid Glass over the lane.
-enum CardStyle: String, CaseIterable, Identifiable {
+enum SwimlaneGroup: String, CaseIterable, Identifiable {
+    case none, module, priority, label
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .none: "None"
+        case .module: "Module"
+        case .priority: "Priority"
+        case .label: "Label"
+        }
+    }
+}
+
+/// Solid, or Liquid Glass: board cards (Settings > Board), and the buttons, menus, and panels around
+/// them (Settings > Appearance).
+enum SurfaceStyle: String, CaseIterable, Identifiable {
     case solid, glass
 
     var id: Self { self }
@@ -260,5 +284,17 @@ struct Themed: ViewModifier {
         content
             .tint(accent.color)
             .onChange(of: appearance, initial: true) { NSApp.appearance = appearance.nsAppearance }
+    }
+}
+
+enum CommitDestination: String, CaseIterable, Identifiable {
+    case openboard, github, gitnav
+    var id: Self { self }
+    var title: String {
+        switch self {
+        case .openboard: "OpenBoard"
+        case .github: "GitHub"
+        case .gitnav: "GitNav"
+        }
     }
 }

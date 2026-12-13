@@ -26,6 +26,8 @@ struct ProjectView: View {
 private struct ProjectHeader: View {
     @Bindable var model: AppModel
     let project: Project
+    @AppStorage(SettingKey.swimlanes) private var swimlanes: SwimlaneGroup = .none
+    @AppStorage(SettingKey.workLayout) private var layout: WorkLayout = .kanban
 
     var body: some View {
         HStack(spacing: 14) {
@@ -38,6 +40,11 @@ private struct ProjectHeader: View {
                 .foregroundStyle(.secondary)
             if model.projectTab == .workItems {
                 ActiveScopeChips(model: model)
+                if layout == .kanban && swimlanes != .none {
+                    SwimlaneScopeChip(swimlanes: swimlanes) {
+                        swimlanes = .none
+                    }
+                }
             }
             Spacer()
             TabActions(model: model, project: project)
@@ -121,6 +128,28 @@ private struct ActiveScopeChips: View {
             .buttonStyle(.plain)
             .foregroundStyle(.secondary)
             .help("Show all work items")
+        }
+        .font(.caption.weight(.medium))
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background(Capsule().fill(.quaternary.opacity(0.7)))
+    }
+}
+
+private struct SwimlaneScopeChip: View {
+    let swimlanes: SwimlaneGroup
+    let clear: () -> Void
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Text("Swimlanes: \(swimlanes.title)")
+                .lineLimit(1)
+            Button(action: clear) {
+                Image(systemName: "xmark.circle.fill")
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .help("Turn off swimlanes")
         }
         .font(.caption.weight(.medium))
         .padding(.horizontal, 8)
@@ -218,6 +247,7 @@ private struct FilterControls: View {
 struct DisplayMenu: View {
     @AppStorage(SettingKey.density) private var density: CardDensity = .comfortable
     @AppStorage(SettingKey.doneWindow) private var doneWindow: DoneWindow = .month
+    @AppStorage(SettingKey.swimlanes) private var swimlanes: SwimlaneGroup = .none
     @AppStorage(SettingKey.showBacklogColumn) private var showsBacklog = true
 
     var body: some View {
@@ -226,6 +256,9 @@ struct DisplayMenu: View {
                 CardPropertyToggles()
             }
             Toggle("Backlog column", isOn: $showsBacklog)
+            Picker("Swimlanes", selection: $swimlanes) {
+                ForEach(SwimlaneGroup.allCases) { Text($0.title).tag($0) }
+            }
             Picker("Density", selection: $density) {
                 ForEach(CardDensity.allCases) { Text($0.title).tag($0) }
             }
@@ -357,6 +390,9 @@ struct WorkItemRow: View {
                 .foregroundStyle(.secondary)
             }
             ForEach(model.labels(of: task).prefix(2), id: \.id) { LabelChip(label: $0) }
+            if task.agentSession.holds {
+                AgentChip(task: task)
+            }
             if let dueDate = task.dueDate {
                 DueChip(dueDate: dueDate, isDone: task.status == .done)
             }

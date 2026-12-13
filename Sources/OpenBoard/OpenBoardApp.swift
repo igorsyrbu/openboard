@@ -60,7 +60,18 @@ enum Launch {
         return model
     }
 
-    private static let testStore: String? = ProcessInfo.processInfo.environment["APP_STORE"]
+    private static let testStore: String? = {
+        #if TEST_TOOLS
+        if ProcessInfo.processInfo.environment["APP_DRAG_RETURN_TEST"] == "1" {
+            // Ignore caller-provided stores for this fixture, even reused paths or symlinks in /tmp.
+            let directory = "/tmp/openboard-return-\(UUID().uuidString)"
+            do { try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: false) }
+            catch { fatalError("Cannot create isolated drag fixture: \(error)") }
+            return directory + "/store.sqlite"
+        }
+        #endif
+        return ProcessInfo.processInfo.environment["APP_STORE"]
+    }()
 
     /// Test runs (a store in /tmp) get their own, freshly cleared settings, so they never touch the user's.
     static let defaults: UserDefaults = {
@@ -85,6 +96,8 @@ enum Launch {
     static func start() -> Launch {
         let environment = ProcessInfo.processInfo.environment
         let path = testStore ?? defaultStorePath()
+        // Test runs keep connector secrets in a file beside their store, never in the Keychain.
+        if testStore != nil { setenv("OPENBOARD_SECRETS", "file", 1) }
         // Data kept under the app's previous name (OpenAgile) comes along the first time.
         if testStore == nil { _ = adoptPreviousData(storePath: path) }
         do {

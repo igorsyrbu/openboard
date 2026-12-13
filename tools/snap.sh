@@ -11,4 +11,5 @@ rm -rf "$store_dir" "$shots"
 rm -rf "$HOME/Library/Saved Application State/com.igorsyrbu.openboard.savedState"
 
 APP_STORE="$store_dir/store.sqlite" APP_SEED=1 APP_SNAPSHOT="$shots" \
+  APP_CONNECTOR_SAMPLES="${0:A:h:h}/samples/connector" \
   "$HOME/Applications/$name.app/Contents/MacOS/$name"

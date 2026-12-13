@@ -14,7 +14,34 @@ public enum ThemeMode { Auto, Light, Dark }
 
 public enum PinKind { Task, Cycle, Module }
 
+public enum LinkKind { Blocks, Relates, Evidence }
+
 public enum ImportMode { Replace, Merge }
+
+/// Where an agent is with a work item. Working and blocked hold it; the core writes `None` as "".
+[JsonConverter(typeof(AgentSessionConverter))]
+public enum AgentSession { None, Working, Blocked, Idle }
+
+public sealed class AgentSessionConverter : JsonConverter<AgentSession>
+{
+    public override AgentSession Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
+        reader.GetString() switch
+        {
+            "working" => AgentSession.Working,
+            "blocked" => AgentSession.Blocked,
+            "idle" => AgentSession.Idle,
+            _ => AgentSession.None,
+        };
+
+    public override void Write(Utf8JsonWriter writer, AgentSession value, JsonSerializerOptions options) =>
+        writer.WriteStringValue(value switch
+        {
+            AgentSession.Working => "working",
+            AgentSession.Blocked => "blocked",
+            AgentSession.Idle => "idle",
+            _ => "",
+        });
+}
 
 public sealed record Project
 {
@@ -42,6 +69,16 @@ public sealed record Pin
     public PinKind Kind { get; set; }
     public string ItemId { get; set; } = "";
     public long SortOrder { get; set; }
+}
+
+public sealed record ItemLink
+{
+    public string Id { get; set; } = "";
+    public string SourceItem { get; set; } = "";
+    public LinkKind Kind { get; set; }
+    public string? TargetItem { get; set; }
+    public string? TargetRef { get; set; }
+    public long CreatedAt { get; set; }
 }
 
 public sealed record Cycle
@@ -100,6 +137,12 @@ public sealed record TaskItem
     public string? CycleId { get; set; }
     public string? ModuleId { get; set; }
     public long? ArchivedAt { get; set; }
+    /// The agent that holds the work item or held it last, like "claude". Only the claim and
+    /// release calls change it and `AgentSession`; saving a task leaves them alone.
+    public string Agent { get; set; } = "";
+    // On the property too: the options' JsonStringEnumConverter would win over the enum's attribute.
+    [JsonConverter(typeof(AgentSessionConverter))]
+    public AgentSession AgentSession { get; set; }
 
     public bool Same(TaskItem? other) => other is not null && Json.Same(this, other);
 }
@@ -111,6 +154,7 @@ public sealed record TaskChange
     public string Field { get; set; } = "";
     public string OldValue { get; set; } = "";
     public string NewValue { get; set; } = "";
+    public string Actor { get; set; } = "";
 }
 
 public sealed record NewProject

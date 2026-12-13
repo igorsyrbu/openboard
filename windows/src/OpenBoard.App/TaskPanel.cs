@@ -20,7 +20,11 @@ public sealed class TaskPanel
     private readonly ScrollViewer detailsScroll = new() { HorizontalScrollMode = ScrollMode.Disabled };
     private readonly ScrollViewer historyScroll = new() { HorizontalScrollMode = ScrollMode.Disabled };
     private readonly TextBlock breadcrumb = Ui.Caption("");
+    private readonly FontIcon breadcrumbChevron = Ui.Icon("", 9, Ui.TextTertiary);
     private readonly TextBlock identifier = Ui.Text("", 12, FontWeights.SemiBold, null).Id("panel-id");
+    private readonly TextBlock notesHeading = Ui.BodyStrong("Notes");
+    private readonly List<FontIcon> propertyIcons = new();
+    private readonly List<TextBlock> propertyLabels = new();
     private readonly TextBox title = new() { TextWrapping = TextWrapping.Wrap, FontSize = 17, FontWeight = FontWeights.SemiBold, PlaceholderText = "Title", AcceptsReturn = false };
     private readonly Button saveTitle;
     private readonly ComboBox status = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
@@ -30,8 +34,11 @@ public sealed class TaskPanel
     private readonly CalendarDatePicker due = new() { HorizontalAlignment = HorizontalAlignment.Stretch, PlaceholderText = "No due date" };
     private readonly Button clearDue;
     private readonly FlowPanel labels = new() { Spacing = 4 };
+    private readonly StackPanel agent = new() { Orientation = Orientation.Horizontal, Spacing = 8 };
+    private FrameworkElement? agentRow;
     private readonly Button saveNotes;
     private readonly MarkdownEditor notes;
+    private readonly StackPanel links = new() { Spacing = 6 };
     private readonly StackPanel dates = new() { Spacing = 4 };
     private readonly DispatcherTimer pause = new() { Interval = TypingPause };
     private string? taskId;
@@ -138,7 +145,7 @@ public sealed class TaskPanel
         }, 11).Id("panel-copy-id");
 
         var head = Ui.Column(6,
-            Ui.Columns("*,auto", Ui.Row(6, breadcrumb, Ui.Icon("", 9, Ui.TextTertiary), identifier), copy),
+            Ui.Columns("*,auto", Ui.Row(6, breadcrumb, breadcrumbChevron, identifier), copy),
             Ui.Columns("*,auto", title, saveTitle));
         var properties = Ui.Column(6,
             Property("Status", "", status),
@@ -146,11 +153,19 @@ public sealed class TaskPanel
             Property("Priority", "", priority),
             Property("Labels", "", labels),
             Property("Due date", "", Ui.Columns("*,auto", due, clearDue)),
-            Property("Module", "", module));
+            Property("Module", "", module),
+            agentRow = Property("Agent", "\uE945", agent));
         var notesGroup = Ui.Column(6,
-            Ui.Columns("*,auto", Ui.BodyStrong("Notes"), saveNotes),
+            Ui.Columns("*,auto", notesHeading, saveNotes),
             notes.Element);
-        var details = Ui.Column(10, Group(head), Group(properties), Group(notesGroup), Group(dates));
+        var addLink = Ui.IconButton("", "Add Link… (Ctrl+L)", () =>
+        {
+            if (Model.SelectedTask is { } task) Model.TaskAddingLink = task;
+        }, 11).Id("panel-add-link");
+        var linksGroup = Ui.Column(6,
+            Ui.Columns("*,auto", Ui.BodyStrong("Links"), addLink),
+            links);
+        var details = Ui.Column(10, Group(head), Group(properties), Group(notesGroup), Group(linksGroup), Group(dates));
         details.Padding = new Thickness(0, 10, 0, 16);
         detailsScroll.Content = details;
         Grid.SetRow(detailsScroll, 1);
@@ -186,8 +201,23 @@ public sealed class TaskPanel
         BorderThickness = new Thickness(1),
     };
 
-    private static FrameworkElement Property(string name, string glyph, FrameworkElement control) =>
-        Ui.Columns("96,*", Ui.Row(8, Ui.Icon(glyph, 13, Ui.TextSecondary), Ui.Text(name, 13, null, Ui.TextSecondary)), control);
+    private FrameworkElement Property(string name, string glyph, FrameworkElement control)
+    {
+        var icon = Ui.Icon(glyph, 13, Ui.TextSecondary);
+        var label = Ui.Text(name, 13, null, Ui.TextSecondary);
+        propertyIcons.Add(icon);
+        propertyLabels.Add(label);
+        return Ui.Columns("84,*", Ui.Row(6, icon, label), control);
+    }
+
+    private void ApplyTheme()
+    {
+        PopulateStaticChoices();
+        breadcrumbChevron.Foreground = Ui.TextTertiary;
+        notesHeading.Foreground = Ui.TextPrimary;
+        foreach (var icon in propertyIcons) icon.Foreground = Ui.TextSecondary;
+        foreach (var label in propertyLabels) label.Foreground = Ui.TextSecondary;
+    }
 
     private void PopulateStaticChoices()
     {
@@ -223,7 +253,7 @@ public sealed class TaskPanel
         try
         {
             var themeChanged = renderedDark != Ui.IsDark;
-            if (themeChanged) PopulateStaticChoices();
+            if (themeChanged) ApplyTheme();
             foreach (var group in ((StackPanel)detailsScroll.Content).Children.OfType<Border>())
             {
                 group.Background = Ui.CardBackground;
@@ -256,25 +286,49 @@ public sealed class TaskPanel
             kind.SelectedItem = kind.Items.OfType<ComboBoxItem>().FirstOrDefault(item => (TaskKind)item.Tag == task.Kind);
             priority.SelectedItem = priority.Items.OfType<ComboBoxItem>().FirstOrDefault(item => (Priority)item.Tag == task.Priority);
             module.Items.Clear();
-            var none = new ComboBoxItem { Content = "None", Tag = null };
+            var none = new ComboBoxItem { Content = Ui.Text("None"), Tag = null };
             module.Items.Add(none);
             module.SelectedItem = none;
+            string? selectedModuleName = null;
             foreach (var value in Model.ModulesFor(task.ProjectId))
             {
-                var item = new ComboBoxItem { Content = value.Name, Tag = value.Id };
+                var item = new ComboBoxItem { Content = Ui.Text(value.Name), Tag = value.Id };
                 module.Items.Add(item);
-                if (value.Id == task.ModuleId) module.SelectedItem = item;
+                if (value.Id == task.ModuleId)
+                {
+                    module.SelectedItem = item;
+                    selectedModuleName = value.Name;
+                }
             }
+            ToolTipService.SetToolTip(module, selectedModuleName ?? "No module");
             due.Date = Day.Date(task.DueDate) is { } date ? new DateTimeOffset(date) : null;
             clearDue.Visibility = task.DueDate is null ? Visibility.Collapsed : Visibility.Visible;
             RenderLabels(task);
-            RenderDates(task);
+            RenderAgent(task);
+            RenderLinks(task);
+            var history = Model.History(task);
+            RenderDates(task, history);
             UpdateSaveButtons();
-            if (showsHistory) RenderHistory(task);
+            if (showsHistory) RenderHistory(history);
         }
         finally
         {
             syncing = false;
+        }
+    }
+
+    /// Who holds the item. Agents claim; here a person can only hand a held item back.
+    private void RenderAgent(TaskItem task)
+    {
+        agent.Children.Clear();
+        if (agentRow is not null) agentRow.Visibility = task.Agent.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        if (task.Agent.Length == 0) return;
+        var state = task.AgentSession == AgentSession.None ? "" : $" · {task.AgentSession.Title()}";
+        agent.Children.Add(Ui.Text(task.Agent + state, 13, null, Ui.TextSecondary).Id("panel-agent"));
+        if (task.AgentSession.Holds())
+        {
+            // The task this row was drawn for, not whatever is selected by the time of the click.
+            agent.Children.Add(Ui.Button("Release", () => Model.ReleaseTask(task)).Tip($"Hand it back from {task.Agent} so another agent can claim it").Id("panel-release-agent"));
         }
     }
 
@@ -299,20 +353,76 @@ public sealed class TaskPanel
         labels.Children.Add(add);
     }
 
-    private void RenderDates(TaskItem task)
+    private void RenderLinks(TaskItem task)
+    {
+        links.Children.Clear();
+        var items = Model.LinksFor(task.Id);
+        if (items.Count == 0)
+        {
+            links.Children.Add(Ui.Text("No links yet", 12, null, Ui.TextTertiary));
+            return;
+        }
+        foreach (var link in items)
+        {
+            var outgoing = link.SourceItem == task.Id;
+            var badge = (link.Kind, outgoing) switch
+            {
+                (LinkKind.Blocks, true) => "Blocks",
+                (LinkKind.Blocks, false) => "Blocked by",
+                (LinkKind.Relates, _) => "Relates to",
+                _ => "Evidence",
+            };
+            var labelText = link.Kind == LinkKind.Evidence
+                ? link.TargetRef ?? ""
+                : (link.TargetItem is { } tid && outgoing ? Model.FindTaskById(tid) : Model.FindTaskById(link.SourceItem)) is { } other
+                    ? $"{Model.Identifier(other)} · {other.Title}"
+                    : (outgoing ? link.TargetItem : link.SourceItem) ?? "";
+            var targetTask = link.Kind == LinkKind.Evidence
+                ? null
+                : Model.FindTaskById(outgoing ? link.TargetItem ?? "" : link.SourceItem);
+            var targetRef = link.TargetRef;
+
+            var openBtn = new Button
+            {
+                Content = Ui.Column(2,
+                    Ui.Caption(badge),
+                    Ui.Text(labelText, 12, null, link.Kind == LinkKind.Blocks && !outgoing ? Ui.Critical : Ui.TextPrimary)),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Left,
+                Background = Ui.Transparent,
+                BorderBrush = Ui.Transparent,
+                Padding = new Thickness(4, 2, 4, 2),
+            };
+            openBtn.Click += (_, _) =>
+            {
+                if (targetTask is not null) Model.Open(targetTask);
+                else if (!string.IsNullOrWhiteSpace(targetRef)
+                    && Uri.TryCreate(targetRef, UriKind.Absolute, out var uri)
+                    && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
+                {
+                    _ = Launcher.LaunchUriAsync(uri);
+                }
+            };
+            var linkId = link.Id;
+            var remove = Ui.IconButton("", "Remove link", () => Model.DeleteItemLink(linkId), 10);
+            links.Children.Add(Ui.Columns("*,auto", openBtn, remove));
+        }
+    }
+
+    private void RenderDates(TaskItem task, IReadOnlyList<TaskChange> history)
     {
         dates.Children.Clear();
         void Line(string name, long millis) =>
             dates.Children.Add(Ui.Columns("96,*", Ui.Caption(name), Ui.Text(Day.Timestamp(millis), 12, null, Ui.TextSecondary)));
         Line("Created", task.CreatedAt);
-        var history = Model.History(task);
         if (history.Count > 0 && history[^1].At > task.CreatedAt) Line("Updated", history.Max(change => change.At));
         if (task.CompletedAt is { } completed) Line("Completed", completed);
     }
 
-    private void RenderHistory(TaskItem task)
+    private void RenderHistory(TaskItem task) => RenderHistory(Model.History(task));
+
+    private void RenderHistory(IReadOnlyList<TaskChange> changes)
     {
-        var changes = Model.History(task);
         if (changes.Count == 0)
         {
             historyScroll.Content = Ui.Unavailable("", "No Changes Yet", "Edits to this work item show here.").Margin(0, 60, 0, 0);
@@ -323,7 +433,8 @@ public sealed class TaskPanel
         foreach (var change in changes.OrderByDescending(change => change.At))
         {
             var heading = change.Field == "created" ? "Created" : char.ToUpperInvariant(change.Field[0]) + change.Field[1..];
-            var body = Ui.Column(4, Ui.Columns("*,auto", Ui.Text(heading, 13, FontWeights.SemiBold), Ui.Caption(Day.Relative(change.At)).Tip(Day.Timestamp(change.At))));
+            var actor = string.IsNullOrWhiteSpace(change.Actor) ? "" : $"{change.Actor} · ";
+            var body = Ui.Column(4, Ui.Columns("*,auto", Ui.Text(heading, 13, FontWeights.SemiBold), Ui.Caption($"{actor}{Day.Relative(change.At)}").Tip(Day.Timestamp(change.At))));
             if (change.Field == "created")
             {
                 body.Children.Add(Ui.Caption($"In {change.NewValue}"));

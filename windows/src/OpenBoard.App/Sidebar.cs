@@ -23,6 +23,7 @@ public sealed class SidebarView
     private readonly SolidColorBrush subtleFill = new();
     private Flyout? openFlyout;
     private string? openFlyoutKey;
+    private string? lastSidebarKey;
 
     public SidebarPager Pager { get; }
     public FrameworkElement Element => root;
@@ -75,6 +76,13 @@ public sealed class SidebarView
         var saved = Ui.IsDark;
         ApplyTheme();
         if (openFlyoutKey is not null && openFlyoutKey == RequestedFlyoutKey()) return;
+        var sig = ComputeSignature(dark);
+        if (sig is not null && sig == lastSidebarKey)
+        {
+            SyncFlyouts();
+            return;
+        }
+        lastSidebarKey = sig;
         Ui.IsDark = dark;
         try
         {
@@ -87,6 +95,56 @@ public sealed class SidebarView
             Ui.IsDark = saved;
         }
         SyncFlyouts();
+    }
+
+    internal void RenderPagesOnly()
+    {
+        lastSidebarKey = null;
+        var dark = shell.Backdrop.SidebarIsDark();
+        var saved = Ui.IsDark;
+        ApplyTheme();
+        Ui.IsDark = dark;
+        try
+        {
+            Pager.RenderPages(pages);
+        }
+        finally
+        {
+            Ui.IsDark = saved;
+        }
+    }
+
+    private string? ComputeSignature(bool dark)
+    {
+        if (Model.ProjectDraft is not null) return null;
+        var currentId = Pager.TargetId ?? Pager.CurrentId(Model);
+        var folded = shell.Settings.String(SettingKey.FoldedSidebarSections);
+        var showPlanning = shell.Settings.Bool(SettingKey.SidebarShowsPlanning);
+        var parts = new System.Text.StringBuilder(256);
+        parts.Append(dark).Append('|').Append(Ui.AccentColor).Append('|').Append(Model.Destination).Append('|').Append(Model.ProjectTab)
+            .Append('|').Append(currentId).Append('|').Append(Pager.AnchorId).Append('|').Append(Pager.NeighborId).Append('|').Append(Pager.Direction)
+            .Append('|').Append(Model.RenamingProjectId)
+            .Append('|').Append(folded).Append('|').Append(showPlanning)
+            .Append('|').Append(Model.ModuleFilter).Append('|');
+        foreach (var lf in Model.LabelFilter.OrderBy(id => id, StringComparer.Ordinal)) parts.Append(lf).Append(',');
+        parts.Append('|');
+        foreach (var p in Model.Projects)
+        {
+            parts.Append(p.Id).Append(':').Append(p.Key).Append(':').Append(p.Name).Append(':').Append(p.Icon).Append(':').Append(p.Color).Append(';');
+        }
+        if (currentId is not null && currentId != AppModel.DraftId)
+        {
+            foreach (var item in Model.PinnedItems(currentId))
+            {
+                var selected = item.Task is { } pinnedTask && Model.SelectedTaskId == pinnedTask.Id;
+                var title = item.Task?.Title ?? item.Module?.Name ?? "";
+                var kind = item.Task?.Kind.ToString() ?? "";
+                parts.Append("P").Append(item.Pin.Id).Append(':').Append(title).Append(':').Append(kind).Append(selected ? '*' : '.');
+            }
+            foreach (var m in Model.ModulesFor(currentId)) parts.Append("M").Append(m.Id).Append(':').Append(m.Name).Append(';');
+            foreach (var l in Model.LabelsFor(currentId)) parts.Append("L").Append(l.Id).Append(':').Append(l.Name).Append(':').Append(l.Color).Append(';');
+        }
+        return parts.ToString();
     }
 
     private void RenderHome()
@@ -350,23 +408,33 @@ public sealed class SidebarView
     {
         spaceBar.Children.Clear();
         spaceBar.ColumnDefinitions.Clear();
+        spaceBar.Padding = new Thickness(4, 2, 4, 6);
         spaceBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         spaceBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         spaceBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        listButton = Ui.IconButton("", "All projects (Ctrl+P)", Model.ShowProjectList).Id("spacebar-list");
-        listButton.Margin = new Thickness(8, 0, 0, 0);
+        listButton = Ui.IconButton("", "All projects (Ctrl+P)", Model.ShowProjectList, 15).Id("spacebar-list");
+        listButton.Foreground = secondaryInk;
+        listButton.Margin = new Thickness(6, 0, 0, 0);
         listButton.VerticalAlignment = VerticalAlignment.Center;
         spaceBar.Children.Add(listButton);
 
-        var dots = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        var dots = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         var current = Pager.TargetId ?? Pager.CurrentId(Model);
         foreach (var project in Model.Projects)
         {
             var isCurrent = project.Id == current;
+            var targetProject = project;
+            FrameworkElement DotGraphic() => new Microsoft.UI.Xaml.Shapes.Ellipse
+            {
+                Width = 6,
+                Height = 6,
+                Fill = tertiaryInk,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
             var content = isCurrent
-                ? Parts.ProjectIcon(project, 16, dotWhenEmpty: true, foreground: primaryInk)
-                : new Microsoft.UI.Xaml.Shapes.Ellipse { Width = 6, Height = 6, Fill = tertiaryInk, VerticalAlignment = VerticalAlignment.Center };
-            var dot = new Button
+                ? Parts.ProjectIcon(targetProject, 15, dotWhenEmpty: true, foreground: primaryInk)
+                : DotGraphic();
+            var button = new Button
             {
                 Content = content,
                 Width = 32,
@@ -376,10 +444,17 @@ public sealed class SidebarView
                 BorderBrush = Ui.Transparent,
                 CornerRadius = new CornerRadius(16),
             }.Tip(project.Name).Id($"spacebar-project-{project.Key}", project.Name);
+            if (!isCurrent)
+            {
+                button.PointerEntered += (_, _) =>
+                    button.Content = Parts.ProjectIcon(targetProject, 15, dotWhenEmpty: true, foreground: secondaryInk);
+                button.PointerExited += (_, _) =>
+                    button.Content = DotGraphic();
+            }
             var id = project.Id;
-            dot.Click += (_, _) => Pager.Show(id, Model);
-            dot.ContextFlyout = Parts.ProjectMenu(shell, project);
-            dots.Children.Add(dot);
+            button.Click += (_, _) => Pager.Show(id, Model);
+            button.ContextFlyout = Parts.ProjectMenu(shell, project);
+            dots.Children.Add(button);
         }
         var scroller = new ScrollViewer
         {
@@ -388,18 +463,19 @@ public sealed class SidebarView
             HorizontalScrollMode = ScrollMode.Enabled,
             VerticalScrollMode = ScrollMode.Disabled,
             VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            MaxWidth = 4 * 34 + 8,
+            MaxWidth = 4 * 38 + 8,
             HorizontalAlignment = HorizontalAlignment.Center,
         };
         Grid.SetColumn(scroller, 1);
         spaceBar.Children.Add(scroller);
-        var add = Ui.IconButton("", "New project (Ctrl+Shift+N)", Model.BeginNewProject).Id("spacebar-new-project");
-        add.Margin = new Thickness(0, 0, 8, 0);
+        var add = Ui.IconButton("", "New project (Ctrl+Shift+N)", Model.BeginNewProject, 15).Id("spacebar-new-project");
+        add.Foreground = secondaryInk;
+        add.Margin = new Thickness(0, 0, 6, 0);
         add.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(add, 2);
         spaceBar.Children.Add(add);
         var index = Model.Projects.ToList().FindIndex(project => project.Id == current);
-        if (index > 3) scroller.Loaded += (_, _) => scroller.ChangeView((index - 3) * 34, null, null, true);
+        if (index > 3) scroller.Loaded += (_, _) => scroller.ChangeView((index - 3) * 38, null, null, true);
     }
 
 
@@ -541,6 +617,8 @@ public sealed class SidebarPager : IPager
     public double Width { get; set; } = 250;
     public int Direction => Math.Sign(side);
     public string? TargetId => pendingTarget;
+    internal string? AnchorId => anchorId;
+    internal string? NeighborId => neighborId;
 
     public SidebarPager(MainWindow shell, SidebarView sidebar)
     {
@@ -577,8 +655,9 @@ public sealed class SidebarPager : IPager
         side = forward ? 1 : -1;
         offset = 0;
         pendingTarget = id;
-        landed = false;
-        Animate(-side * Width, 260);
+        landed = true;
+        model.LandPager(id);
+        Animate(-side * Width, 110);
         shell.Invalidate();
     }
 
@@ -661,8 +740,10 @@ public sealed class SidebarPager : IPager
             }
         }, () =>
         {
+            var wasLanded = landed;
             Reset();
-            shell.Invalidate();
+            if (wasLanded) sidebar.RenderPagesOnly();
+            else shell.Invalidate();
         });
     }
 
@@ -671,7 +752,9 @@ public sealed class SidebarPager : IPager
     {
         var point = e.GetCurrentPoint(over);
         var shifted = e.KeyModifiers.HasFlag(VirtualKeyModifiers.Shift) ||
-            InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+            InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down) ||
+            InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.LeftShift).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down) ||
+            InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.RightShift).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
         var horizontal = point.Properties.IsHorizontalMouseWheel;
         if ((!shifted && !horizontal) || !shell.Settings.Bool(SettingKey.SwipeBetweenProjects)) return;
         var delta = horizontal ? point.Properties.MouseWheelDelta : -point.Properties.MouseWheelDelta;
@@ -680,11 +763,11 @@ public sealed class SidebarPager : IPager
         var now = Environment.TickCount64;
         if (shifted || !Motion.Enabled)
         {
-            if (now - lastShiftWheel >= 160) EndShiftScroll();
+            if (now - lastShiftWheel >= 140) EndShiftScroll();
             lastShiftWheel = now;
             if (shiftCommitted) return;
             shiftDelta += delta;
-            if (Math.Abs(shiftDelta) < 36) return;
+            if (Math.Abs(shiftDelta) < 24) return;
             CommitShiftScroll(Math.Sign(shiftDelta));
             return;
         }

@@ -13,12 +13,12 @@ internal static class Motion
     public static bool Enabled => Settings.AnimationsEnabled;
     public static double EaseOut(double progress) => 1 - Math.Pow(1 - progress, 3);
 
-    public static void Reveal(UIElement element, float x = 0, float y = 8, int milliseconds = 180)
+    public static void Reveal(UIElement element, float x = 0, float y = 8, int milliseconds = 110)
     {
         if (!Enabled) return;
         var compositor = CompositionTarget.GetCompositorForCurrentThread();
         var duration = TimeSpan.FromMilliseconds(milliseconds);
-        var easing = compositor.CreateCubicBezierEasingFunction(new Vector2(0.15f, 0.8f), new Vector2(0.25f, 1));
+        var easing = compositor.CreateCubicBezierEasingFunction(new Vector2(0.15f, 0.85f), new Vector2(0.2f, 1));
         var fade = compositor.CreateScalarKeyFrameAnimation();
         fade.InsertKeyFrame(0, 0);
         fade.InsertKeyFrame(1, (float)element.Opacity, easing);
@@ -27,7 +27,18 @@ internal static class Motion
         element.StartAnimation(fade);
         var slide = Spring(compositor, "Translation", element.Translation);
         slide.InitialValue = element.Translation + new Vector3(x, y, 0);
-        slide.DampingRatio = 0.82f;
+        slide.DampingRatio = 0.92f;
+        element.StartAnimation(slide);
+    }
+
+    public static void Nudge(UIElement element, float x = 0, float y = 0)
+    {
+        if (!Enabled) return;
+        var compositor = CompositionTarget.GetCompositorForCurrentThread();
+        var slide = Spring(compositor, "Translation", element.Translation);
+        slide.InitialValue = element.Translation + new Vector3(x, y, 0);
+        slide.DampingRatio = 0.94f;
+        slide.Period = TimeSpan.FromMilliseconds(50);
         element.StartAnimation(slide);
     }
 
@@ -44,8 +55,8 @@ internal static class Motion
         var spring = compositor.CreateSpringVector3Animation();
         spring.Target = target;
         spring.FinalValue = final;
-        spring.DampingRatio = 0.68f;
-        spring.Period = TimeSpan.FromMilliseconds(80);
+        spring.DampingRatio = 0.82f;
+        spring.Period = TimeSpan.FromMilliseconds(55);
         return spring;
     }
 }

@@ -8,6 +8,7 @@ extension SettingsTab {
         case .sidebar: "Sidebar"
         case .board: "Board"
         case .data: "Data"
+        case .connectors: "Connectors"
         case .icon: "Icon"
         }
     }
@@ -19,6 +20,7 @@ extension SettingsTab {
         case .sidebar: "sidebar.left"
         case .board: "rectangle.split.3x1"
         case .data: "externaldrive"
+        case .connectors: "puzzlepiece.extension"
         case .icon: "app.dashed"
         }
     }
@@ -82,6 +84,9 @@ extension SettingEntry {
     static let newTaskPosition = SettingEntry(
         id: SettingKey.newTaskPosition, pane: .general, title: "Add new tasks to the",
         keywords: "new work item task position order " + options(NewTaskPosition.self, \.title))
+    static let commitDestination = SettingEntry(
+        id: SettingKey.commitDestination, pane: .general, title: "Open commits in",
+        keywords: "git repository github gitnav viewer")
     static let confirmDeletes = SettingEntry(
         id: SettingKey.confirmDeletes, pane: .general, title: "Ask before deleting tasks",
         keywords: "confirm delete warning alert")
@@ -93,6 +98,9 @@ extension SettingEntry {
     static let accent = SettingEntry(
         id: SettingKey.accent, pane: .appearance, title: "Accent color",
         keywords: "colour tint highlight " + options(AccentChoice.self, \.title))
+    static let interfaceStyle = SettingEntry(
+        id: SettingKey.interfaceStyle, pane: .appearance, title: "Interface style",
+        keywords: "buttons panels glass solid transparent " + options(SurfaceStyle.self, \.title))
     static let density = SettingEntry(
         id: SettingKey.density, pane: .appearance, title: "Card density",
         keywords: "spacing size " + options(CardDensity.self, \.title))
@@ -117,8 +125,8 @@ extension SettingEntry {
         id: SettingKey.themeTint, pane: .sidebar, title: "Project theme",
         keywords: "color colour tint gradient " + options(ThemeTint.self, \.title))
     static let swipeBetweenProjects = SettingEntry(
-        id: SettingKey.swipeBetweenProjects, pane: .sidebar, title: "Switch projects with a two-finger swipe",
-        keywords: "trackpad gesture space")
+        id: SettingKey.swipeBetweenProjects, pane: .sidebar, title: "Switch projects with a two-finger swipe or the mouse's back and forward buttons",
+        keywords: "trackpad gesture space mouse button back forward")
     static let sidebarShowsPlanning = SettingEntry(
         id: SettingKey.sidebarShowsPlanning, pane: .sidebar, title: "Show modules and labels",
         keywords: "planning hide")
@@ -126,7 +134,7 @@ extension SettingEntry {
     // Board
     static let cardStyle = SettingEntry(
         id: SettingKey.cardStyle, pane: .board, title: "Cards",
-        keywords: "card style glass solid transparent " + options(CardStyle.self, \.title))
+        keywords: "card style glass solid transparent " + options(SurfaceStyle.self, \.title))
     static let showTaskID = SettingEntry(
         id: SettingKey.showTaskID, pane: .board, title: "Type and ID", section: showOnCardsSection,
         keywords: "card identifier kind")
@@ -145,6 +153,9 @@ extension SettingEntry {
     static let doneWindow = SettingEntry(
         id: SettingKey.doneWindow, pane: .board, title: "Done lanes show",
         keywords: "finished completed hide old " + options(DoneWindow.self, \.title))
+    static let swimlanes = SettingEntry(
+        id: SettingKey.swimlanes, pane: .board, title: "Swimlanes",
+        keywords: "group row kanban " + options(SwimlaneGroup.self, \.title))
 
     // Data
     static let dataFile = SettingEntry(
@@ -168,14 +179,23 @@ extension SettingEntry {
         id: SettingKey.appIcon, pane: .icon, title: "App icon", section: appIconSection,
         keywords: "dock style " + options(AppIconStyle.self, \.title))
 
-    /// Every pane, then every control, in window order.
-    static let all: [SettingEntry] = SettingsTab.allCases.map { pane in
+    /// Every pane, every control, then the installed connectors' settings, in window order.
+    static var all: [SettingEntry] { fixed + connectorEntries }
+
+    /// Each installed connector's settings, so search and ⌘K find "GitHub token". Set when the
+    /// connectors load (`AppModel.reloadConnectors`).
+    static var connectorEntries: [SettingEntry] = []
+
+    /// The id of a connector's setting row.
+    static func connectorID(_ connector: String, _ key: String) -> String { "connector.\(connector).\(key)" }
+
+    private static let fixed: [SettingEntry] = SettingsTab.allCases.map { pane in
         SettingEntry(id: paneID(pane), pane: pane, title: "\(pane.title) Settings", keywords: "preferences")
     } + [
-        launchPage, newTaskPosition, confirmDeletes,
-        appearance, accent, density, pageFrame, pageFrameWidth, pageCornerRadius, pageFrameInFullScreen,
+        launchPage, newTaskPosition, commitDestination, confirmDeletes,
+        appearance, accent, interfaceStyle, density, pageFrame, pageFrameWidth, pageCornerRadius, pageFrameInFullScreen,
         sidebarAutoHides, themeTint, swipeBetweenProjects, sidebarShowsPlanning,
-        cardStyle, showTaskID, showPriority, showLabels, showDueDate, showModule, showBacklogColumn, doneWindow,
+        cardStyle, showTaskID, showPriority, showLabels, showDueDate, showModule, showBacklogColumn, swimlanes, doneWindow,
         dataFile, automaticBackups, lastBackup, transfer,
         appIconLook, appIcon,
     ]
@@ -198,6 +218,12 @@ extension View {
     func settingAnchor(_ entry: SettingEntry) -> some View {
         modifier(SettingAnchor(id: entry.id))
             .id(entry.id)
+    }
+
+    /// The same for a row made at run time, such as a connector's setting.
+    func settingAnchor(id: String) -> some View {
+        modifier(SettingAnchor(id: id))
+            .id(id)
     }
 }
 

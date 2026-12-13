@@ -23,7 +23,9 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::error::CoreError;
-use crate::model::{Cycle, Module, NewProject, PinKind, Project, TaskItem, TaskLabel, TaskStatus};
+use crate::model::{
+    AgentSession, Cycle, LinkKind, Module, NewProject, PinKind, Project, TaskItem, TaskLabel, TaskStatus,
+};
 use crate::store::ProjectStore;
 use crate::transfer::ImportMode;
 
@@ -179,6 +181,13 @@ fn dispatch(store: &ProjectStore, method: &str, args: &Value) -> Result<Result<V
         "suggest_project_key" => to_json(store.suggest_project_key(a.get("name")?)),
         "rename_project" => to_json(store.rename_project(a.get("id")?, a.get("name")?)),
         "update_project" => to_json(store.update_project(a.get::<Project>("project")?)),
+        "save_project_settings" => to_json(store.save_project_settings(
+            a.get::<Project>("project")?,
+            a.get::<Vec<TaskLabel>>("labels")?,
+            a.get("new_label_name")?,
+            a.get("new_label_color")?,
+            a.get("repository")?,
+        )),
         "move_project" => to_json(store.move_project(a.get("id")?, a.get("index")?)),
         "set_project_archived" => to_json(store.set_project_archived(a.get("id")?, a.get("archived")?)),
         "delete_project" => to_json(store.delete_project(a.get("id")?)),
@@ -200,14 +209,63 @@ fn dispatch(store: &ProjectStore, method: &str, args: &Value) -> Result<Result<V
 
         "tasks" => to_json(store.tasks(a.get("project_id")?)),
         "create_task" => to_json(store.create_task(a.get("lane_id")?, a.get("title")?, a.get("at_top")?)),
-        "update_task" => to_json(store.update_task(a.get::<TaskItem>("task")?)),
+        "update_task" => {
+            // Older clients (including the Windows UI) do not serialize commit fields.
+            // Omission preserves the stored reference; explicit null still unlinks it.
+            let update_commit = args.get("task").and_then(|task| task.get("commit_id")).is_some();
+            to_json(store.update_task_fields(a.get::<TaskItem>("task")?, update_commit))
+        }
+        "update_task_from" => to_json(store.update_task_from(a.get::<TaskItem>("base")?, a.get::<TaskItem>("task")?)),
         "move_task" => to_json(store.move_task(a.get("id")?, a.get("lane_id")?, a.get("index")?)),
         "set_task_status" => to_json(store.set_task_status(a.get("id")?, a.get::<TaskStatus>("status")?)),
         "delete_task" => to_json(store.delete_task(a.get("id")?)),
         "archive_task" => to_json(store.archive_task(a.get("id")?)),
         "restore_task" => to_json(store.restore_task(a.get("id")?)),
+        "claim_task" => to_json(store.claim_task(
+            a.get("id")?,
+            a.get("agent")?,
+            a.optional("claim")?,
+            a.optional("force")?.unwrap_or(false),
+        )),
+        "release_task" => to_json(store.release_task(a.get("id")?, a.optional("agent")?, a.optional("claim")?)),
+        "set_agent_session" => to_json(store.set_agent_session(
+            a.get("id")?,
+            a.get::<AgentSession>("session")?,
+            a.optional("agent")?,
+            a.optional("claim")?,
+        )),
         "archived_tasks" => to_json(store.archived_tasks(a.get("project_id")?)),
         "task_history" => to_json(store.task_history(a.get("task_id")?)),
+        "restore_change" => to_json(store.restore_change(a.get("change")?)),
+
+        "item_links" => to_json(store.item_links(a.get("task_id")?)),
+        "create_item_link" => to_json(store.create_item_link(
+            a.get("source_item")?,
+            a.get::<LinkKind>("kind")?,
+            a.get("target_item")?,
+            a.get("target_ref")?,
+        )),
+        "delete_item_link" => to_json(store.delete_item_link(a.get("id")?)),
+        "blocked_task_ids" => to_json(store.blocked_task_ids(a.get("project_id")?)),
+        "outside_links" => to_json(store.outside_links(a.get("task_id")?, a.get("connector")?)),
+        "outside_link" => to_json(store.outside_link(a.get("connector")?, a.get("outside_id")?)),
+        "connect_task" => to_json(store.connect_task(
+            a.get("task_id")?,
+            a.get("connector")?,
+            a.get("outside_id")?,
+            a.optional::<String>("url")?.unwrap_or_default(),
+        )),
+        "set_outside_state" => {
+            to_json(store.set_outside_state(a.get("task_id")?, a.get("connector")?, a.get("agreed")?))
+        }
+        "disconnect_task" => to_json(store.disconnect_task(a.get("task_id")?, a.get("connector")?)),
+        "connector_state" => to_json(store.connector_state(a.get("connector")?)),
+        "set_connector_state" => to_json(store.set_connector_state(
+            a.get("connector")?,
+            a.optional("set")?.unwrap_or_default(),
+            a.optional("unset")?.unwrap_or_default(),
+            a.optional("clear")?.unwrap_or_default(),
+        )),
 
         "search" => to_json(store.search(a.get("query")?, a.get("limit")?)),
         "search_tasks" => to_json(store.search_tasks(a.get("query")?, a.get("limit")?)),
@@ -243,6 +301,14 @@ impl Args<'_> {
     fn get<T: DeserializeOwned>(&self, name: &str) -> Result<T, String> {
         let value = self.0.get(name).ok_or_else(|| format!("Missing argument '{name}'."))?;
         serde_json::from_value(value.clone()).map_err(|error| format!("Argument '{name}': {error}"))
+    }
+
+    /// An argument that may be left out or null.
+    fn optional<T: DeserializeOwned>(&self, name: &str) -> Result<Option<T>, String> {
+        match self.0.get(name) {
+            None | Some(Value::Null) => Ok(None),
+            Some(_) => self.get(name).map(Some),
+        }
     }
 }
 
@@ -299,6 +365,32 @@ mod tests {
     }
 
     #[test]
+    fn legacy_task_updates_preserve_commit_metadata_but_explicit_null_clears_it() {
+        let store = ProjectStore::open(":memory:".into()).unwrap();
+        let project = store.create_project("Git bridge".into()).unwrap();
+        let lane = store.lanes(project.id.clone()).unwrap().remove(0);
+        let (path, id) = crate::git::test_repository();
+        store.set_project_repository(project.id.clone(), Some(path.clone())).unwrap();
+        let mut task = store.create_task(lane.id, "Before".into(), false).unwrap();
+        task.commit_id = Some(id);
+        let saved = store.update_task(task).unwrap();
+        store.set_project_repository(project.id, None).unwrap();
+        std::fs::remove_dir_all(path).unwrap();
+        let mut legacy = json!(saved);
+        legacy.as_object_mut().unwrap().remove("commit_id");
+        legacy.as_object_mut().unwrap().remove("commit_date");
+        legacy["title"] = json!("Edited by Windows");
+        let updated = ok(call(&store, "update_task", &json!({"task": legacy})));
+        assert_eq!(updated["title"], "Edited by Windows");
+        assert_eq!(updated["commit_id"], json!(saved.commit_id));
+        assert_eq!(updated["commit_date"], json!(saved.commit_date));
+        legacy["commit_id"] = Value::Null;
+        let cleared = ok(call(&store, "update_task", &json!({"task": legacy})));
+        assert!(cleared["commit_id"].is_null());
+        assert!(cleared["commit_date"].is_null());
+    }
+
+    #[test]
     fn runs_store_methods_with_json_arguments() {
         let store = store();
         let project = ok(call(&store, "create_project", &json!({ "name": "Personal Website" })));
@@ -317,17 +409,89 @@ mod tests {
         let saved = ok(call(&store, "update_task", &json!({ "task": task })));
         assert_eq!(saved["priority"], "high");
         assert_eq!(saved["due_date"], "2026-12-01");
+        let mut stale = task.clone();
+        stale["priority"] = json!("none");
+        let mut renamed = stale.clone();
+        renamed["title"] = json!("Write more");
+        let patched = ok(call(&store, "update_task_from", &json!({ "base": stale, "task": renamed })));
+        assert_eq!((&patched["title"], &patched["priority"]), (&json!("Write more"), &json!("high")));
 
         let found = ok(call(&store, "search", &json!({ "query": "write", "limit": 10 })));
         assert_eq!(found["tasks"].as_array().unwrap().len(), 1);
 
         let history = ok(call(&store, "task_history", &json!({ "task_id": saved["id"] })));
         assert!(history.as_array().unwrap().iter().any(|change| change["field"] == "priority"));
+        // Each entry carries its number; restoring the title entry sets that title again.
+        let seq = history.as_array().unwrap().iter().find(|change| change["field"] == "title").unwrap()["seq"].clone();
+        assert!(ok(call(&store, "restore_change", &json!({ "change": format!("t{seq}") }))).is_null());
+        assert!(call(&store, "restore_change", &json!({ "change": "t0" })).get("error").is_some());
 
         let exported = ok(call(&store, "export_json", &Value::Null));
         let fresh = self::store();
         let summary = ok(call(&fresh, "import_json", &json!({ "json": exported, "mode": "replace" })));
         assert_eq!(summary, json!({ "projects": 1, "tasks": 1 }));
+    }
+
+    #[test]
+    fn links_items_to_each_other_and_to_outside_items() {
+        let store = store();
+        let project = ok(call(&store, "create_project", &json!({ "name": "Website" })));
+        let lanes = ok(call(&store, "lanes", &json!({ "project_id": project["id"] })));
+        let todo = lanes[1]["id"].as_str().unwrap();
+        let a = ok(call(&store, "create_task", &json!({ "lane_id": todo, "title": "A", "at_top": false })));
+        let b = ok(call(&store, "create_task", &json!({ "lane_id": todo, "title": "B", "at_top": false })));
+
+        let blocks = json!({ "source_item": a["id"], "kind": "blocks", "target_item": b["id"], "target_ref": null });
+        let link = ok(call(&store, "create_item_link", &blocks));
+        assert_eq!(call(&store, "create_item_link", &blocks)["error"]["kind"], "invalid_input");
+        assert_eq!(ok(call(&store, "item_links", &json!({ "task_id": b["id"] }))).as_array().unwrap().len(), 1);
+        assert_eq!(ok(call(&store, "blocked_task_ids", &json!({ "project_id": null }))), json!([b["id"]]));
+        assert!(ok(call(&store, "delete_item_link", &json!({ "id": link["id"] }))).is_null());
+        assert_eq!(ok(call(&store, "item_links", &json!({ "task_id": null }))), json!([]));
+
+        let connect = json!({ "task_id": a["id"], "connector": "github", "outside_id": "o/r#24", "url": "https://x" });
+        let outside = ok(call(&store, "connect_task", &connect));
+        assert_eq!((&outside["connector"], &outside["outside_id"]), (&json!("github"), &json!("o/r#24")));
+        let taken = json!({ "task_id": b["id"], "connector": "github", "outside_id": "o/r#24" });
+        assert_eq!(call(&store, "connect_task", &taken)["error"]["kind"], "invalid_input");
+        let found = ok(call(&store, "outside_link", &json!({ "connector": "github", "outside_id": "o/r#24" })));
+        assert_eq!(found["task_id"], a["id"]);
+        let state = json!({ "task_id": a["id"], "connector": "github", "agreed": "{\"title\":\"A\"}" });
+        assert_eq!(ok(call(&store, "set_outside_state", &state))["agreed"], "{\"title\":\"A\"}");
+        let all = ok(call(&store, "outside_links", &json!({ "task_id": null, "connector": "github" })));
+        assert_eq!(all.as_array().unwrap().len(), 1);
+        let gone = json!({ "task_id": a["id"], "connector": "github" });
+        assert!(ok(call(&store, "disconnect_task", &gone)).is_null());
+        assert!(ok(call(&store, "outside_link", &json!({ "connector": "github", "outside_id": "o/r#24" }))).is_null());
+
+        let saved = json!({ "connector": "github", "set": { "position": "12", "cursor": "\"abc\"" } });
+        assert_eq!(ok(call(&store, "set_connector_state", &saved))["position"], "12");
+        let state = ok(call(&store, "connector_state", &json!({ "connector": "GitHub" })));
+        assert_eq!(state, json!({ "position": "12", "cursor": "\"abc\"" }));
+        let cleared = json!({ "connector": "github", "clear": true });
+        assert_eq!(ok(call(&store, "set_connector_state", &cleared)), json!({}));
+    }
+
+    #[test]
+    fn claims_and_releases_tasks_for_agents() {
+        let store = store();
+        let project = ok(call(&store, "create_project", &json!({ "name": "Website" })));
+        let lanes = ok(call(&store, "lanes", &json!({ "project_id": project["id"] })));
+        let task =
+            ok(call(&store, "create_task", &json!({ "lane_id": lanes[1]["id"], "title": "Ship", "at_top": false })));
+
+        let claimed = ok(call(&store, "claim_task", &json!({ "id": task["id"], "agent": "Claude" })));
+        assert_eq!((claimed["agent"].clone(), claimed["agent_session"].clone()), (json!("claude"), json!("working")));
+        assert_eq!(claimed["status"], "doing");
+        let refused = call(&store, "claim_task", &json!({ "id": task["id"], "agent": "codex" }));
+        assert_eq!(refused["error"]["kind"], "invalid_input");
+
+        let blocked = ok(call(&store, "set_agent_session", &json!({ "id": task["id"], "session": "blocked" })));
+        assert_eq!(blocked["agent_session"], "blocked");
+        let released = ok(call(&store, "release_task", &json!({ "id": task["id"], "agent": null })));
+        assert_eq!((released["agent"].clone(), released["agent_session"].clone()), (json!("claude"), json!("idle")));
+        let taken = ok(call(&store, "claim_task", &json!({ "id": task["id"], "agent": "codex", "force": false })));
+        assert_eq!(taken["agent"], "codex");
     }
 
     #[test]
@@ -402,5 +566,19 @@ mod tests {
             ob_string_free(error);
             assert_eq!(ob_abi_version(), ABI_VERSION);
         }
+    }
+
+    #[test]
+    fn saves_project_settings_in_one_call() {
+        let store = store();
+        let project = ok(call(&store, "create_project", &json!({ "name": "Website" })));
+        let mut label =
+            ok(call(&store, "create_label", &json!({ "project_id": project["id"], "name": "Bug", "color": "red" })));
+        label["name"] = json!("Defect");
+        let args = json!({ "project": project, "labels": [label], "new_label_name": "Design", "new_label_color": "pink", "repository": null });
+        ok(call(&store, "save_project_settings", &args));
+        let labels = ok(call(&store, "labels", &json!({ "project_id": project["id"] })));
+        let names: Vec<_> = labels.as_array().unwrap().iter().map(|label| label["name"].clone()).collect();
+        assert_eq!(names, [json!("Defect"), json!("Design")]);
     }
 }

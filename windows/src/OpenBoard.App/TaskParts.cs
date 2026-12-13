@@ -10,10 +10,12 @@ namespace OpenBoard.App;
 
 public static class Parts
 {
-    public static FrameworkElement ProjectIcon(Project? project, double size = 16, bool dotWhenEmpty = false, Brush? foreground = null)
+    public static FrameworkElement ProjectIcon(Project? project, double size = 16, bool dotWhenEmpty = false, Brush? foreground = null) =>
+        ProjectIconGlyph(project?.Icon ?? "", project?.Color ?? "gray", size, dotWhenEmpty, foreground);
+
+    public static FrameworkElement ProjectIconGlyph(string icon, string colorToken = "gray", double size = 16, bool dotWhenEmpty = false, Brush? foreground = null)
     {
-        var icon = project?.Icon ?? "";
-        if (icon.Length == 0 && dotWhenEmpty) return Ui.Dot(Ui.Token(project?.Color ?? "gray"), size * 0.5).Center();
+        if (icon.Length == 0 && dotWhenEmpty) return Ui.Dot(Ui.Token(colorToken), size * 0.5).Center();
         if (ProjectIcons.IsEmoji(icon))
         {
             return new TextBlock
@@ -24,6 +26,29 @@ public static class Parts
                 VerticalAlignment = VerticalAlignment.Center,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 LineHeight = size,
+            };
+        }
+        if (ProjectIcons.VectorPath(icon) is { } svgPath)
+        {
+            var path = new Microsoft.UI.Xaml.Shapes.Path
+            {
+                Data = (Geometry)Microsoft.UI.Xaml.Markup.XamlBindingHelper.ConvertValue(typeof(Geometry), svgPath),
+                Stroke = foreground ?? Ui.TextPrimary,
+                StrokeThickness = 1.9,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round,
+                StrokeLineJoin = PenLineJoin.Round,
+                Fill = Ui.Transparent,
+            };
+            var canvas = new Canvas { Width = 24, Height = 24 };
+            canvas.Children.Add(path);
+            return new Viewbox
+            {
+                Width = size,
+                Height = size,
+                Child = canvas,
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Center,
             };
         }
         return Ui.Icon(ProjectIcons.Glyph(icon), size, foreground ?? Ui.TextPrimary).Center();
@@ -83,18 +108,20 @@ public static class Parts
         return bars.Tip(priority.Title());
     }
 
-    public static Border Chip(UIElement? leading, string text, Brush? foreground = null, string? tip = null)
+    public static Border Chip(UIElement? leading, string text, Brush? foreground = null, string? tip = null, double maxTextWidth = 152)
     {
+        var label = Ui.Text(text, 11.5, null, foreground ?? Ui.TextSecondary);
+        label.MaxWidth = maxTextWidth;
         var chip = new Border
         {
-            BorderBrush = Ui.SurfaceStroke,
+            BorderBrush = Ui.Divider,
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(4),
-            Padding = new Thickness(6, 1, 6, 2),
-            Child = Ui.Row(4, leading, Ui.Text(text, 12, null, foreground ?? Ui.TextSecondary)),
+            Padding = new Thickness(5, 1, 5, 2),
+            Child = Ui.Row(4, leading, label),
             VerticalAlignment = VerticalAlignment.Center,
         };
-        if (tip is not null) chip.Tip(tip);
+        chip.Tip(tip ?? text);
         return chip;
     }
 
@@ -107,7 +134,17 @@ public static class Parts
 
     public static Border LabelChip(TaskLabel label) => Chip(Ui.Dot(Ui.Token(label.Color), 7), label.Name);
 
+    /// Who holds a work item: the agent's name, in the caution color while it's blocked.
+    public static Border AgentChip(TaskItem task)
+    {
+        var blocked = task.AgentSession == AgentSession.Blocked;
+        var brush = blocked ? Ui.Caution : Ui.TextSecondary;
+        return Chip(Ui.Icon(blocked ? "\uE7BA" : "\uE945", 11, brush), task.Agent, brush, $"Held by {task.Agent} · {task.AgentSession.Title()}");
+    }
+
     public static Border ModuleChip(Module module) => Chip(Ui.Icon("", 11, Ui.TextSecondary), module.Name, tip: "Module");
+
+    public static Border BlockedChip() => Chip(Ui.Icon("", 11, Ui.Critical), "Blocked", Ui.Critical, "Blocked by an unfinished work item");
 
     public static FrameworkElement ProgressBar(double fraction, Brush tint, double height = 4)
     {
@@ -119,7 +156,10 @@ public static class Parts
         return track;
     }
 
-    public static MenuFlyout ProjectMenu(MainWindow shell, Project project)
+    public static MenuFlyout ProjectMenu(MainWindow shell, Project project) =>
+        Ui.LazyMenu(() => BuildProjectMenu(shell, project));
+
+    private static MenuFlyout BuildProjectMenu(MainWindow shell, Project project)
     {
         var model = shell.Model;
         return Ui.Menu(
@@ -138,7 +178,10 @@ public static class Parts
             Ui.Item("Delete…", () => model.ProjectPendingDeletion = project, "", "project-menu-delete"));
     }
 
-    public static MenuFlyout TaskMenu(MainWindow shell, TaskItem task)
+    public static MenuFlyout TaskMenu(MainWindow shell, TaskItem task) =>
+        Ui.LazyMenu(() => BuildTaskMenu(shell, task));
+
+    private static MenuFlyout BuildTaskMenu(MainWindow shell, TaskItem task)
     {
         var model = shell.Model;
         var lanes = model.LanesFor(task.ProjectId);
@@ -154,6 +197,7 @@ public static class Parts
         var pinned = model.IsPinned(PinKind.Task, task.Id, task.ProjectId);
         return Ui.Menu(
             Ui.Item("Open…", () => model.OpenInSheet(task), "", "task-menu-open"),
+            Ui.Item("Add Link…", () => model.TaskAddingLink = task, "", "task-menu-add-link"),
             Ui.Item("Rename", () =>
             {
                 model.SelectedTaskId = task.Id;
@@ -172,11 +216,15 @@ public static class Parts
             {
                 if (pinned) model.Unpin(PinKind.Task, task.Id); else model.PinItem(PinKind.Task, task.Id);
             }, pinned ? "" : "", "task-menu-pin"),
+            task.AgentSession.Holds() ? Ui.Item($"Release from {task.Agent}", () => model.ReleaseTask(task), "\uE945", "task-menu-release") : null,
             Ui.Item("Archive", () => model.ArchiveTask(task), "", "task-menu-archive"),
             Ui.Item("Delete Task…", () => model.RequestDelete(task), "", "task-menu-delete"));
     }
 
-    public static MenuFlyout ModuleMenu(MainWindow shell, Module module)
+    public static MenuFlyout ModuleMenu(MainWindow shell, Module module) =>
+        Ui.LazyMenu(() => BuildModuleMenu(shell, module));
+
+    private static MenuFlyout BuildModuleMenu(MainWindow shell, Module module)
     {
         var model = shell.Model;
         var pinned = model.IsPinned(PinKind.Module, module.Id, module.ProjectId);

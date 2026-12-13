@@ -58,8 +58,16 @@ struct TaskCard: View {
     @AppStorage(SettingKey.showDueDate) private var showsDueDate = true
     @AppStorage(SettingKey.showLabels) private var showsLabels = true
     @AppStorage(SettingKey.showModule) private var showsModule = true
-    @AppStorage(SettingKey.cardStyle) private var style: CardStyle = .glass
+    @AppStorage(SettingKey.cardStyle) private var style: SurfaceStyle = .glass
     @ViewState private var isHovered = false
+
+    private var compositesGlassContent: Bool {
+        #if TEST_TOOLS
+        CardRasterExperiment.glassEnabled
+        #else
+        true
+        #endif
+    }
 
     private var isDone: Bool {
         task.status == .done
@@ -74,9 +82,13 @@ struct TaskCard: View {
             || (showsDueDate && task.dueDate != nil)
             || (showsLabels && !labels.isEmpty)
             || (showsModule && module != nil)
+            || task.agentSession.holds
     }
 
     var body: some View {
+        #if TEST_TOOLS
+        let _ = { if DragProfile.active { DragProfile.taskBodies += 1 } }()
+        #endif
         VStack(alignment: .leading, spacing: density.spacing) {
             if showsID {
                 HStack(spacing: 6) {
@@ -124,14 +136,36 @@ struct TaskCard: View {
                     if showsDueDate, let dueDate = task.dueDate {
                         DueChip(dueDate: dueDate, isDone: isDone)
                     }
+                    if task.agentSession.holds {
+                        AgentChip(task: task)
+                    }
                 }
             }
         }
         .padding(density.padding)
+        .modifier(CardContentCompositing(isEditing: isRenaming || style != .glass || !compositesGlassContent))
         .modifier(CardSurface(style: style, isSelected: isSelected, isHovered: isHovered))
+        .modifier(CardContentCompositing(isEditing: isRenaming || style == .glass))
         .contentShape(RoundedRectangle(cornerRadius: Board.cardCorner, style: .continuous))
         .onHover { isHovered = $0 }
         .animation(.easeOut(duration: 0.12), value: isHovered)
+    }
+}
+
+/// Flatten the solid card, or only the contents of a glass card, while its row moves.
+/// Native glass and editors stay outside drawingGroup, which cannot render AppKit-backed views.
+private struct CardContentCompositing: ViewModifier {
+    let isEditing: Bool
+    private var enabled: Bool {
+        #if TEST_TOOLS
+        CardRasterExperiment.enabled
+        #else
+        true
+        #endif
+    }
+    func body(content: Content) -> some View {
+        if enabled && !isEditing { content.drawingGroup() }
+        else { content }
     }
 }
 
@@ -165,7 +199,7 @@ struct TaskMenu: View {
         Picker("Type", selection: Binding(get: { task.kind }, set: { kind in
             var edited = task
             edited.kind = kind
-            model.save(edited)
+            model.save(edited, from: task)
         })) {
             ForEach(TaskKind.all, id: \.self) { Label($0.title, systemImage: $0.symbol).tag($0) }
         }
@@ -185,6 +219,9 @@ struct TaskMenu: View {
             NSPasteboard.general.setString(model.identifier(of: task), forType: .string)
         }
         Divider()
+        if task.agentSession.holds {
+            Button("Release from \(task.agent)") { model.releaseTask(task) }
+        }
         Button("Archive") { model.archiveTask(task) }
         Button("Delete Task…", role: .destructive) { model.requestDelete(task) }
     }
@@ -233,7 +270,7 @@ struct NewTaskField: View {
 
 /// A board card's background: solid with a hairline, or Liquid Glass (Settings > Board > Cards).
 private struct CardSurface: ViewModifier {
-    let style: CardStyle
+    let style: SurfaceStyle
     let isSelected: Bool
     let isHovered: Bool
 
@@ -255,7 +292,7 @@ private struct CardSurface: ViewModifier {
                 )
         case .glass:
             content
-                .liquidGlass(in: shape, interactive: true)
+                .liquidGlass(in: shape, interactive: true, style: .glass)
                 .overlay {
                     if isSelected { shape.strokeBorder(.tint, lineWidth: 1.5) }
                 }

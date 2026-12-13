@@ -16,6 +16,18 @@ struct SpaceBar: View {
             }
             SpaceIcons(model: model)
                 .frame(maxWidth: .infinity)
+            if let first = model.connectorsNeedingAttention.first {
+                BarButton(symbol: "puzzlepiece.extension", help: "\(first.name): \(first.attention)") {
+                    model.showConnectors()
+                }
+                .overlay(alignment: .topTrailing) {
+                    Circle()
+                        .fill(.orange)
+                        .frame(width: 7, height: 7)
+                        .offset(x: -3, y: 3)
+                        .allowsHitTesting(false)
+                }
+            }
             BarButton(symbol: "plus", help: "New Project (⇧⌘N)") {
                 model.beginNewProject()
             }

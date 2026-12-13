@@ -73,6 +73,13 @@ struct AppCommands: Commands {
             }
             .keyboardShortcut("e", modifiers: [.command, .shift])
             .disabled(model == nil)
+            Divider()
+            Button("Run All Connectors") { model?.runAllConnectors() }
+                .keyboardShortcut("r", modifiers: [.command, .option])
+                .disabled(model?.runsConnectors != true || model?.connectors.isEmpty != false)
+            Button("Show Connectors") { model?.showConnectors() }
+                .keyboardShortcut("k", modifiers: [.command, .shift])
+                .disabled(model == nil)
         }
 
         CommandGroup(replacing: .sidebar) {
@@ -112,16 +119,47 @@ struct AppCommands: Commands {
             }
             .disabled(model?.projects.isEmpty ?? true)
             Divider()
+            Button(model?.defaults.bool(forKey: SettingKey.showCommitDate) == false ? "Show Commit Date" : "Hide Commit Date") {
+                guard let model else { return }
+                model.defaults.set(!model.defaults.bool(forKey: SettingKey.showCommitDate), forKey: SettingKey.showCommitDate)
+            }
+            .keyboardShortcut("d", modifiers: [.command, .option])
+            .disabled(model == nil)
             Button(model?.showsPageFrame == false ? "Show Page Frame" : "Hide Page Frame") { model?.showsPageFrame.toggle() }
                 .keyboardShortcut("f", modifiers: [.command, .option])
                 .disabled(model == nil)
             Button(model?.isSidebarVisible == false ? "Show Sidebar" : "Hide Sidebar") { model?.toggleSidebar() }
                 .keyboardShortcut("s", modifiers: .command)
                 .disabled(model == nil)
+            Menu("Swimlanes") {
+                ForEach(SwimlaneGroup.allCases) { group in
+                    let selected = model?.defaults.choice(SettingKey.swimlanes, default: SwimlaneGroup.none) == group
+                    Button {
+                        model?.defaults.set(group.rawValue, forKey: SettingKey.swimlanes)
+                    } label: {
+                        if selected {
+                            Label(group.title, systemImage: "checkmark")
+                        } else {
+                            Text(group.title)
+                        }
+                    }
+                }
+            }
+            .disabled(model == nil)
             Divider()
         }
 
         CommandMenu("Task") {
+            Button("Open Commit") {
+                if let task = selectedTask, let id = task.commitId { model?.openCommit(projectID: task.projectId, id: id) }
+            }
+            .keyboardShortcut("o", modifiers: [.command, .option])
+            .disabled(selectedTask?.commitId == nil || model?.taskDraft != nil)
+            Button("Copy Full Commit ID") {
+                if let id = selectedTask?.commitId { CommitIDPresentation.copy(id) }
+            }
+            .keyboardShortcut("c", modifiers: [.command, .option])
+            .disabled(selectedTask?.commitId == nil || model?.taskDraft != nil)
             Button("Open…") { if let model, let selectedTask { model.openInSheet(selectedTask) } }
                 .keyboardShortcut("o")
                 .disabled(selectedTask == nil)
@@ -141,6 +179,11 @@ struct AppCommands: Commands {
             .keyboardShortcut(.return, modifiers: .command)
             .disabled(selectedTask == nil || selectedTask?.status == .done)
             Divider()
+            Button("Release from Agent") {
+                if let model, let selectedTask { model.releaseTask(selectedTask) }
+            }
+            .keyboardShortcut("l", modifiers: [.command, .option])
+            .disabled(selectedTask?.agentSession.holds != true)
             Button("Archive Task") {
                 if let model, let selectedTask { model.archiveTask(selectedTask) }
             }

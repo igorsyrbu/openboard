@@ -9,8 +9,7 @@ public static class IconPicker
     public static FrameworkElement Build(MainWindow shell, Project project, Action<string> pick, bool compact = false)
     {
         var current = project.Icon;
-        var glyphNames = new Dictionary<string, string>();
-        foreach (var name in ProjectIcons.All) glyphNames.TryAdd(ProjectIcons.Glyph(name), name);
+        var iconTiles = new Dictionary<string, FrameworkElement>(StringComparer.OrdinalIgnoreCase);
 
         var tabs = new SelectorBar();
         var emojiTab = new SelectorBarItem { Text = "Emoji" }.Id("icon-tab-emoji");
@@ -35,11 +34,26 @@ public static class IconPicker
         emojiPane.Children.Add(categories);
 
         emojiGrid.ItemsSource = EmojiCatalog.All.ToList();
-        iconGrid.ItemsSource = ProjectIcons.All.Select(ProjectIcons.Glyph).Distinct().ToList();
+        var seenVisuals = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var name in ProjectIcons.All)
+        {
+            var visualKey = ProjectIcons.VectorPath(name) ?? ProjectIcons.Glyph(name);
+            if (!seenVisuals.Add(visualKey)) continue;
+            var tile = new Grid
+            {
+                Width = 34,
+                Height = 34,
+                Background = Ui.Transparent,
+                Tag = name,
+                Children = { Parts.ProjectIconGlyph(name, project.Color, 16) },
+            }.Tip(name);
+            iconTiles[name] = tile;
+            iconGrid.Items.Add(tile);
+        }
         void Select()
         {
             emojiGrid.SelectedItem = ProjectIcons.IsEmoji(current) ? current : null;
-            iconGrid.SelectedItem = !ProjectIcons.IsEmoji(current) && current.Length > 0 ? ProjectIcons.Glyph(current) : null;
+            iconGrid.SelectedItem = !ProjectIcons.IsEmoji(current) && current.Length > 0 && iconTiles.TryGetValue(current, out var found) ? found : null;
         }
 
         void Pick(string icon)
@@ -49,7 +63,10 @@ public static class IconPicker
             Select();
         }
         emojiGrid.ItemClick += (_, e) => Pick((string)e.ClickedItem);
-        iconGrid.ItemClick += (_, e) => Pick(glyphNames.GetValueOrDefault((string)e.ClickedItem, ProjectIcons.DefaultIcon));
+        iconGrid.ItemClick += (_, e) =>
+        {
+            if (e.ClickedItem is FrameworkElement { Tag: string name }) Pick(name);
+        };
         search.TextChanged += (_, _) =>
         {
             var query = search.Text.Trim();

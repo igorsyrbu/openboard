@@ -66,7 +66,7 @@ final class BoardMoveWriterTests: XCTestCase {
         let moved = try store.moveTask(id: task.id, laneId: target.id, index: 1)
         var edited = task
         edited.title = "Edited while saving"
-        model.save(edited)
+        model.save(edited, from: task)
         model.acceptBoardMove(BoardMoveResult(task: moved, destination: try store.tasks(projectId: project.id).filter { $0.laneId == target.id }),
                               ifUnchangedSince: revision)
         XCTAssertEqual(model.tasks(in: target).map(\.id), [first.id, task.id])

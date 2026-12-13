@@ -68,9 +68,9 @@ struct TaskDetailView: View {
     let model: AppModel
     let task: TaskItem
     @ViewState private var draft: TaskItem
-    /// Title and notes save when you pause, press Return, click ✓, or leave the field, not per key.
+    /// Title, notes, and commit ID save when you pause, press Return, click ✓, or leave the field, not per key.
     @ViewState private var pendingTextSave: Task<Void, Never>?
-    /// How long typing must pause before the title or notes save on their own.
+    /// How long typing must pause before text fields save on their own.
     private static let typingPause = Duration.seconds(2)
 
     init(model: AppModel, task: TaskItem) {
@@ -149,7 +149,7 @@ struct TaskDetailView: View {
                         PropertyRow("Due date", symbol: "calendar") {
                             GlassDatePicker(day: $draft.dueDate)
                         }
-                        PropertyRow("Module", symbol: "shippingbox", isLast: true) {
+                        PropertyRow("Module", symbol: "shippingbox", isLast: task.agent.isEmpty) {
                             let modules = model.modules(forProject: task.projectId)
                             GlassPicker("Module", selection: $draft.moduleId) {
                                 Text("None").tag(String?.none)
@@ -158,7 +158,21 @@ struct TaskDetailView: View {
                                 Text(modules.first { $0.id == draft.moduleId }?.name ?? "None")
                             }
                         }
+                        if !task.agent.isEmpty {
+                            PropertyRow("Agent", symbol: task.agentSession.symbol, isLast: true) { agentControl }
+                        }
                     }
+                }
+
+                GlassGroup {
+                    TaskCommitFields(model: model, projectID: task.projectId,
+                                     commitID: $draft.commitId, commitDate: $draft.commitDate,
+                                     completedAt: task.completedAt, onSubmit: saveText)
+                }
+
+                let links = model.outsideLinks(of: task)
+                if !links.isEmpty {
+                    GlassGroup { OutsideLinkChips(links: links).padding(12) }
                 }
 
                 GlassGroup {
@@ -171,26 +185,10 @@ struct TaskDetailView: View {
                         }
                         .frame(minHeight: 24)
                         // Live Preview: the line being edited shows its Markdown, the rest shows formatted.
-                        MarkdownEditor(text: $draft.notes, placeholder: "Add notes…") { isFocused in
+                        MarkdownEditor(text: $draft.notes, placeholder: "Add notes…", minHeight: 150, maxHeight: 360) { isFocused in
                             if !isFocused { saveText() }
                         }
-                        .frame(minHeight: 150)
                     }
-                    .padding(12)
-                }
-
-                GlassGroup {
-                    VStack(spacing: 6) {
-                        LabeledContent("Created", value: Self.timestamp(task.createdAt))
-                        if let updated = model.history(of: task).first?.at, updated > task.createdAt + 1000 {
-                            LabeledContent("Updated", value: Self.timestamp(updated))
-                        }
-                        if let completedAt = task.completedAt {
-                            LabeledContent("Completed", value: Self.timestamp(completedAt))
-                        }
-                    }
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
                     .padding(12)
                 }
             }
@@ -204,6 +202,8 @@ struct TaskDetailView: View {
             var others = draft
             others.title = task.title
             others.notes = task.notes
+            others.commitId = task.commitId
+            others.commitDate = task.commitDate
             if others != task { saveText() } else { saveTextAfterPause() }
         }
         .onDisappear(perform: saveText)
@@ -211,7 +211,7 @@ struct TaskDetailView: View {
         .onChange(of: task) { old, new in
             // Another work item selected: save this one's typing, then show the new one.
             if old.id != new.id {
-                saveText()
+                saveText(from: old)
                 // Stop editing the title, so typing doesn't carry on into the next item's.
                 if let window = NSApp.keyWindow, (window.firstResponder as? NSTextView)?.isFieldEditor == true {
                     window.makeFirstResponder(nil)
@@ -222,7 +222,26 @@ struct TaskDetailView: View {
             var next = new
             if draft.title != old.title { next.title = draft.title }
             if draft.notes != old.notes { next.notes = draft.notes }
+            if draft.commitId != old.commitId,
+               !(new.commitId?.hasPrefix(draft.commitId ?? "") ?? false) { next.commitId = draft.commitId }
             if next != draft { draft = next }
+        }
+    }
+
+    /// Who holds the task. Agents claim; here a person can only hand a held task back.
+    @ViewBuilder private var agentControl: some View {
+        if task.agentSession.holds {
+            Menu {
+                Button("Release from \(task.agent)") { model.releaseTask(task) }
+            } label: {
+                Text("\(task.agent) · \(task.agentSession.title)")
+            }
+            .glassMenu()
+            .help("Held by \(task.agent). Release it so another agent can claim it.")
+        } else {
+            Text(task.agentSession == .idle ? "\(task.agent) · Idle" : task.agent)
+                .foregroundStyle(.secondary)
+                .help("Last held by \(task.agent)")
         }
     }
 
@@ -236,14 +255,24 @@ struct TaskDetailView: View {
         pendingTextSave = Task {
             try? await Task.sleep(for: Self.typingPause)
             guard !Task.isCancelled else { return }
-            model.save(draft)
+            saveText()
         }
     }
 
     private func saveText() {
+        saveText(from: task)
+    }
+
+    /// `base` is the task the draft was made from: `task`, except just after another one was selected.
+    private func saveText(from base: TaskItem) {
         pendingTextSave?.cancel()
         pendingTextSave = nil
-        model.save(draft)
+        if let id = draft.commitId, draft.commitDate == nil {
+            guard let resolved = model.attempt({ try model.store.resolveCommit(projectId: draft.projectId, id: id) }) else { return }
+            draft.commitId = resolved.id
+            draft.commitDate = resolved.timestamp
+        }
+        model.save(draft, from: base)
     }
 
     private var breadcrumb: some View {
@@ -333,7 +362,7 @@ struct TaskHistoryView: View {
             } else {
                 LazyVStack(spacing: 8) {
                     ForEach(Array(changes.enumerated()), id: \.offset) { _, change in
-                        GlassGroup { ChangeRow(change: change) }
+                        GlassGroup { ChangeRow(model: model, change: change) }
                     }
                 }
                 .padding(.horizontal, 12)
@@ -345,7 +374,9 @@ struct TaskHistoryView: View {
 }
 
 private struct ChangeRow: View {
+    let model: AppModel
     let change: TaskChange
+    @ViewState private var isHovered = false
 
     private var symbol: String {
         switch change.field {
@@ -355,11 +386,15 @@ private struct ChangeRow: View {
         case "status": "circle.dashed"
         case "type": "square.grid.2x2"
         case "priority": "cellularbars"
-        case "due date": "calendar"
+        case "due date", "commit date": "calendar"
+        case "commit ID": "number"
         case "module": "shippingbox"
         case "labels": "tag"
         case "archived": "archivebox"
         case "restored": "arrow.uturn.backward"
+        case "agent": "sparkles"
+        case "deleted": "trash"
+        case "links": "link"
         default: "pencil"
         }
     }
@@ -377,6 +412,16 @@ private struct ChangeRow: View {
                 Text(title)
                     .font(.subheadline.weight(.semibold))
                 Spacer()
+                if change.seq > 0 && change.field != "created" && (isHovered || change.field == "deleted") {
+                    Button {
+                        model.restore(change)
+                    } label: {
+                        Image(systemName: "arrow.uturn.backward")
+                    }
+                    .glassButton(circle: true)
+                    .controlSize(.mini)
+                    .help(change.field == "deleted" ? "Bring this work item back" : "Set back the value this change replaced")
+                }
                 Text(TaskDetailView.timestamp(change.at))
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -399,13 +444,38 @@ private struct ChangeRow: View {
                 }
                 .font(.callout)
             }
+            if let source {
+                Text(source)
+                    .font(.caption)
+                    .foregroundStyle(change.outcome == "refused" ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+            }
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .onHover { isHovered = $0 }
+    }
+
+    /// Who made the change, and what became of one that came from elsewhere.
+    private var source: String? {
+        let who = change.actor.isEmpty ? nil : change.actor
+        let outcome: String? = switch change.outcome {
+        case "applied": "synced"
+        case "older": "not applied: a newer edit won"
+        case "refused": "refused"
+        case "renumbered": "renumbered"
+        default: nil
+        }
+        let parts = [who, outcome].compactMap(\.self)
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     private func value(_ text: String, isOld: Bool) -> some View {
-        Text(text.isEmpty ? "None" : text)
+        Text(text.isEmpty ? "None" : (change.field == "commit ID" ? CommitIDPresentation.short(text) : text))
+            .contextMenu {
+                if change.field == "commit ID", !text.isEmpty {
+                    Button("Copy Full Commit ID") { CommitIDPresentation.copy(text) }
+                }
+            }
             .lineLimit(change.field == "notes" ? 4 : 2)
             .foregroundStyle(isOld ? .secondary : .primary)
             .strikethrough(isOld && !text.isEmpty, color: .secondary)
@@ -479,19 +549,21 @@ private struct SaveTextButton: View {
 }
 
 /// A property line in the task panel: icon and name on the left, its control on the right.
-private struct PropertyRow<Control: View>: View {
+struct PropertyRow<Control: View>: View {
     let title: String
     let symbol: String
+    var icon: AnyView?
     var isLast = false
     var wraps = false
     @ViewBuilder let control: () -> Control
 
     init(
-        _ title: String, symbol: String, isLast: Bool = false, wraps: Bool = false,
+        _ title: String, symbol: String, icon: AnyView? = nil, isLast: Bool = false, wraps: Bool = false,
         @ViewBuilder control: @escaping () -> Control
     ) {
         self.title = title
         self.symbol = symbol
+        self.icon = icon
         self.isLast = isLast
         self.wraps = wraps
         self.control = control
@@ -499,9 +571,11 @@ private struct PropertyRow<Control: View>: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: symbol)
-                .foregroundStyle(.secondary)
-                .frame(width: 18)
+            Group {
+                if let icon { icon } else { Image(systemName: symbol) }
+            }
+            .foregroundStyle(.secondary)
+            .frame(width: 18)
             Text(title)
                 .fixedSize(horizontal: wraps, vertical: false)
             Spacer(minLength: 8)
@@ -515,5 +589,49 @@ private struct PropertyRow<Control: View>: View {
         .overlay(alignment: .bottom) {
             if !isLast { Divider().padding(.leading, 38) }
         }
+    }
+}
+
+/// Where a connector tied this work item to an outside one: a chip per link, the same for every
+/// connector, opening the outside item when it has an address.
+private struct OutsideLinkChips: View {
+    let links: [OutsideLink]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Linked")
+                .font(.subheadline.weight(.semibold))
+            FlowLayout(spacing: 6) {
+                ForEach(links, id: \.id) { link in
+                    Button {
+                        if let url = URL(string: link.url), !link.url.isEmpty { NSWorkspace.shared.open(url) }
+                    } label: {
+                        Label {
+                            Text("\(link.connector) \(link.outsideId)")
+                                .lineLimit(1)
+                        } icon: {
+                            Image(systemName: link.url.isEmpty ? "link" : "arrow.up.right.square")
+                        }
+                    }
+                    .glassButton()
+                    .controlSize(.small)
+                    .disabled(link.url.isEmpty)
+                    .help(link.url.isEmpty ? "Tied by \(link.connector)" : link.url)
+                    .contextMenu {
+                        Button("Copy \(link.outsideId)") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(link.outsideId, forType: .string)
+                        }
+                        if !link.url.isEmpty {
+                            Button("Copy Link") {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(link.url, forType: .string)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

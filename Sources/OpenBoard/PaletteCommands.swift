@@ -38,7 +38,13 @@ struct PaletteCommand: Identifiable {
                 id: "frame", title: model.showsPageFrame ? "Hide Page Frame" : "Show Page Frame",
                 symbol: "rectangle.inset.filled", shortcut: "⌥⌘F", keywords: "toggle border window"
             ) { $0.showsPageFrame.toggle() },
+            PaletteCommand(id: "connectors", title: "Show Connectors", symbol: "puzzlepiece.extension", shortcut: "⇧⌘K",
+                           keywords: "sync integration settings") { $0.showConnectors() },
         ]
+        if model.runsConnectors, !model.connectors.isEmpty {
+            commands.append(PaletteCommand(id: "run-connectors", title: "Run All Connectors", symbol: "arrow.triangle.2.circlepath",
+                                           shortcut: "⌥⌘R", keywords: "sync now") { $0.runAllConnectors() })
+        }
 
         if let project = model.spaceProject {
             let name = project.name
@@ -74,6 +80,15 @@ struct PaletteCommand: Identifiable {
                     model.projectTab = .workItems
                 })
             }
+            for group in SwimlaneGroup.allCases {
+                commands.append(PaletteCommand(id: "swimlanes-\(group)", title: "Swimlanes: \(group.title)",
+                                               symbol: "rectangle.grid.1x2", keywords: "board group rows") { model in
+                    model.defaults.set(group.rawValue, forKey: SettingKey.swimlanes)
+                    model.defaults.set(WorkLayout.kanban.rawValue, forKey: SettingKey.workLayout)
+                    model.destination = .project(project.id)
+                    model.projectTab = .workItems
+                })
+            }
         }
 
         for project in model.projects {
@@ -105,6 +120,12 @@ struct PaletteCommand: Identifiable {
                     $0.requestDelete(task)
                 },
             ]
+            if task.agentSession.holds {
+                commands.append(PaletteCommand(id: "task-release", title: "Release \(id) from \(task.agent)",
+                                               symbol: "sparkles", shortcut: "⌥⌘L", keywords: "agent claim unclaim") {
+                    $0.releaseTask(task)
+                })
+            }
             for lane in model.lanes(forProject: task.projectId) where lane.id != task.laneId {
                 commands.append(PaletteCommand(id: "task-lane-\(lane.id)", title: "Move \(id) to \(lane.name)",
                                                symbol: lane.status.symbol, keywords: "status lane") {

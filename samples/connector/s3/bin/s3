@@ -1,0 +1,425 @@
+#!/usr/bin/env python3
+"""S3 Sync: an OpenBoard connector that syncs boards between devices through any S3-compatible
+bucket (Cloudflare R2, Backblaze B2, MinIO, AWS S3, ...). No server of ours, no packages: only
+Python 3.9 or newer.
+
+Called as `s3 run` or `s3 check`, with its settings as JSON on stdin. See README.md beside
+this folder and CONNECTORS.md in the OpenBoard repository.
+
+What the bucket holds, under the folder setting (`openboard/`). Each device writes only its own
+objects, so two devices never write the same one and nothing needs a lock:
+
+    devices/<device>.json                       name, last seen (not encrypted, no board data)
+    base/<device>.jsonl.enc                     what the device had when it joined, written once
+    changes/<device>/<first>-<last>.jsonl.enc   its change lines, seq <first> to <last>
+
+Every .enc object is compressed and encrypted on this device before upload.
+"""
+import datetime
+import hashlib
+import hmac
+import json
+import os
+import platform
+import re
+import secrets
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ElementTree
+import zlib
+
+ME = os.environ.get("OPENBOARD_CONNECTOR", "s3")
+OPENBOARD = os.environ.get("OPENBOARD", "openboard")
+
+
+class Stop(Exception):
+    """A failure to report: its message, and the setting to fix, if one is at fault."""
+
+    def __init__(self, message, setting=None):
+        super().__init__(message)
+        self.setting = setting
+
+
+def say(**message):
+    print(json.dumps(message), flush=True)
+
+
+def log(text):
+    print(text, file=sys.stderr, flush=True)
+
+
+# --- The board, through the `openboard` command ----------------------------------------------
+
+
+def openboard(*args, stdin=None):
+    done = subprocess.run([OPENBOARD, *args], input=stdin, text=True, capture_output=True)
+    if done.returncode != 0:
+        raise Stop("openboard {} failed: {}".format(args[0], done.stderr.strip()))
+    return done.stdout
+
+
+def load_state():
+    """This connector's place in the feed and what it has read from each device."""
+    return json.loads(openboard("connector-state", ME))
+
+
+def save_state(position=None, **values):
+    args = ["connector-state", ME]
+    if position is not None:
+        args += ["--position", str(position)]
+    for key, value in values.items():
+        args += ["--set", "{}={}".format(key, json.dumps(value))]
+    openboard(*args)
+
+
+def this_device():
+    """`openboard apply` with no lines changes nothing and says which device this store is."""
+    return json.loads(openboard("apply", stdin=""))["device"]
+
+
+# --- S3 (Signature Version 4), with path-style addresses so any provider works ---------------
+
+
+def sign(method, host, path, query, headers, payload_hash, access_key, secret_key, region, amz_date):
+    """The Authorization header for a request. `path` and `query` are as sent (already encoded);
+    `headers` are the ones to sign, lowercase names."""
+    day = amz_date[:8]
+    pairs = sorted(tuple(pair.split("=", 1)) if "=" in pair else (pair, "") for pair in query.split("&") if pair)
+    canonical_query = "&".join("{}={}".format(name, value) for name, value in pairs)
+    names = sorted(headers)
+    canonical = "\n".join([
+        method,
+        path,
+        canonical_query,
+        "".join("{}:{}\n".format(name, " ".join(headers[name].split())) for name in names),
+        ";".join(names),
+        payload_hash,
+    ])
+    scope = "{}/{}/s3/aws4_request".format(day, region)
+    to_sign = "\n".join(["AWS4-HMAC-SHA256", amz_date, scope, hashlib.sha256(canonical.encode()).hexdigest()])
+    key = ("AWS4" + secret_key).encode()
+    for part in (day, region, "s3", "aws4_request"):
+        key = hmac.digest(key, part.encode(), "sha256")
+    signature = hmac.new(key, to_sign.encode(), "sha256").hexdigest()
+    return "AWS4-HMAC-SHA256 Credential={}/{}, SignedHeaders={}, Signature={}".format(
+        access_key, scope, ";".join(names), signature)
+
+
+def encode(text, safe="/"):
+    return urllib.parse.quote(text, safe=safe + "~")
+
+
+class Bucket:
+    def __init__(self, settings):
+        endpoint = urllib.parse.urlsplit(settings["endpoint"].strip().rstrip("/"))
+        if endpoint.scheme not in ("http", "https") or not endpoint.netloc:
+            raise Stop("The endpoint should look like https://<account>.r2.cloudflarestorage.com.", "endpoint")
+        self.scheme, self.host, self.base = endpoint.scheme, endpoint.netloc, endpoint.path
+        self.name = settings["bucket"].strip()
+        self.region = (settings.get("region") or "auto").strip()
+        self.access_key = settings["access_key"].strip()
+        self.secret_key = settings["secret_key"].strip()
+
+    def request(self, method, key="", query=None, body=b""):
+        path = "{}/{}{}".format(self.base, encode(self.name, ""), "/" + encode(key) if key else "")
+        query_text = "&".join("{}={}".format(encode(name, ""), encode(str(value), ""))
+                              for name, value in sorted((query or {}).items()))
+        amz_date = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        payload_hash = hashlib.sha256(body).hexdigest()
+        signed = {"host": self.host, "x-amz-content-sha256": payload_hash, "x-amz-date": amz_date}
+        headers = dict(signed)
+        headers["authorization"] = sign(method, self.host, path, query_text, signed, payload_hash,
+                                        self.access_key, self.secret_key, self.region, amz_date)
+        if method == "PUT":
+            headers["content-type"] = "application/octet-stream"
+        url = "{}://{}{}{}".format(self.scheme, self.host, path, "?" + query_text if query_text else "")
+        request = urllib.request.Request(url, data=body if method == "PUT" else None, method=method, headers=headers)
+        try:
+            with urllib.request.urlopen(request, timeout=30) as answer:
+                return answer.read()
+        except urllib.error.HTTPError as error:
+            if method == "GET" and error.code == 404 and key:
+                return None
+            raise self.refusal(error)
+        except urllib.error.URLError as error:
+            raise Stop("Can't reach {}: {}".format(self.host, error.reason), "endpoint")
+
+    def refusal(self, error):
+        text = error.read().decode("utf-8", "replace")
+        code = re.search(r"<Code>(.*?)</Code>", text)
+        code = code.group(1) if code else str(error.code)
+        message = re.search(r"<Message>(.*?)</Message>", text)
+        detail = "{} ({})".format(message.group(1), code) if message else code
+        setting = {"NoSuchBucket": "bucket", "InvalidAccessKeyId": "access_key",
+                   "SignatureDoesNotMatch": "secret_key", "AccessDenied": "access_key",
+                   "AuthorizationHeaderMalformed": "region", "InvalidRegion": "region"}.get(code)
+        return Stop("The bucket refused: {}".format(detail), setting)
+
+    def get(self, key):
+        return self.request("GET", key)
+
+    def put(self, key, body):
+        self.request("PUT", key, body=body)
+
+    def list(self, prefix):
+        keys, token = [], None
+        while True:
+            query = {"list-type": "2", "prefix": prefix}
+            if token:
+                query["continuation-token"] = token
+            root = ElementTree.fromstring(self.request("GET", query=query))
+            local = lambda element: element.tag.rsplit("}", 1)[-1]
+            token = None
+            truncated = False
+            for element in root.iter():
+                if local(element) == "Key":
+                    keys.append(element.text or "")
+                elif local(element) == "NextContinuationToken":
+                    token = element.text
+                elif local(element) == "IsTruncated":
+                    truncated = (element.text or "").strip() == "true"
+            if not (truncated and token):
+                return keys
+
+
+# --- Encryption: a passphrase-derived key, encrypt-then-MAC ----------------------------------
+#
+# The standard library has no AEAD cipher, so this uses HMAC-SHA256 twice: as a keystream in
+# counter mode (a pseudorandom function in CTR mode) to encrypt, and over the object's name, nonce,
+# and ciphertext to authenticate. Both keys come from the passphrase through PBKDF2. The magic
+# `OBS1` names this format, so a later version can switch to XChaCha20-Poly1305 or age.
+
+MAGIC = b"OBS1"
+
+
+def derive_keys(passphrase, bucket, prefix):
+    salt = "openboard-s3\0{}\0{}".format(bucket, prefix).encode()
+    key = hashlib.pbkdf2_hmac("sha256", passphrase.encode(), salt, 600_000, 64)
+    return key[:32], key[32:]
+
+
+def keystream(key, nonce, size):
+    blocks = (size + 31) // 32
+    return b"".join(hmac.digest(key, nonce + n.to_bytes(8, "big"), "sha256") for n in range(blocks))[:size]
+
+
+def xor(data, stream):
+    return (int.from_bytes(data, "big") ^ int.from_bytes(stream, "big")).to_bytes(len(data), "big")
+
+
+def seal(keys, name, data):
+    secret, mac = keys
+    nonce = secrets.token_bytes(16)
+    plain = zlib.compress(data, 9)
+    body = xor(plain, keystream(secret, nonce, len(plain)))
+    tag = hmac.digest(mac, MAGIC + name.encode() + b"\0" + nonce + body, "sha256")
+    return MAGIC + nonce + body + tag
+
+
+def unseal(keys, name, sealed):
+    secret, mac = keys
+    if sealed[:4] != MAGIC or len(sealed) < 4 + 16 + 32:
+        raise Stop("{} isn't an S3 Sync object.".format(name))
+    nonce, body, tag = sealed[4:20], sealed[20:-32], sealed[-32:]
+    if not hmac.compare_digest(tag, hmac.digest(mac, MAGIC + name.encode() + b"\0" + nonce + body, "sha256")):
+        raise Stop("Can't read {}: the passphrase differs from the one it was written with.".format(name),
+                   "passphrase")
+    return zlib.decompress(xor(body, keystream(secret, nonce, len(body))))
+
+
+# --- Sync ------------------------------------------------------------------------------------
+
+
+class Sync:
+    def __init__(self, settings):
+        self.bucket = Bucket(settings)
+        prefix = (settings.get("prefix") or "openboard/").strip().lstrip("/")
+        self.prefix = prefix if not prefix or prefix.endswith("/") else prefix + "/"
+        self.keys = derive_keys(settings["passphrase"], self.bucket.name, self.prefix)
+        self.name = (settings.get("device_name") or "").strip() or platform.node().split(".")[0] or "A device"
+
+    def put(self, name, lines):
+        text = "".join(json.dumps(line, separators=(",", ":")) + "\n" for line in lines)
+        self.bucket.put(self.prefix + name + ".enc", seal(self.keys, name, text.encode()))
+
+    def read(self, key):
+        name = key[len(self.prefix):-len(".enc")]
+        sealed = self.bucket.get(key)
+        if sealed is None:
+            return []
+        return [json.loads(line) for line in unseal(self.keys, name, sealed).decode().splitlines() if line]
+
+    def layout(self):
+        """Who is in the bucket: each device's base object, if any, and change objects by last seq."""
+        devices = {}
+        for key in self.bucket.list(self.prefix):
+            rest = key[len(self.prefix):]
+            found = re.fullmatch(r"base/([0-9a-f]{16})\.jsonl\.enc", rest)
+            if found:
+                devices.setdefault(found.group(1), {"base": None, "changes": []})["base"] = key
+                continue
+            found = re.fullmatch(r"changes/([0-9a-f]{16})/(\d{12})-(\d{12})\.jsonl\.enc", rest)
+            if found:
+                entry = devices.setdefault(found.group(1), {"base": None, "changes": []})
+                entry["changes"].append((int(found.group(3)), key))
+                continue
+            found = re.fullmatch(r"devices/([0-9a-f]{16})\.json", rest)
+            if found:
+                devices.setdefault(found.group(1), {"base": None, "changes": []})
+        return devices
+
+    def base_lines(self, device):
+        """This board as `create` lines with the oldest possible clock, for devices that join: it
+        carries what was here before the change feed existed, and any real edit wins over it."""
+        export = json.loads(openboard("export"))
+        task_project = {task["id"]: task["project_id"] for task in export.get("tasks", [])}
+        lines = []
+
+        def line(entity, row, project_id, op="create", field="", new=None, counter=0):
+            lines.append({
+                "id": "{}:base-{}".format(device, len(lines) + 1),
+                "clock": "{:013d}-{:04x}-{}".format(1, counter, device),
+                "at": export.get("exported_at", 0), "device": device, "actor": ME, "origin": "",
+                "entity": entity, "entity_id": row["id"], "project_id": project_id,
+                "op": op, "field": field, "old": None, "new": row if new is None else new,
+            })
+
+        for entity, section in (("project", "projects"), ("lane", "lanes"), ("label", "labels"),
+                                ("cycle", "cycles"), ("module", "modules"), ("task", "tasks"),
+                                ("pin", "pins"), ("link", "links"), ("outside", "outside_links")):
+            for row in export.get(section, []):
+                row = dict(row)
+                labels = row.pop("label_ids", None) if entity == "task" else None
+                for local in ("agent", "agent_session"):
+                    row.pop(local, None)
+                project_id = row["id"] if entity == "project" else row.get("project_id") or task_project.get(
+                    row.get("source_item") or row.get("task_id"), "")
+                line(entity, row, project_id)
+                if labels:
+                    line("task", row, project_id, op="set", field="label_ids", new=sorted(labels), counter=1)
+        return lines
+
+    def send(self, device):
+        """Uploads this device's new change lines as one object, then moves its place in the feed."""
+        state = load_state()
+        if not state["values"].get("base_sent"):
+            self.put("base/{}.jsonl".format(device), self.base_lines(device))
+            save_state(base_sent=True)
+        lines = [json.loads(line) for line in openboard("changes", "--connector", ME).splitlines() if line.strip()]
+        if not lines:
+            return 0
+        # Only what was made here: lines from other devices are in the bucket already, as theirs.
+        mine = [line for line in lines if line["device"] == device and not line.get("origin")]
+        if mine:
+            self.put("changes/{}/{:012d}-{:012d}.jsonl".format(device, mine[0]["seq"], mine[-1]["seq"]), mine)
+        save_state(position=max(line["seq"] for line in lines))
+        return len(mine)
+
+    def receive(self, device):
+        """Applies what other devices wrote since last time, oldest clock first."""
+        values = load_state()["values"]
+        incoming, read = [], {}
+        for other, entry in sorted(self.layout().items()):
+            if other == device or entry["base"] is None:
+                continue  # A device's changes need its base first; it comes on a later run.
+            if not values.get("base." + other):
+                incoming += self.read(entry["base"])
+                read["base." + other] = True
+            done = values.get("read." + other, 0)
+            newest = done
+            for last, key in sorted(entry["changes"]):
+                if last > done:
+                    incoming += [line for line in self.read(key) if line["seq"] > done]
+                    newest = max(newest, last)
+            if newest != done:
+                read["read." + other] = newest
+        result = {"applied": 0, "older": 0, "refused": 0, "skipped": 0}
+        if incoming:
+            # A clock is later than every clock its device had seen, so this order puts an item's
+            # create before its edits, whichever device made them.
+            incoming.sort(key=lambda line: line["clock"])
+            answer = json.loads(openboard("apply", stdin="".join(json.dumps(line) + "\n" for line in incoming)))
+            result = {key: answer.get(key, 0) for key in result}
+            for refusal in answer.get("refusals", []):
+                log("refused {}: {}".format(refusal["id"], refusal["reason"]))
+        if read:
+            save_state(**read)
+        return result
+
+    def announce(self, device):
+        record = {"device": device, "name": self.name, "last_seen": int(time.time() * 1000)}
+        self.bucket.put(self.prefix + "devices/{}.json".format(device), json.dumps(record).encode())
+
+    def others(self, device):
+        names = []
+        for key in self.bucket.list(self.prefix + "devices/"):
+            if key.endswith("/{}.json".format(device)):
+                continue
+            raw = self.bucket.get(key)
+            try:
+                names.append(json.loads(raw)["name"])
+            except (TypeError, ValueError, KeyError):
+                continue
+        return names
+
+
+def run(settings):
+    sync = Sync(settings)
+    device = this_device()
+    sent = sync.send(device)
+    got = sync.receive(device)
+    sync.announce(device)
+    log("sent {}, received {}".format(sent, json.dumps(got)))
+    parts = []
+    if sent:
+        parts.append("sent {} change{}".format(sent, "" if sent == 1 else "s"))
+    if got["applied"]:
+        parts.append("received {}".format(got["applied"]))
+    if got["refused"]:
+        parts.append("{} refused (see the log)".format(got["refused"]))
+    say(status=(", ".join(parts) or "up to date").capitalize())
+
+
+def check(settings):
+    sync = Sync(settings)
+    device = this_device()
+    devices = sync.layout()
+    # Read one object, if there is one, so a wrong passphrase shows now rather than on the first run.
+    for other, entry in devices.items():
+        if entry["base"]:
+            sync.read(entry["base"])
+            break
+    names = sync.others(device)
+    others = "no other devices yet" if not names else "{} other device{} ({})".format(
+        len(names), "" if len(names) == 1 else "s", ", ".join(sorted(names)))
+    say(ok=True, message="Connected to {}: {}.".format(sync.bucket.name, others))
+
+
+def main():
+    call = sys.argv[1] if len(sys.argv) > 1 else ""
+    given = json.load(sys.stdin)
+    try:
+        if call == "run":
+            run(given["settings"])
+        elif call == "check":
+            check(given["settings"])
+        else:
+            log("s3 doesn't know '{}'".format(call))
+            return 2
+    except Stop as stop:
+        if call == "check":
+            say(ok=False, message=str(stop))
+        if stop.setting:
+            say(error=str(stop), setting=stop.setting)
+        else:
+            say(error=str(stop))
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
