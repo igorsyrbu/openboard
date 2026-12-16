@@ -154,7 +154,7 @@ public sealed class Presenter
                 if (dialog.XamlRoot is { } xamlRoot && VisualTreeHelper.GetOpenPopupsForXamlRoot(xamlRoot).Count > basePopupCount) return;
                 var point = e.GetCurrentPoint(card).Position;
                 var inside = point.X >= 0 && point.Y >= 0 && point.X <= card.ActualWidth && point.Y <= card.ActualHeight;
-                if (inside) return;
+                if (inside || (dialog.Tag is Func<bool> canDismiss && !canDismiss())) return;
                 e.Handled = true;
                 dialog.Hide();
             };
