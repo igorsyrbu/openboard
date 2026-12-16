@@ -116,6 +116,30 @@ public class BasicsTests
     }
 
     [Fact]
+    public void OutsideClickDismissalDefaultsOnPersistsAndIsSearchable()
+    {
+        var folder = Directory.CreateTempSubdirectory("openboard-settings-");
+        var path = Path.Combine(folder.FullName, "settings.json");
+        try
+        {
+            var settings = AppSettings.Load(path);
+            Assert.True(settings.Bool(SettingKey.DismissDialogsOnOutsideClick));
+            settings.Set(SettingKey.DismissDialogsOnOutsideClick, false);
+            Assert.False(AppSettings.Load(path).Bool(SettingKey.DismissDialogsOnOutsideClick));
+            foreach (var query in new[] { "outside", "dialog", "backdrop" })
+            {
+                var match = SettingEntry.Matching(query).First();
+                Assert.Equal(SettingKey.DismissDialogsOnOutsideClick, match.Id);
+                Assert.Equal(SettingsTab.General, match.Pane);
+            }
+        }
+        finally
+        {
+            folder.Delete(true);
+        }
+    }
+
+    [Fact]
     public void SettingsKeepMacRawValues()
     {
         var folder = Path.Combine(Path.GetTempPath(), "openboard-settings-" + Guid.NewGuid().ToString("N"));
