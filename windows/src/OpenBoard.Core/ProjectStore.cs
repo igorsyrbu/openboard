@@ -57,7 +57,7 @@ public sealed class ProjectStore : IDisposable
 
 
     public List<TaskItem> Tasks(string projectId) => Call<List<TaskItem>>("tasks", new { project_id = projectId });
-    public TaskItem CreateTask(string laneId, string title, bool atTop) => Call<TaskItem>("create_task", new { lane_id = laneId, title, at_top = atTop });
+    public TaskItem CreateTask(string laneId, string title, bool atTop, string? parentId = null) => Call<TaskItem>("create_task", new { lane_id = laneId, title, at_top = atTop, parent_id = parentId });
     public TaskItem UpdateTask(TaskItem task) => Call<TaskItem>("update_task", new { task });
     public TaskItem MoveTask(string id, string laneId, int index) => Call<TaskItem>("move_task", new { id, lane_id = laneId, index = Index(index) });
     public TaskItem SetTaskStatus(string id, TaskStatus status) => Call<TaskItem>("set_task_status", new { id, status });
@@ -72,6 +72,7 @@ public sealed class ProjectStore : IDisposable
         Call<TaskItem>("set_agent_session", new { id, session = session == AgentSession.None ? "" : session.ToString().ToLowerInvariant(), agent, claim });
     public List<TaskItem> ArchivedTasks(string projectId) => Call<List<TaskItem>>("archived_tasks", new { project_id = projectId });
     public List<TaskChange> TaskHistory(string taskId) => Call<List<TaskChange>>("task_history", new { task_id = taskId });
+    public List<TaskItem> Subtasks(string taskId) => Call<List<TaskItem>>("subtasks", new { task_id = taskId });
 
     public List<ItemLink> ItemLinks(string? taskId = null) => Call<List<ItemLink>>("item_links", new { task_id = taskId });
     public ItemLink CreateItemLink(string sourceItem, LinkKind kind, string? targetItem, string? targetRef) =>
