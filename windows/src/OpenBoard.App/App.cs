@@ -32,6 +32,7 @@ public sealed class App : Application, IXamlMetadataProvider
     {
         Resources.MergedDictionaries.Add(new XamlControlsResources());
         var launch = Program.Launch;
+        var launchProfile = Onboarding.InspectBeforeOpen(launch.StorePath, launch.SettingsPath, launch.Seed);
         var settings = launch.LoadSettings();
         Accent.Apply(Resources, settings);
         ProjectStore store;
@@ -57,7 +58,7 @@ public sealed class App : Application, IXamlMetadataProvider
             failed.Activate();
             return;
         }
-        var model = new AppModel(store, launch.StorePath, settings);
+        var model = new AppModel(store, launch.StorePath, settings, launchProfile, ThemeBackdrop.SupportsDefaultGrain());
         window = new MainWindow(model, launch);
         window.Activate();
         Program.Log("window shown");
