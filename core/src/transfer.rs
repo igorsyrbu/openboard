@@ -92,6 +92,8 @@ struct ExportFile {
     /// Version 15: local attachment metadata only; file bytes remain in `attachments/`.
     #[serde(default)]
     attachments: Vec<Attachment>,
+    #[serde(default)]
+    time_entries: Vec<TimeEntry>,
 }
 
 pub(crate) fn export(connection: &Connection) -> Result<String, CoreError> {
@@ -466,6 +468,12 @@ pub(crate) fn import(connection: &mut Connection, json: &str, mode: ImportMode) 
          OR lane_id IN (SELECT id FROM lane WHERE status = 'done'))",
         [],
     )?;
+    // Time entries come in by id; one whose task is missing, or with a negative duration, is dropped.
+    for entry in &file.time_entries {
+        if entry.seconds >= 0 && db::task(&transaction, &entry.task_id).is_ok() {
+            db::upsert_time_entry(&transaction, entry)?;
+        }
+    }
     // History of tasks in the file replaces what the store had for them.
     let with_history: HashSet<&str> = file.history.iter().map(|change| change.task_id.as_str()).collect();
     for task_id in &with_history {
@@ -763,6 +771,29 @@ mod tests {
 
         assert_eq!(summary, ImportSummary { projects: 2, tasks: 2 });
         assert_eq!(snapshot(&target), snapshot(&source));
+    }
+
+    #[test]
+    fn logged_time_survives_export_and_import() {
+        let source = seeded_store();
+        let website = source.projects(false).unwrap().remove(0);
+        let task = source.tasks(website.id).unwrap().remove(0);
+        source.log_time(task.id.clone(), 1800, "Hero".into()).unwrap();
+        source.log_time(task.id.clone(), 90, String::new()).unwrap();
+        let json = source.export_json().unwrap();
+        assert!(json.contains("\"time_entries\""));
+
+        let target = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        target.import_json(json.clone(), ImportMode::Replace).unwrap();
+        let mut before = source.time_entries(task.id.clone()).unwrap();
+        let mut after = target.time_entries(task.id.clone()).unwrap();
+        before.sort_by(|a, b| a.id.cmp(&b.id));
+        after.sort_by(|a, b| a.id.cmp(&b.id));
+        assert_eq!(after, before);
+
+        // Importing the same file again in merge mode doesn't double the time.
+        target.import_json(json, ImportMode::Merge).unwrap();
+        assert_eq!(target.time_entries(task.id).unwrap().len(), 2);
     }
 
     #[test]
