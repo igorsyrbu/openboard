@@ -275,7 +275,7 @@ binary on all three platforms, and the GUIs above simply don't expose them.
   `commit_details`, and `resolve_commit`. Windows could set a repository through `save_project_settings` and set or
   clear a commit id through `update_task` (C# `TaskItem` lacks the field; an omitted
   `commit_id` keeps the stored one, so Windows edits never drop a commit), but reading the
-  repository path and commit details needs an ABI addition.
+  repository path and commit details requires an ABI addition.
 
 ## Appendix B — Corrections to `windows/PARITY.md` (verified against source)
 
@@ -301,7 +301,7 @@ binary on all three platforms, and the GUIs above simply don't expose them.
 18. Checklist click-toggle and link activation work only in the **unfocused preview surface**; in edit mode they are inert, and tapping preview to edit places the caret at the end.
 19. "**Every action has a menu item and a shortcut**" is false: 7 menu commands have no shortcut, and all context-menu-only actions have none (§17 wrong).
 20. The store-failure text is "Your data could not be opened.", not "Can't Open Your Data" (cosmetic).
-21. Undocumented but present: swimlanes board, internal item links with blocked chip (Ctrl+L), mouse XButton project switching, `APP_PICK_FILE` test hook, notes-editor undo/redo (Ctrl+Z/Y), the Help menu (Keyboard Shortcuts, Agents guide, About; §17 lists only File, View, Project, Task). (Palette Settings results and the Ctrl+Shift+P alias *are* documented, in §16.8 and §17.) Undocumented and absent: cycles UI, repository/commit UI, history restore, atomic project-settings save.
+21. Undocumented but present: swimlanes board, internal item links with blocked chip (Ctrl+L), mouse XButton project switching, `APP_PICK_FILE` test hook, notes-editor undo/redo (Ctrl+Z/Y), the Help menu (Keyboard Shortcuts, Agents guide, About; §17 lists only File, View, Project, Task). (Palette Settings results and the Ctrl+Shift+P alias *are* documented, in §16.8 and §17.) Undocumented and absent: connectors UI, outside links, cycles UI, repository/commit UI, history restore, atomic project-settings save.
 
 ## Appendix C — Platform-only features (no equivalent to compare)
 
