@@ -174,6 +174,20 @@ public static class Ui
         return element;
     }
 
+    /// Tracks whether an input method is composing uncommitted text in <paramref name="box"/>.
+    public static Func<bool> TrackComposition(TextBox box, Action? onCompleted = null)
+    {
+        var composing = false;
+        box.TextCompositionStarted += (_, _) => composing = true;
+        box.TextCompositionEnded += (_, _) =>
+        {
+            composing = false;
+            onCompleted?.Invoke();
+        };
+        box.LostFocus += (_, _) => composing = false;
+        return () => composing;
+    }
+
     public static T Margin<T>(this T element, double left, double top, double right, double bottom) where T : FrameworkElement
     {
         element.Margin = new Thickness(left, top, right, bottom);

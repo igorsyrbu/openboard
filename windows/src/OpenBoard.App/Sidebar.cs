@@ -278,6 +278,7 @@ public sealed class SidebarView
         if (Model.RenamingProjectId == project.Id)
         {
             var box = new TextBox { Text = project.Name, FontSize = 16, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center }.Id("sidebar-rename-project");
+            var isComposing = Ui.TrackComposition(box);
             var done = false;
             void Commit()
             {
@@ -289,6 +290,7 @@ public sealed class SidebarView
             }
             box.KeyDown += (_, e) =>
             {
+                if (isComposing()) return;
                 if (e.Key == VirtualKey.Enter) { Commit(); e.Handled = true; }
                 if (e.Key == VirtualKey.Escape) { done = true; Model.RenamingProjectId = null; e.Handled = true; }
             };
