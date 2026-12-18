@@ -59,6 +59,8 @@ public sealed class ProjectStore : IDisposable
     public List<TaskItem> Tasks(string projectId) => Call<List<TaskItem>>("tasks", new { project_id = projectId });
     public TaskItem CreateTask(string laneId, string title, bool atTop) => Call<TaskItem>("create_task", new { lane_id = laneId, title, at_top = atTop });
     public TaskItem UpdateTask(TaskItem task) => Call<TaskItem>("update_task", new { task });
+    public TaskItem UpdateTaskFrom(TaskItem baseTask, TaskItem edited) =>
+        Call<TaskItem>("update_task_from", new { @base = baseTask, task = edited });
     public TaskItem MoveTask(string id, string laneId, int index) => Call<TaskItem>("move_task", new { id, lane_id = laneId, index = Index(index) });
     public TaskItem SetTaskStatus(string id, TaskStatus status) => Call<TaskItem>("set_task_status", new { id, status });
     public void DeleteTask(string id) => Run("delete_task", new { id });
