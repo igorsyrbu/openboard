@@ -4,7 +4,7 @@
 // the latest release on every deploy, so a release needs no edit here.
 window.FACTS = {
   name: "OpenBoard",
-  version: "0.1.0",
+  version: "0.2.0",
   macos: "macOS 15 or later",
   windowsMin: "Windows 10 (2004) or later",
   linuxMin: "Ubuntu 24.04 or later",
