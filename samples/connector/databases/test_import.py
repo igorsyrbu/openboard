@@ -9,9 +9,14 @@ import unittest
 from unittest.mock import patch
 
 import importer
-import max as max_api
-import notion
 import package
+
+PROVIDERS = package.PROVIDERS
+NAME = PROVIDERS[0]
+if "max" in PROVIDERS:
+    import max as max_api
+if "notion" in PROVIDERS:
+    import notion
 
 
 class Response(io.BytesIO):
@@ -33,7 +38,7 @@ class ImportTest(unittest.TestCase):
         importer.board("project-add", "Example", "--key", "EX")
         self.project = dict(key="EX", settings=dict(source="db", status="Status", due="Due",
                                                    lanes='{"Started":"doing"}'))
-        for name in ("notion", "max"):
+        for name in PROVIDERS:
             folder = package.package(root, name)
             importer.board("connector", "add", str(folder), "--yes")
 
@@ -50,6 +55,7 @@ class ImportTest(unittest.TestCase):
         self.assertEqual(tasks[0]["status"], "doing")
         self.assertEqual(tasks[0]["due"], "2027-01-12")
 
+    @unittest.skipUnless("notion" in PROVIDERS, "Notion connector not present")
     def test_notion(self):
         def post(url, headers, body, method="POST"):
             if method == "GET":
@@ -65,6 +71,7 @@ class ImportTest(unittest.TestCase):
         self.check_import("notion", notion.Client(dict(token="fake"), post))
         self.assertEqual(importer.board("connections")[0]["url"], "https://example.org/1")
 
+    @unittest.skipUnless("max" in PROVIDERS, "Max connector not present")
     def test_max(self):
         def post(url, headers, body):
             if body["method"] == "initialize":
@@ -115,8 +122,8 @@ class ImportTest(unittest.TestCase):
         tid = importer.board("add", "EX", "Draft", "--status", "doing", "--notes", "Original")["id"]
 
         def sync(action=None):
-            with patch.dict(os.environ, OPENBOARD_CONNECTOR="max", OPENBOARD_ACTOR="max"):
-                return importer.run("max", service, [self.project], action)
+            with patch.dict(os.environ, OPENBOARD_CONNECTOR=NAME, OPENBOARD_ACTOR=NAME):
+                return importer.run(NAME, service, [self.project], action)
 
         sync()
         self.assertEqual(service.rows[0]["fields"]["Notes"], "Original")
@@ -146,6 +153,7 @@ class ImportTest(unittest.TestCase):
         self.assertFalse(importer.board("show", tid).get("archived"))
         self.assertEqual(len(service.rows), 1)
 
+    @unittest.skipUnless("notion" in PROVIDERS, "Notion connector not present")
     def test_notion_write_contract(self):
         calls = []
         def request(url, headers, body, method="POST"):
@@ -171,7 +179,7 @@ class ImportTest(unittest.TestCase):
         self.assertEqual(calls[-1][2], {"in_trash": False})
 
     def test_no_credentials(self):
-        for name, missing in (("notion", "token"), ("max", "token")):
+        for name, missing in ((name, "token") for name in PROVIDERS):
             result = importer.board("connector", "run", name, "--check")
             self.assertFalse(result["answer"]["ok"])
             self.assertIn(missing, result["answer"]["message"])
@@ -184,7 +192,7 @@ class ImportTest(unittest.TestCase):
                        dict(id="two", title="Second", fields={"Due": "oops"})]
 
         with self.assertRaises(ValueError):
-            importer.run("notion", Broken(), [self.project])
+            importer.run(NAME, Broken(), [self.project])
         self.assertEqual(importer.board("tasks", "EX"), [])
 
 

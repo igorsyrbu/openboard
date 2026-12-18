@@ -59,6 +59,9 @@ exit /b %ERRORLEVEL%
     return folder
 
 
+PROVIDERS = [name for name in ("notion", "max") if (Path(__file__).parent / (name + ".py")).exists()]
+
+
 if __name__ == "__main__":
-    for provider in ("notion", "max"):
+    for provider in PROVIDERS:
         print(package(Path(sys.argv[1]), provider))
