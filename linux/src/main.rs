@@ -471,10 +471,6 @@ fn build(application: &gtk::Application) {
         .default_height(800)
         .build();
     win.add_css_class("ob-ob");
-    // A hidden title bar: the sidebar carries the window buttons and drags the window, as on the Mac.
-    let no_title = ui::hbox(0);
-    no_title.set_visible(false);
-    win.set_titlebar(Some(&no_title));
 
     let root = ui::hbox(0);
     let sidebar = ui::vbox(0);
