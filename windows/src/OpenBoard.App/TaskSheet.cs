@@ -9,10 +9,11 @@ namespace OpenBoard.App;
 
 public static class TaskSheet
 {
-    public static ContentDialog Build(MainWindow shell, TaskDraft source)
+    public static ContentDialog Build(MainWindow shell, TaskDraft source, TaskDraft? baseline = null)
     {
         var model = shell.Model;
         var draft = source with { LabelIds = new HashSet<string>(source.LabelIds) };
+        var saved = baseline is null ? draft : baseline with { LabelIds = new HashSet<string>(baseline.LabelIds) };
         var isEditing = draft.EditingTaskId is not null;
         var lanes = model.LanesFor(draft.ProjectId);
         var labels = model.LabelsFor(draft.ProjectId);
@@ -53,12 +54,19 @@ public static class TaskSheet
             VerticalScrollMode = ScrollMode.Auto,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
         };
+        var notesBlock = new Grid();
+        notesBlock.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        notesBlock.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        var notesToolbar = notes.DetachToolbar();
+        notesBlock.Children.Add(notesToolbar);
+        Grid.SetRow(notesScroll, 1);
+        notesBlock.Children.Add(notesScroll);
         var notesFrame = new Border
         {
-            Child = notesScroll,
-            MaxHeight = 360,
+            Child = notesBlock,
+            MaxHeight = 400,
             CornerRadius = new CornerRadius(6),
-            Clip = new Microsoft.UI.Xaml.Media.RectangleGeometry { Rect = new Windows.Foundation.Rect(0, 0, 772, 360) },
+            Clip = new Microsoft.UI.Xaml.Media.RectangleGeometry { Rect = new Windows.Foundation.Rect(0, 0, 772, 400) },
         };
         notesFrame.SizeChanged += (_, e) =>
             notesFrame.Clip = new Microsoft.UI.Xaml.Media.RectangleGeometry { Rect = new Windows.Foundation.Rect(0, 0, e.NewSize.Width, e.NewSize.Height) };
@@ -194,11 +202,42 @@ public static class TaskSheet
             isEditing ? null : createsMore);
         content.Width = 772;
         content.KeyboardAccelerators.Add(save);
-        dialog.Tag = new Func<bool>(() =>
-            string.Equals(title.Text.Trim(), source.Title.Trim(), StringComparison.Ordinal) &&
-            string.Equals(notes.Text.Trim(), source.Notes.Trim(), StringComparison.Ordinal));
+        void Capture()
+        {
+            draft.Title = title.Text;
+            draft.Notes = notes.Text;
+            model.TaskDraft = draft;
+        }
+
+        bool Clean() =>
+            string.Equals(title.Text.Trim(), saved.Title.Trim(), StringComparison.Ordinal) &&
+            string.Equals(notes.Text, saved.Notes, StringComparison.Ordinal) &&
+            draft.LaneId == saved.LaneId &&
+            draft.Kind == saved.Kind &&
+            draft.Priority == saved.Priority &&
+            draft.DueDate == saved.DueDate &&
+            draft.ModuleId == saved.ModuleId &&
+            draft.LabelIds.SetEquals(saved.LabelIds);
+
+        dialog.Tag = new SheetSession
+        {
+            IsClean = Clean,
+            NotesEditing = () => notes.IsEditing,
+            EndNotes = notes.EndEditing,
+            Capture = Capture,
+            Save = Finish,
+        };
         dialog.Content = content;
         return dialog;
+    }
+
+    public sealed class SheetSession
+    {
+        public required Func<bool> IsClean { get; init; }
+        public required Func<bool> NotesEditing { get; init; }
+        public required Action EndNotes { get; init; }
+        public required Action Capture { get; init; }
+        public required Func<bool> Save { get; init; }
     }
 
     private static DropDownButton Property(string glyph, string title, MenuFlyout menu, string id) =>

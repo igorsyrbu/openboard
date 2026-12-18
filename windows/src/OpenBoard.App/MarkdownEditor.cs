@@ -4,8 +4,10 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 using OpenBoard.Core;
 using Windows.ApplicationModel.DataTransfer;
+using Windows.Storage.Pickers;
 using Windows.System;
 using Windows.UI;
 using Windows.UI.Core;
@@ -19,6 +21,8 @@ public sealed class MarkdownEditor
 
     private readonly MainWindow shell;
     private readonly Grid root = new();
+    private readonly Grid body = new();
+    private readonly StackPanel toolbar = new() { Orientation = Orientation.Horizontal, Spacing = 2, Margin = new Thickness(0, 0, 0, 6) };
     private readonly RichEditBox box = new()
     {
         AcceptsReturn = true,
@@ -42,6 +46,24 @@ public sealed class MarkdownEditor
 
     public FrameworkElement Element => root;
     public bool IsFocused => editing && box.FocusState != FocusState.Unfocused;
+    public bool IsEditing => editing;
+
+    public FrameworkElement DetachToolbar()
+    {
+        root.Children.Remove(toolbar);
+        Grid.SetRow(body, 0);
+        return toolbar;
+    }
+
+    public void EndEditing()
+    {
+        if (!editing && box.FocusState == FocusState.Unfocused) return;
+        editing = false;
+        ShowMode();
+        root.IsTabStop = true;
+        root.Focus(FocusState.Programmatic);
+        FocusLost?.Invoke();
+    }
 
     public string Placeholder
     {
@@ -62,8 +84,14 @@ public sealed class MarkdownEditor
     public MarkdownEditor(MainWindow shell)
     {
         this.shell = shell;
-        root.Children.Add(preview);
-        root.Children.Add(box);
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        BuildToolbar();
+        root.Children.Add(toolbar);
+        body.Children.Add(preview);
+        body.Children.Add(box);
+        Grid.SetRow(body, 1);
+        root.Children.Add(body);
         box.Document.UndoLimit = 0;
         box.TextChanged += (_, _) => OnTextChanged();
         box.SelectionChanged += (_, _) =>
@@ -89,6 +117,9 @@ public sealed class MarkdownEditor
             if (e.OriginalSource is DependencyObject source && IsInteractive(source)) return;
             BeginEditing();
         };
+        preview.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(OnPreviewPressed), true);
+        preview.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler(OnPreviewReleased), true);
+        preview.AddHandler(UIElement.PointerCanceledEvent, new PointerEventHandler((_, _) => ClearCheckPress()), true);
         preview.PointerEntered += (_, _) => preview.Background = Ui.SubtleSecondary;
         preview.PointerExited += (_, _) => preview.Background = Ui.Transparent;
         ShowMode();
@@ -139,7 +170,8 @@ public sealed class MarkdownEditor
     {
         for (var node = source; node is not null; node = VisualTreeHelper.GetParent(node))
         {
-            if (node is Microsoft.UI.Xaml.Controls.Primitives.ButtonBase or CheckBox) return true;
+            if (node is Microsoft.UI.Xaml.Controls.Primitives.ButtonBase or CheckBox or Hyperlink) return true;
+            if (node is Border { Tag: ValueTuple<int, int> }) return true;
             if (node is Border { Tag: "preview" }) return false;
         }
         return false;
@@ -230,6 +262,12 @@ public sealed class MarkdownEditor
 
     private void OnKeyDown(object sender, KeyRoutedEventArgs e)
     {
+        if (e.Key == VirtualKey.Escape && editing)
+        {
+            EndEditing();
+            e.Handled = true;
+            return;
+        }
         var ctrl = IsDown(VirtualKey.Control);
         var shift = IsDown(VirtualKey.Shift);
         if (!ctrl || IsDown(VirtualKey.Menu)) return;
@@ -240,8 +278,11 @@ public sealed class MarkdownEditor
         {
             case VirtualKey.B:
             case VirtualKey.I:
-                var wrapped = MarkdownStyler.Wrap(text, start, length, e.Key == VirtualKey.B ? "**" : "*");
-                Replace(wrapped.Text, wrapped.SelectionStart, wrapped.SelectionLength);
+                WrapSelection(e.Key == VirtualKey.B ? "**" : "*");
+                e.Handled = true;
+                break;
+            case VirtualKey.K:
+                _ = InsertLink();
                 e.Handled = true;
                 break;
             case VirtualKey.Z when !shift:
@@ -341,6 +382,11 @@ public sealed class MarkdownEditor
                     marker.CharacterFormat.ForegroundColor = ((SolidColorBrush)Ui.AccentText).Color;
                     marker.CharacterFormat.Bold = FormatEffect.On;
                 }
+                if (!line.IsActive && (line.Symbol != MdSymbol.None || line.IsNumbered))
+                {
+                    var indent = 18f + IndentOf(line) * 12f;
+                    document.GetRange(line.Start, line.Start + line.Length).ParagraphFormat.SetIndents(indent, 0, 0);
+                }
             }
             foreach (var span in result.Spans)
             {
@@ -400,6 +446,11 @@ public sealed class MarkdownEditor
                 column.Children.Add(new Border { Height = 1, Background = Ui.Divider, Margin = new Thickness(0, 8, 0, 8) });
                 continue;
             }
+            if (line.Length == 0)
+            {
+                column.Children.Add(new Border { Height = 8 });
+                continue;
+            }
             column.Children.Add(LineView(result, line));
         }
         preview.Tag = "preview";
@@ -409,54 +460,77 @@ public sealed class MarkdownEditor
 
     private FrameworkElement LineView(MdResult result, MdLine line)
     {
-        var block = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = BodySize, Foreground = line.IsQuote ? Ui.TextSecondary : Ui.TextPrimary };
+        if (line.ImageSource is { } source)
+        {
+            return ImageView(source, line.ImageAlt);
+        }
+        var block = new TextBlock
+        {
+            TextWrapping = TextWrapping.Wrap,
+            FontSize = BodySize,
+            LineHeight = 20,
+            Foreground = line.IsQuote ? Ui.TextSecondary : Ui.TextPrimary,
+        };
         if (line.HeadingLevel > 0)
         {
             block.FontSize = MarkdownStyler.HeadingSizes[line.HeadingLevel - 1];
+            block.LineHeight = block.FontSize + 6;
             block.FontWeight = FontWeights.SemiBold;
-            block.Margin = new Thickness(0, line.Start == 0 ? 0 : 6, 0, 2);
+            block.Margin = new Thickness(0, line.Start == 0 ? 0 : 8, 0, 4);
         }
         var from = line.Start + (line.Symbol != MdSymbol.None ? line.SymbolLength : line.IsNumbered ? line.HangLength : 0);
         AddRuns(block.Inlines, result, from, line.Start + line.Length);
-        if (line.Length == 0) block.Text = " ";
         if (line.Symbol == MdSymbol.Checked) block.Foreground = Ui.TextSecondary;
 
         FrameworkElement content = block;
+        var indent = IndentOf(line);
         if (line.Symbol is MdSymbol.Bullet)
         {
-            var indent = text.Substring(line.Start, line.Length).TakeWhile(char.IsWhiteSpace).Count();
-            content = Ui.Columns("auto,*", Ui.Text("•", BodySize, FontWeights.Bold, Ui.TextSecondary).Align(HorizontalAlignment.Left, VerticalAlignment.Top).Margin(indent * 6 + 4, 0, 10, 0), block);
+            content = ListRow(indent, Ui.Text("•", 16, FontWeights.SemiBold, Ui.TextSecondary).Align(HorizontalAlignment.Center, VerticalAlignment.Top).Margin(0, 1, 0, 0), block);
         }
         else if (line.IsNumbered)
         {
-            var rawPrefix = text.Substring(line.Start, line.HangLength);
-            var indent = rawPrefix.TakeWhile(char.IsWhiteSpace).Count();
-            var marker = rawPrefix.Trim();
-            content = Ui.Columns("auto,*", Ui.Text(marker, BodySize, null, Ui.TextSecondary).Align(HorizontalAlignment.Left, VerticalAlignment.Top).Margin(indent * 6, 0, 6, 0), block);
+            var marker = text.Substring(line.Start, line.HangLength).Trim();
+            content = ListRow(indent, Ui.Text(marker, BodySize, null, Ui.TextSecondary).Align(HorizontalAlignment.Right, VerticalAlignment.Top).Margin(0, 1, 0, 0), block);
         }
         else if (line.Symbol is MdSymbol.Unchecked or MdSymbol.Checked)
         {
-            var indent = text.Substring(line.Start, line.Length).TakeWhile(char.IsWhiteSpace).Count();
-            var check = new CheckBox
+            var done = line.Symbol == MdSymbol.Checked;
+            var check = new Button
             {
-                IsChecked = line.Symbol == MdSymbol.Checked,
+                Width = 16,
+                Height = 16,
                 MinWidth = 0,
                 MinHeight = 0,
                 Padding = new Thickness(0),
-                Margin = new Thickness(indent * 6, -6, 4, -6),
+                Margin = new Thickness(0, 2, 0, 0),
+                CornerRadius = new CornerRadius(3),
+                BorderThickness = new Thickness(1),
+                BorderBrush = done ? Ui.Accent : Ui.ControlStrong,
+                Background = done ? Ui.Accent : Ui.Transparent,
                 VerticalAlignment = VerticalAlignment.Top,
+                AllowFocusOnInteraction = false,
+                Content = done ? Ui.Icon("", 10, Ui.Solid(Microsoft.UI.Colors.White)) : null,
             }.Id($"notes-check-{line.Start}");
             var start = line.Start;
             var checkIndex = line.CheckIndex;
+            check.IsHitTestVisible = false;
             check.Click += (_, _) =>
             {
-                text = MarkdownStyler.ToggleCheck(text, start, checkIndex);
-                SetBoxText(text, text.Length, 0);
-                RenderPreview();
-                Changed?.Invoke();
-                FocusLost?.Invoke();
+                if (checkToggled) return;
+                checkToggled = true;
+                ToggleCheck(start, checkIndex);
             };
-            content = Ui.Columns("auto,*", check, block);
+            var hit = new Border
+            {
+                Width = 18,
+                Height = 28,
+                Background = Ui.Transparent,
+                Tag = (start, checkIndex),
+                Child = check,
+                VerticalAlignment = VerticalAlignment.Top,
+            };
+            content = ListRow(indent, hit, block);
         }
         if (line.IsQuote)
         {
@@ -477,6 +551,7 @@ public sealed class MarkdownEditor
         foreach (var line in lines)
         {
             if (line.HangLength <= 0) continue;
+            if (!line.IsActive && (line.Symbol != MdSymbol.None || line.IsNumbered)) continue;
             var markerWidth = HangingIndentPoints(document, line);
             var range = document.GetRange(line.Start, line.Start + line.Length);
             if (line.IsQuote && !line.IsActive) range.ParagraphFormat.SetIndents(0, markerWidth, 0);
@@ -614,5 +689,229 @@ public sealed class MarkdownEditor
             Padding = new Thickness(MarkdownStyler.CodePadding, 6, 6, MarkdownStyler.CodePadding),
             Margin = new Thickness(0, 4, 0, 4),
         };
+    }
+
+    private void BuildToolbar()
+    {
+        toolbar.Children.Add(Tool("B", "Bold (Ctrl+B)", () => WrapSelection("**")));
+        toolbar.Children.Add(Tool("I", "Italic (Ctrl+I)", () => WrapSelection("*")));
+        var size = new Button
+        {
+            Content = "Size",
+            Padding = new Thickness(8, 2, 8, 2),
+            MinWidth = 0,
+            MinHeight = 28,
+        }.Tip("Text size").Id("notes-size");
+        var menu = new MenuFlyout();
+        foreach (var (label, level) in new[] { ("Body", 0), ("Heading 1", 1), ("Heading 2", 2), ("Heading 3", 3) })
+        {
+            var item = new MenuFlyoutItem { Text = label };
+            item.Click += (_, _) => ApplyHeading(level);
+            menu.Items.Add(item);
+        }
+        size.Flyout = menu;
+        toolbar.Children.Add(size);
+        toolbar.Children.Add(Tool("•", "Bulleted list", () => ApplyList("- ")));
+        toolbar.Children.Add(Tool("1.", "Numbered list", () => ApplyList("1. ")));
+        toolbar.Children.Add(Tool("Link", "Add link (Ctrl+K)", () => _ = InsertLink()));
+        toolbar.Children.Add(Tool("Image", "Add image", () => _ = InsertImage()));
+    }
+
+    private static Button Tool(string label, string tip, Action click)
+    {
+        var button = new Button
+        {
+            Content = label,
+            Padding = new Thickness(8, 2, 8, 2),
+            MinWidth = 28,
+            MinHeight = 28,
+        }.Tip(tip);
+        button.Click += (_, _) => click();
+        return button;
+    }
+
+    private void EnsureEditing()
+    {
+        if (editing) return;
+        BeginEditing();
+    }
+
+    private (int Start, int Length) Selection()
+    {
+        var selection = box.Document.Selection;
+        var start = Math.Min(selection.StartPosition, text.Length);
+        var end = Math.Min(selection.EndPosition, text.Length);
+        return (start, Math.Max(0, end - start));
+    }
+
+    private void WrapSelection(string marker)
+    {
+        EnsureEditing();
+        var (start, length) = Selection();
+        var wrapped = MarkdownStyler.Wrap(text, start, length, marker);
+        Replace(wrapped.Text, wrapped.SelectionStart, wrapped.SelectionLength);
+        box.Focus(FocusState.Programmatic);
+    }
+
+    private (int Start, int Length, string Line) CurrentLine()
+    {
+        var (start, _) = Selection();
+        var from = start == 0 ? 0 : text.LastIndexOf('\n', start - 1) + 1;
+        var to = text.IndexOf('\n', start);
+        if (to < 0) to = text.Length;
+        return (from, to - from, text[from..to]);
+    }
+
+    private void ReplaceLine(Func<string, string> change)
+    {
+        EnsureEditing();
+        var (from, length, line) = CurrentLine();
+        var next = change(line);
+        Replace(text[..from] + next + text[(from + length)..], from + next.Length, 0);
+        box.Focus(FocusState.Programmatic);
+    }
+
+    private void ApplyHeading(int level) => ReplaceLine(line => MarkdownStyler.SetHeading(line, level));
+
+    private void ApplyList(string marker) => ReplaceLine(line => MarkdownStyler.SetList(line, marker));
+
+    private async Task InsertLink()
+    {
+        EnsureEditing();
+        var (start, length) = Selection();
+        var label = length > 0 ? text.Substring(start, length) : "";
+        var url = new TextBox { PlaceholderText = "https://", Text = "https://" }.Id("notes-link-url");
+        var dialog = new ContentDialog
+        {
+            Title = "Add link",
+            Content = url,
+            PrimaryButtonText = "Add",
+            CloseButtonText = "Cancel",
+            XamlRoot = box.XamlRoot,
+        };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        var target = url.Text.Trim();
+        if (target.Length == 0) return;
+        var markup = MarkdownStyler.LinkMarkup(label, target);
+        Replace(text[..start] + markup + text[(start + length)..], start + markup.Length, 0);
+        box.Focus(FocusState.Programmatic);
+    }
+
+    private async Task InsertImage()
+    {
+        EnsureEditing();
+        var picker = new FileOpenPicker();
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, shell.Handle);
+        foreach (var ext in new[] { ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp" }) picker.FileTypeFilter.Add(ext);
+        var file = await picker.PickSingleFileAsync();
+        if (file is null) return;
+        var folder = Path.Combine(Path.GetDirectoryName(shell.Model.StorePath) ?? Path.GetTempPath(), "NoteImages");
+        Directory.CreateDirectory(folder);
+        var name = $"{Guid.NewGuid():N}{Path.GetExtension(file.Name)}";
+        var dest = Path.Combine(folder, name);
+        await file.CopyAsync(await Windows.Storage.StorageFolder.GetFolderFromPathAsync(folder), name, Windows.Storage.NameCollisionOption.ReplaceExisting);
+        var source = dest.Replace('\\', '/');
+        var markup = MarkdownStyler.ImageMarkup(Path.GetFileNameWithoutExtension(file.Name), source);
+        var (start, length) = Selection();
+        var prefix = start > 0 && text[start - 1] != '\n' ? "\n" : "";
+        var suffix = start + length < text.Length && text[start + length] != '\n' ? "\n" : "";
+        var inserted = prefix + markup + suffix;
+        Replace(text[..start] + inserted + text[(start + length)..], start + inserted.Length, 0);
+        box.Focus(FocusState.Programmatic);
+    }
+
+    private int IndentOf(MdLine line) =>
+        text.Substring(line.Start, Math.Max(0, Math.Min(line.Length, text.Length - line.Start))).TakeWhile(char.IsWhiteSpace).Count();
+
+    private static FrameworkElement ListRow(int indent, FrameworkElement marker, FrameworkElement textBlock)
+    {
+        var row = Ui.Columns("18,*", marker, textBlock);
+        row.Margin = new Thickness(indent * 14, 1, 0, 1);
+        row.ColumnSpacing = 8;
+        return row;
+    }
+
+    private static FrameworkElement ImageView(string source, string alt)
+    {
+        var caption = string.IsNullOrWhiteSpace(alt) ? "Image" : alt;
+        if (ImageUri(source) is not { } uri)
+        {
+            return Ui.Text(caption, 13, null, Ui.TextSecondary, wrap: true);
+        }
+        var image = new Image
+        {
+            Source = new BitmapImage(uri),
+            MaxHeight = 180,
+            Stretch = Stretch.Uniform,
+            HorizontalAlignment = HorizontalAlignment.Left,
+        };
+        var frame = new Border
+        {
+            Child = image,
+            CornerRadius = new CornerRadius(6),
+            Margin = new Thickness(0, 4, 0, 4),
+            BorderBrush = Ui.CardStroke,
+            BorderThickness = new Thickness(1),
+        }.Tip(caption);
+        image.ImageFailed += (_, _) =>
+        {
+            frame.Child = Ui.Text(caption, 13, null, Ui.TextSecondary, wrap: true);
+            frame.Padding = new Thickness(8);
+        };
+        return frame;
+    }
+
+    private (int Start, int Index)? pressedCheck;
+    private bool checkToggled;
+
+    private void OnPreviewPressed(object sender, PointerRoutedEventArgs e)
+    {
+        pressedCheck = CheckUnder(e.OriginalSource as DependencyObject);
+        checkToggled = false;
+    }
+
+    private void OnPreviewReleased(object sender, PointerRoutedEventArgs e)
+    {
+        if (pressedCheck is not { } check) return;
+        pressedCheck = null;
+        if (checkToggled) return;
+        var released = CheckUnder(e.OriginalSource as DependencyObject);
+        if (released is not { } over || over.Start != check.Start) return;
+        checkToggled = true;
+        ToggleCheck(check.Start, check.Index);
+    }
+
+    private void ClearCheckPress()
+    {
+        pressedCheck = null;
+    }
+
+    private static (int Start, int Index)? CheckUnder(DependencyObject? source)
+    {
+        for (var node = source; node is not null; node = VisualTreeHelper.GetParent(node))
+        {
+            if (node is FrameworkElement { Tag: ValueTuple<int, int> check }) return check;
+            if (node is Border { Tag: "preview" }) return null;
+        }
+        return null;
+    }
+
+    private void ToggleCheck(int start, int checkIndex)
+    {
+        text = MarkdownStyler.ToggleCheck(text, start, checkIndex);
+        SetBoxText(text, text.Length, 0);
+        RenderPreview();
+        Changed?.Invoke();
+        FocusLost?.Invoke();
+    }
+
+    private static Uri? ImageUri(string source)
+    {
+        if (Uri.TryCreate(source, UriKind.Absolute, out var absolute) && absolute.Scheme is "http" or "https" or "file")
+        {
+            return absolute;
+        }
+        var path = source.Replace('/', Path.DirectorySeparatorChar);
+        return File.Exists(path) ? new Uri(Path.GetFullPath(path)) : null;
     }
 }

@@ -61,6 +61,18 @@ public sealed class TaskPanel
         Model.Reloaded += () => dataRevision++;
         notes = new MarkdownEditor(shell) { Placeholder = "Add notes…" };
         root.Id("task-panel", "Work item panel");
+        root.KeyDown += (_, e) =>
+        {
+            if (e.Key != VirtualKey.Escape) return;
+            if (notes.IsEditing)
+            {
+                notes.EndEditing();
+                e.Handled = true;
+                return;
+            }
+            Model.SelectedTaskId = null;
+            e.Handled = true;
+        };
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
