@@ -6,6 +6,22 @@ namespace OpenBoard.Core.Tests;
 public class ModelTests
 {
     [Fact]
+    public void NoteImagesOnlyPreviewLocalImageAttachments()
+    {
+        using var temp = new TempStore();
+        var source = Path.Combine(temp.Folder, "photo.PNG");
+        File.WriteAllBytes(source, [1, 2, 3]);
+        var relative = NoteImages.SaveLocalCopy(temp.Path, source);
+        File.WriteAllText(Path.Combine(NoteImages.AttachmentsDir(temp.Path), "text.txt"), "text");
+        var markdown = $"![Photo]({relative}) ![Outside](attachments/../photo.PNG) " +
+            "![Remote](https://example.com/test.png) ![Other](attachments/text.txt) ![Bad](attachments/bad\0.png)";
+        var image = Assert.Single(NoteImages.ExtractLocalImages(temp.Path, markdown));
+        Assert.Equal("Photo", image.Alt);
+        Assert.Equal(File.ReadAllBytes(source), File.ReadAllBytes(image.FullPath));
+        Assert.Throws<ArgumentException>(() => NoteImages.SaveLocalCopy(temp.Path, "other.txt"));
+    }
+
+    [Fact]
     public void OpensTheLastProjectOnLaunch()
     {
         using var temp = new TempStore(seeded: true);
