@@ -170,8 +170,8 @@ on Linux, and `%APPDATA%\OpenBoard\OpenBoard.sqlite` on Windows. Pass `--store <
 
 # Working on OpenBoard's code
 
-For agents and people changing OpenBoard itself. A native macOS project manager for one person:
-Rust core plus a SwiftUI app, local SQLite data, no server, no Xcode project.
+For agents and people changing OpenBoard itself. OpenBoard is a local project manager for one person.
+The macOS, Windows, and Linux apps share a Rust core and SQLite file format.
 
 ## Layout
 
@@ -230,7 +230,7 @@ Rust core plus a SwiftUI app, local SQLite data, no server, no Xcode project.
 # The Windows app
 
 `windows/` is the native Windows port: WinUI 3 on the Windows App SDK, in C# (.NET 8), on the same Rust
-core and the same SQLite file format. Its parity checklist is `windows/PARITY.md`.
+core and the same SQLite file format. Compare all three apps in [FEATURE_PARITY.md](FEATURE_PARITY.md).
 
 - `core/src/ffi.rs` is a small C ABI over `ProjectStore`: `ob_store_open`, `ob_store_call(handle, method, args_json)`, `ob_string_free`, `ob_store_close`, plus `ob_default_store_path`, `ob_guide`. Every call takes and returns JSON (`{"ok":…}` or `{"error":{"kind","message"}}`), so the bridge is one function and the rules stay in Rust. A new store method gets a case there and a Rust test.
 - `windows/src/OpenBoard.Core/` (net8.0, no UI): `Native.cs` (LibraryImport and a SafeHandle), `ProjectStore.cs` (typed calls), `Models.cs`, and the ports of the Swift app's logic: `AppModel.cs` (state, presentations, every action), `Settings.cs` (a JSON file beside the store), `Markdown.cs` (the Live Preview styler and syntax colors), `PaletteCommands.cs`, `Backups.cs`, `SeedData.cs`, `AppIconArt.cs` (the 10 icon styles, drawn without SF Symbols). `windows/tests/OpenBoard.Core.Tests` (xunit) runs it against the real Rust DLL; it also runs on Linux.
