@@ -50,6 +50,7 @@ public sealed class MainWindow : Window
     private readonly TranslateTransform inspectorPosition = new();
     private readonly TaskPanel taskPanel;
     private readonly HomeView home;
+    private readonly WelcomeView welcome;
     private readonly ProjectView projectView;
     private readonly Presenter presenter;
     private readonly SearchPalette palette;
@@ -107,6 +108,7 @@ public sealed class MainWindow : Window
         model.Pager = Sidebar.Pager;
         taskPanel = new TaskPanel(this);
         home = new HomeView(this);
+        welcome = new WelcomeView(this);
         projectView = new ProjectView(this);
         presenter = new Presenter(this);
         palette = new SearchPalette(this);
@@ -302,6 +304,9 @@ public sealed class MainWindow : Window
 
         Grid.SetRow(body, 1);
         Root.Children.Add(body);
+        Grid.SetRow(welcome.Element, 1);
+        welcome.Element.Visibility = Visibility.Collapsed;
+        Root.Children.Add(welcome.Element);
         Grid.SetRowSpan(Overlay, 2);
         Root.Children.Add(Overlay);
         SyncShortcuts();
@@ -496,6 +501,19 @@ public sealed class MainWindow : Window
         pageCard.BorderThickness = new Thickness(showsFrame ? 1 : 0);
 
         Backdrop.Render();
+        if (Model.IsShowingWelcome)
+        {
+            body.Visibility = Visibility.Collapsed;
+            welcome.Element.Visibility = Visibility.Visible;
+            welcome.Render();
+            presenter.Sync();
+            palette.Sync();
+            UpdateProjectScrollSurface(false);
+            return;
+        }
+        welcome.Element.Visibility = Visibility.Collapsed;
+        welcome.Reset();
+        body.Visibility = Visibility.Visible;
         Sidebar.Render();
         if (Model.Destination.IsHome || Model.SelectedProject is null)
         {
@@ -657,8 +675,10 @@ public sealed class MainWindow : Window
                     Backdrop.Render();
                     Sidebar.ApplyTheme();
                     NewProjectPage.Update(this);
+                    home.UpdateDraftPreview();
                     return;
                 }
+                if (!hasDraft) NewProjectPage.Reset();
                 hadDraft = hasDraft;
                 Invalidate();
                 return;
@@ -690,7 +710,7 @@ public sealed class MainWindow : Window
             AppIcon.Apply(this, Settings);
             return;
         }
-        if (key is SettingKey.LastProjectId or SettingKey.LastBackupAt or SettingKey.WindowBounds or SettingKey.SidebarWidth) return;
+        if (key is SettingKey.LastProjectId or SettingKey.LastBackupAt or SettingKey.WindowBounds or SettingKey.SidebarWidth or SettingKey.OnboardingVersion) return;
         Invalidate();
     }
 

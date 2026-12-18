@@ -89,6 +89,90 @@ function Step([string] $name, [scriptblock] $body) {
 foreach ($theme in @('light', 'dark')) {
     $script:theme = $theme
     $script:shot = 0
+
+    $welcomeFolder = Join-Path $env:TEMP "openboard-ui-welcome-$theme-$([Guid]::NewGuid().ToString('N'))"
+    New-Item -ItemType Directory -Force -Path $welcomeFolder | Out-Null
+    $script:store = Join-Path $welcomeFolder 'OpenBoard.sqlite'
+    $env:APP_STORE = $script:store
+    $env:APP_SEED = '0'
+    $env:APP_SET = "appearance=$theme"
+    $env:APP_PICK_FILE = $null
+    $welcomeProcess = Start-Process -FilePath $exe -PassThru
+    $script:appId = "$($welcomeProcess.Id)"
+    $script:window = $null
+    try {
+        Step 'first-run welcome and create flow' {
+            Wait 'welcome-view' 30000
+            Wait 'welcome-create'
+            Wait 'welcome-import'
+            Wait 'welcome-skip'
+            Start-Sleep -Milliseconds 1300
+            Shot 'welcome'
+            Invoke-Ui 'welcome-create'
+            Wait 'new-project-name'
+            Set-UiValue 'new-project-name' 'Discard this draft'
+            Set-UiValue 'new-project-key' 'OLD'
+            Invoke-Ui 'new-project-cancel'
+            Wait 'welcome-view'
+            if (@(Agent projects).Count -ne 0) { throw 'cancel wrote a project' }
+            Invoke-Ui 'welcome-create'
+            Wait 'new-project-name'
+            Wait 'home-creating-project'
+            if ((Ui get-value 'new-project-name') -match 'Discard this draft' -or (Ui get-value 'new-project-key') -match 'OLD') {
+                throw 'Cancelled draft survived reopening'
+            }
+            Set-UiValue 'new-project-name' 'First Space'
+            Set-UiValue 'new-project-key' '1'
+            if ((Ui get-property 'new-project-create' --property IsEnabled) -notmatch 'false') { throw 'Invalid key enabled Create' }
+            Set-UiValue 'new-project-key' 'FS'
+            Wait 'preview-task-id'
+            Shot 'first-project-preview'
+            Invoke-Ui 'new-project-create'
+            Wait 'board'
+            Wait 'board-first-task'
+            Invoke-Ui 'board-first-task'
+            Wait 'new-task-field-To Do'
+            Set-UiValue 'new-task-field-To Do' 'Plan the launch'
+            Keys 'enter'
+            Gone 'board-first-task'
+            if (-not (@(Agent tasks FS) | Where-Object { $_.title -eq 'Plan the launch' })) { throw 'First task was not saved' }
+            if (-not (@(Agent projects) | Where-Object { $_.name -eq 'First Space' })) { throw 'First Space is not in the store' }
+        }
+    } finally {
+        Stop-Process -Id $welcomeProcess.Id -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Seconds 1
+    }
+
+    if ($theme -eq 'dark') {
+        $skipFolder = Join-Path $env:TEMP "openboard-ui-skip-$([Guid]::NewGuid().ToString('N'))"
+        New-Item -ItemType Directory -Force -Path $skipFolder | Out-Null
+        $script:store = Join-Path $skipFolder 'OpenBoard.sqlite'
+        $env:APP_STORE = $script:store
+        $env:APP_SEED = '0'
+        $env:APP_SET = "appearance=$theme"
+        $skipFirst = Start-Process -FilePath $exe -PassThru
+        $script:appId = "$($skipFirst.Id)"
+        try {
+            Step 'first-run welcome skip persists across relaunch' {
+                Wait 'welcome-skip' 30000
+                Invoke-Ui 'welcome-skip'
+                Wait 'home-new-project'
+                Stop-Process -Id $skipFirst.Id -Force -ErrorAction SilentlyContinue
+                Start-Sleep -Seconds 1
+                $skipSecond = Start-Process -FilePath $exe -PassThru
+                $script:appId = "$($skipSecond.Id)"
+                try {
+                    Wait 'home-new-project' 30000
+                } finally {
+                    Stop-Process -Id $skipSecond.Id -Force -ErrorAction SilentlyContinue
+                    Start-Sleep -Seconds 1
+                }
+            }
+        } finally {
+            Stop-Process -Id $skipFirst.Id -Force -ErrorAction SilentlyContinue
+        }
+    }
+
     $folder = Join-Path $env:TEMP "openboard-ui-$theme-$([Guid]::NewGuid().ToString('N'))"
     New-Item -ItemType Directory -Force -Path $folder | Out-Null
     $script:store = Join-Path $folder 'OpenBoard.sqlite'
