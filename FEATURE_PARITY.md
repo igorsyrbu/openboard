@@ -60,8 +60,8 @@ Headline gaps:
 |---|---|---|---|
 | Single main window, custom chrome | ✅ hidden titlebar, traffic lights over sidebar | ✅ tall titlebar with menu bar and search button | ◐ hidden titlebar; only the sidebar top drags the window (own colored window-control dots, hidden with the sidebar) |
 | Sidebar resize by dragging its edge | ✅ 210–320pt, persisted | ✅ 210–320pt, persisted on release | ❌ fixed 240px minimum, no handle |
-| Hide/show sidebar | ✅ ⌘S, animated | ✅ Ctrl+S, animated | ✅ Ctrl+S, not animated; below 1100px it also hides while a task is open |
-| Peek sidebar from the left edge when hidden | ✅ 6pt strip, 350ms grace | ✅ 8pt strip, closes as the pointer leaves (no grace) | ❌ |
+| Hide/show sidebar | ✅ ⌘S, animated | ✅ title bar button or Ctrl+S, animated | ✅ Ctrl+S, not animated; below 1100px it also hides while a task is open |
+| Peek sidebar from the left edge when hidden | ✅ 6pt strip, 350ms grace | ✅ 6pt strip, 350ms grace | ❌ |
 | Page frame (rounded card inset around the page) | ✅ width/corner/full-screen options | ✅ same options, Ctrl+Alt+F | ◐ fixed card (12px corners, 8px inset, none on the left beside the sidebar), always on; no options or shortcut |
 | Window size/position persisted | ✅ frame autosaved by name | ✅ bounds incl. maximized, 800×560 min | ❌ no persistence in code |
 | Launch failure screen + error surfacing | ✅ "Can't Open Your Data" + error alert | ✅ failure window + closable InfoBar | ◐ no failure screen: a store that won't open prints to stderr and quits; AlertDialog on failed actions |
