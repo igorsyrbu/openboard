@@ -29,22 +29,19 @@ symbol decides it, so "❌ GUI · ✅ CLI" counts as ❌).
 | Platform | ✅ Full | ◐ Partial | ❌ Missing in GUI | Rows |
 |---|---|---|---|---|
 | macOS | 99 | 11 | 13 | 123 |
-| Windows | 79 | 25 | 19 | 123 |
+| Windows | 85 | 27 | 11 | 123 |
 | Linux | 28 | 49 | 46 | 123 |
 
 Headline gaps:
 
-- **macOS** is the most complete GUI (only one with connector management, commit details,
-  read-only outside-link chips), but like Linux it has **no internal task links in the
+- **macOS** is the most complete GUI (only one with commit details), but like Linux it has **no internal task links in the
   GUI** — Windows has them fully, and the core/UniFFI bridge exposes them unused. Board
   display options (layout, backlog, density, swimlanes, done window, card fields/style)
   are still one global setting; Windows keeps them per project.
 - **Windows** matches macOS on everyday features but is capped by its bridge and wrapper:
   `core/src/ffi.rs` has no `project_repository`, `set_project_repository`,
-  `commit_details`, or `resolve_commit`, and no connector hub (that is UniFFI-only); the
-  C# wrapper (`ProjectStore.cs`) skips 10 more dispatched methods (including
-  `save_project_settings`, the only FFI path that can set a repository) — so no connectors
-  UI, no outside links, no commit/repository UI, no history restore in the GUI.
+  `commit_details`, or `resolve_commit`. The Windows app still lacks the repository,
+  commit and history restore UI. It uses the shared connector hub through the C ABI.
 - **Linux** has a solid core GUI but the longest missing list (no swimlanes, connectors,
   links, commits, syntax highlighting, menu bar, settings search, edit sheet, launch
   failure screen). Its single binary delegates all arguments to the core CLI, so it is
@@ -166,7 +163,7 @@ Headline gaps:
 |---|---|---|---|
 | Cross-project search: projects, tasks, modules | ✅ core-ranked; 40 tasks, ≤8 projects, ≤8 modules | ✅ core-ranked; 40 tasks, ≤8 projects, ≤8 modules | ◐ core `search`; 12 tasks, ≤8 projects, ≤8 modules; list doesn't scroll |
 | Settings reachable from palette | ✅ opens pane, scrolls, highlights row | ✅ opens pane and highlights the card | ❌ settings are not searchable |
-| Palette command breadth | ✅ ~28 command builders (navigation, project, tab, layout, swimlanes, task actions, connectors), expanded per project/lane; no import/export | ✅ same set minus connector and Swimlanes commands (25 builders); no import/export | ◐ 9 hardcoded commands (new item/project, home, Kanban, List, sidebar, settings, export, import), matched by title substring, no keywords |
+| Palette command breadth | ✅ ~28 command builders (navigation, project, tab, layout, swimlanes, task actions, connectors), expanded per project/lane; no import/export | ✅ navigation, projects, layout, task actions and connectors, no import/export | ◐ 9 hardcoded commands (new item/project, home, Kanban, List, sidebar, settings, export, import), matched by title substring, no keywords |
 | Labels as search results | ❌ (label names are match fields, not results) | ❌ | ❌ |
 | Empty-query project switcher | ✅ all projects + 2 new commands | ✅ all projects + 2 new commands | ❌ only the 9 commands; results appear on typing, above the commands |
 
@@ -176,8 +173,8 @@ Headline gaps:
 |---|---|---|---|
 | Internal links blocks/relates/evidence in GUI | ✅ Add Link sheet (⌘L), Links section, badges, open target, http evidence, remove | ✅ Add Link dialog (Ctrl+L), badges, open target, launch http evidence, remove | ❌ CLI (`link`/`unlink`) |
 | Blocked chip on board (unfinished blocker) | ✅ board cards only | ✅ board cards only | ❌ |
-| Outside (connector) links shown on a task | ✅ read-only chips; click opens URL (disabled without one), copy ID/URL | ❌ | ❌ CLI (`connections`) |
-| Outside links create/disconnect in GUI | ❌ CLI/connector only | ❌ CLI only | ❌ CLI only |
+| Outside (connector) links shown on a task | ✅ read-only chips; click opens URL (disabled without one), copy ID/URL | ✅ task panel opens HTTP(S) links and copies IDs and URLs | ❌ CLI (`connections`) |
+| Outside links create/disconnect in GUI | ❌ CLI/connector only | ◐ disconnect in the task panel, create via CLI or connector | ❌ CLI only |
 | Commit ID set/view/unlink in GUI | ✅ field with resolve, unlink, copy full hash; Show/Hide Commit Date ⌥⌘D | ❌ C# model drops the fields; stored commits silently preserved | ❌ GUI; values preserved untouched through edits / CLI |
 | Commit details (full `git show`, open on GitHub/GitNav) | ✅ local sheet + external destinations (setting), Open Commit ⌥⌘O | ❌ | ❌ |
 | History tab per task | ✅ actor + sync outcome (applied/older/refused) | ✅ actor + relative time | ◐ field, values, timestamp; no actor, no outcome |
@@ -192,7 +189,7 @@ Headline gaps:
 
 | Feature | macOS | Windows | Linux |
 |---|---|---|---|
-| Settings window with panes + search jump-to-setting | ✅ 880×700 default (resizable, Esc clears search then closes), 7 panes, ⌘F search, ⌘K handoff, scroll + highlight | ✅ 880×700 default (resizable, Esc clears search then closes), 6 panes (no Connectors), Ctrl+F search, Ctrl+K handoff | ◐ single 440px modal, subset of controls, no search, no panes |
+| Settings window with panes + search jump-to-setting | ✅ 880×700 default (resizable, Esc clears search then closes), 7 panes, ⌘F search, ⌘K handoff, scroll + highlight | ✅ 880×700 default (resizable, Esc clears search then closes), 7 panes, Ctrl+F search, Ctrl+K handoff | ◐ single 440px modal, subset of controls, no search, no panes |
 | Appearance system/light/dark + accent choice | ✅ follows system accent option | ✅ follows Windows accent option | ✅ follows GNOME scheme/accent when available (other desktops: light unless set); accent defaults to blue, system accent is opt-in |
 | Global interface style (glass vs solid everywhere) | ✅ Liquid Glass / Solid setting | ◐ experimental "tinted search and menus" toggle only | ◐ translucent CSS on board cards only |
 | Card glass/solid style | ✅ own setting, real glass effect | ◐ "Acrylic" label over a translucent brush in dark mode only; light cards opaque white (no AcrylicBrush used) | ◐ Display menu picker; board cards only, Home blocks stay solid |
@@ -217,12 +214,12 @@ Headline gaps:
 
 | Feature | macOS | Windows | Linux |
 |---|---|---|---|
-| Connector management GUI (install, fields, secrets, permissions, schedule, test, actions, log, run/stop, reset) | ✅ Settings › Connectors, full manifest-field rendering | ❌ CLI (`bin\openboard.exe connector …`) | ❌ CLI (`openboard connector …`) |
-| Per-project connector enable + settings | ✅ in Project Settings | ❌ CLI (`connector enable/set … --project`) | ❌ CLI (`connector enable/set … --project`) |
-| Scheduler runs while the app is open | ✅ in-process hub, 1s generation poll | ❌ run `connector serve` separately | ❌ run `connector serve` separately |
-| Attention indicator outside Settings | ✅ puzzle button appears in the bottom bar while a connector needs attention | ❌ | ❌ |
-| Run All Connectors from menu/palette | ✅ ⌥⌘R | ❌ CLI (`connector run ID` each, or `connector serve`) | ❌ CLI (`connector run ID` each, or `connector serve`) |
-| Connector questions (e.g. S3 Sync's Send or Discard after rejoining) | ✅ dialog over the window with Decide Later, and on the connector's row | ❌ CLI (`connector run ID` prints it; `--action` answers) | ❌ CLI (`connector run ID` prints it; `--action` answers) |
+| Connector management GUI (install, fields, secrets, permissions, schedule, test, actions, log, run/stop, reset) | ✅ Settings › Connectors, full manifest-field rendering | ✅ Settings › Connectors with permission review, live status, file pickers and visual mappings | ❌ CLI (`openboard connector …`) |
+| Per-project connector enable + settings | ✅ in Project Settings | ✅ Project Settings, changes save immediately | ❌ CLI (`connector enable/set … --project`) |
+| Scheduler runs while the app is open | ✅ in-process hub, 1s generation poll | ✅ shared in-process hub with single-owner lock | ❌ run `connector serve` separately |
+| Attention indicator outside Settings | ✅ puzzle button appears in the bottom bar while a connector needs attention | ✅ sidebar indicator when a connector needs attention | ❌ |
+| Run All Connectors from menu/palette | ✅ ⌥⌘R | ✅ File menu and command palette | ❌ CLI (`connector run ID` each, or `connector serve`) |
+| Connector questions (e.g. S3 Sync's Send or Discard after rejoining) | ✅ dialog over the window with Decide Later, and on the connector's row | ◐ choices in Settings, no separate alert | ❌ CLI (`connector run ID` prints it; `--action` answers) |
 
 ## 12. Keyboard, menus, platform & agent entry points
 
@@ -265,21 +262,20 @@ binary on all three platforms, and the GUIs above simply don't expose them.
     `create_project_from`; macOS calls it only in seed data).
   - macOS: `set_outside_state`, `disconnect_task`, `outside_link`,
     `connector_state`, `set_connector_state`; `connect_task` only in connector checks.
-  - Windows, not wrapped in C# (10 of the 65 FFI methods): `save_project_settings`
+  - Windows, not wrapped in C# (8 store methods): `save_project_settings`
     (atomic; also the only FFI path that can set a repository), `update_task_from`
     (field-level merge; Windows uses full-object `update_task`), `restore_change`, and the
-    seven outside-link and connector-state methods (`outside_links`, `outside_link`,
-    `connect_task`, `set_outside_state`, `disconnect_task`, `connector_state`,
+    five outside-link and connector-state methods (`outside_link`,
+    `connect_task`, `set_outside_state`, `connector_state`,
     `set_connector_state`). Wrapped but unused: cycles, `SearchTasks`, `CreateProject`.
   - Linux: item links (incl. `blocked_task_ids`), outside links and connector state, cycles,
     `create_project`, `update_task_from`, `restore_change`,
     `save_project_settings`, `suggest_project_key`, `rename_project`, repository and commit.
 - **FFI gaps:** the dispatch lacks `project_repository`, `set_project_repository`,
-  `commit_details`, and `resolve_commit`, and the connector hub (`connector/app.rs`) is
-  UniFFI-only. Windows could set a repository through `save_project_settings` and set or
+  `commit_details`, and `resolve_commit`. Windows could set a repository through `save_project_settings` and set or
   clear a commit id through `update_task` (C# `TaskItem` lacks the field; an omitted
   `commit_id` keeps the stored one, so Windows edits never drop a commit), but reading the
-  repository path, commit details, and connectors need an ABI addition.
+  repository path and commit details needs an ABI addition.
 
 ## Appendix B — Corrections to `windows/PARITY.md` (verified against source)
 
@@ -305,7 +301,7 @@ binary on all three platforms, and the GUIs above simply don't expose them.
 18. Checklist click-toggle and link activation work only in the **unfocused preview surface**; in edit mode they are inert, and tapping preview to edit places the caret at the end.
 19. "**Every action has a menu item and a shortcut**" is false: 7 menu commands have no shortcut, and all context-menu-only actions have none (§17 wrong).
 20. The store-failure text is "Your data could not be opened.", not "Can't Open Your Data" (cosmetic).
-21. Undocumented but present: swimlanes board, internal item links with blocked chip (Ctrl+L), mouse XButton project switching, `APP_PICK_FILE` test hook, notes-editor undo/redo (Ctrl+Z/Y), the Help menu (Keyboard Shortcuts, Agents guide, About; §17 lists only File, View, Project, Task). (Palette Settings results and the Ctrl+Shift+P alias *are* documented, in §16.8 and §17.) Undocumented and absent: connectors UI, outside links, cycles UI, repository/commit UI, history restore, atomic project-settings save.
+21. Undocumented but present: swimlanes board, internal item links with blocked chip (Ctrl+L), mouse XButton project switching, `APP_PICK_FILE` test hook, notes-editor undo/redo (Ctrl+Z/Y), the Help menu (Keyboard Shortcuts, Agents guide, About; §17 lists only File, View, Project, Task). (Palette Settings results and the Ctrl+Shift+P alias *are* documented, in §16.8 and §17.) Undocumented and absent: cycles UI, repository/commit UI, history restore, atomic project-settings save.
 
 ## Appendix C — Platform-only features (no equivalent to compare)
 

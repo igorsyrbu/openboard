@@ -13,6 +13,8 @@ public sealed class CoreException : Exception
     public string UserMessage => Kind == CoreErrorKind.NotFound ? "That item no longer exists." : Message;
 }
 
+public record OutsideLink(string Connector, string OutsideId, string Url);
+
 public sealed class ProjectStore : IDisposable
 {
     public const string InMemory = ":memory:";
@@ -72,6 +74,13 @@ public sealed class ProjectStore : IDisposable
         Call<TaskItem>("set_agent_session", new { id, session = session == AgentSession.None ? "" : session.ToString().ToLowerInvariant(), agent, claim });
     public List<TaskItem> ArchivedTasks(string projectId) => Call<List<TaskItem>>("archived_tasks", new { project_id = projectId });
     public List<TaskChange> TaskHistory(string taskId) => Call<List<TaskChange>>("task_history", new { task_id = taskId });
+
+    public JsonElement Hub(string operation, object? args = null) => Call<JsonElement>("hub_" + operation, args);
+
+    public void Disconnect(string taskId, string connector) => Run("disconnect_task", new { task_id = taskId, connector });
+
+    public List<OutsideLink> OutsideLinks(string taskId) =>
+        Call<List<OutsideLink>>("outside_links", new { task_id = taskId, connector = (string?)null });
 
     public List<ItemLink> ItemLinks(string? taskId = null) => Call<List<ItemLink>>("item_links", new { task_id = taskId });
     public ItemLink CreateItemLink(string sourceItem, LinkKind kind, string? targetItem, string? targetRef) =>

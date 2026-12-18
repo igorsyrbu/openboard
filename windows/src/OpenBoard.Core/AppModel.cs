@@ -321,6 +321,24 @@ public sealed class AppModel : INotifyPropertyChanged
 
     public bool IsBlocked(string taskId) => blockedTaskIds.Contains(taskId);
 
+    public void RunAllConnectors()
+    {
+        try
+        {
+            var errors = new List<string>();
+            foreach (var info in Store.Hub("list").EnumerateArray())
+            {
+                if (!info.GetProperty("enabled").GetBoolean() || info.GetProperty("running").GetBoolean()
+                    || info.GetProperty("question").ValueKind != System.Text.Json.JsonValueKind.Null) continue;
+                var id = info.GetProperty("id").GetString();
+                try { Store.Hub("run", new { id }); }
+                catch (CoreException error) { errors.Add($"{id} · {error.UserMessage}"); }
+            }
+            if (errors.Count > 0) ErrorMessage = string.Join(Environment.NewLine, errors);
+        }
+        catch (CoreException error) { ErrorMessage = error.UserMessage; }
+    }
+
     public List<ItemLink> LinksFor(string taskId)
     {
         try { return Store.ItemLinks(taskId); }

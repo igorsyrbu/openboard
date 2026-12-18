@@ -22,6 +22,7 @@ use std::sync::Arc;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
+use crate::connector::app::ConnectorHub;
 use crate::error::CoreError;
 use crate::model::{
     AgentSession, Cycle, LinkKind, Module, NewProject, PinKind, Project, TaskItem, TaskLabel, TaskStatus,
@@ -34,6 +35,7 @@ pub const ABI_VERSION: u32 = 1;
 
 /// An open store, as the caller holds it.
 pub struct StoreHandle {
+    hub: Arc<ConnectorHub>,
     store: Arc<ProjectStore>,
 }
 
@@ -53,10 +55,10 @@ pub unsafe extern "C" fn ob_store_open(path: *const c_char, error: *mut *mut c_c
     let opened = catch_unwind(|| {
         // SAFETY: the caller passes null or a NUL-terminated string.
         let path = unsafe { text(path) }.map_err(|message| CoreError::InvalidInput { message })?;
-        ProjectStore::open(path)
+        ProjectStore::open(path.clone()).map(|store| StoreHandle { hub: ConnectorHub::new(store.clone(), path), store })
     });
     let failure = match opened {
-        Ok(Ok(store)) => return Box::into_raw(Box::new(StoreHandle { store })),
+        Ok(Ok(store)) => return Box::into_raw(Box::new(store)),
         Ok(Err(error)) => error.to_string(),
         Err(_) => "The store panicked while opening.".to_string(),
     };
@@ -96,7 +98,7 @@ pub unsafe extern "C" fn ob_store_call(
             return bad_call("The store is not open.");
         }
         // SAFETY: a non-null handle is live, per the contract above.
-        let store = unsafe { &(*handle).store };
+        let handle = unsafe { &*handle };
         // SAFETY: the caller passes null or NUL-terminated strings.
         let (method, arguments) = match unsafe { (text(method), optional_text(arguments)) } {
             (Ok(method), Ok(arguments)) => (method, arguments),
@@ -106,7 +108,11 @@ pub unsafe extern "C" fn ob_store_call(
             Ok(value) => value.unwrap_or(Value::Null),
             Err(error) => return bad_call(&format!("The arguments are not JSON: {error}")),
         };
-        call(store, &method, &arguments)
+        if let Some(op) = method.strip_prefix("hub_") {
+            answer(hub_call(&handle.hub, op, &arguments))
+        } else {
+            call(&handle.store, &method, &arguments)
+        }
     }))
     .unwrap_or_else(|_| json!({ "error": { "kind": "panic", "message": "The store panicked." } }));
     owned(answer.to_string())
@@ -138,7 +144,46 @@ pub extern "C" fn ob_guide() -> *mut c_char {
 
 /// Runs `method` on `store`: the same answer [`ob_store_call`] returns, as a value.
 pub fn call(store: &Arc<ProjectStore>, method: &str, arguments: &Value) -> Value {
-    match dispatch(store, method, arguments) {
+    answer(dispatch(store, method, arguments))
+}
+
+fn hub_call(h: &ConnectorHub, op: &str, args: &Value) -> Result<Result<Value, CoreError>, String> {
+    let a = Args(args);
+    let id = || a.get("id");
+    Ok(match op {
+        "start" => Ok(json!(h.start())),
+        "stop" => {
+            h.stop();
+            Ok(json!(true))
+        }
+        "generation" => Ok(json!(h.generation())),
+        "list" => to_json(h.list()),
+        "get" => to_json(h.get(id()?)),
+        "project" => to_json(h.project(id()?, a.get("project_id")?)),
+        "inspect" => to_json(h.inspect(a.get("folder")?)),
+        "add" => to_json(h.add(a.get("folder")?)),
+        "reset" => to_json(h.reset(id()?)),
+        "remove" => to_json(h.remove(id()?)),
+        "set" => {
+            h.set_value(id()?, a.get("key")?, a.optional("value_json")?, a.optional("project_id")?).map(|_| json!(true))
+        }
+        "enable" => h.set_enabled(id()?, a.get("enabled")?, a.optional("project_id")?).map(|_| json!(true)),
+        "every" => h.set_every(id()?, a.optional("every")?).map(|_| json!(true)),
+        "run" => h.run_now(id()?).map(|_| json!(true)),
+        "cancel" => {
+            h.stop_run(id()?);
+            Ok(json!(true))
+        }
+        "check" => to_json(h.check(id()?)),
+        "options" => to_json(h.options(id()?, a.get("name")?)),
+        "action" => to_json(h.run_action(id()?, a.get("action")?, a.optional("input")?)),
+        "log" => to_json(h.log(id()?)),
+        _ => return Err(format!("Unknown connector operation '{op}'.")),
+    })
+}
+
+fn answer(result: Result<Result<Value, CoreError>, String>) -> Value {
+    match result {
         Ok(Ok(value)) => json!({ "ok": value }),
         Ok(Err(error)) => {
             let kind = match &error {

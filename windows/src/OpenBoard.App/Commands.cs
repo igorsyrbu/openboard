@@ -97,6 +97,8 @@ public static class Commands
             C("import", "Import…", "", VirtualKey.I, CtrlShift, Always, () => _ = DataTransfer.Import(shell)),
             C("export", "Export…", "", VirtualKey.E, CtrlShift, Always, () => _ = DataTransfer.Export(shell)),
             null,
+            C("connectors", "Connectors…", "\uE71B", VirtualKey.None, None, Always, () => shell.OpenSettings(SettingsTab.Connectors)),
+            C("run-connectors", "Run All Connectors", "\uE895", VirtualKey.None, None, Always, model.RunAllConnectors),
             C("settings", "Settings", "", Comma, Ctrl, Always, () => shell.OpenSettings()),
             null,
             C("exit", "Exit", null, VirtualKey.None, None, Always, shell.Close),

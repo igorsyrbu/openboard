@@ -469,7 +469,7 @@ foreach ($theme in @('light', 'dark')) {
         $script:appId = 'OpenBoard Settings'
         try {
             Wait 'settings-window' 15000
-            foreach ($tab in 'general', 'appearance', 'sidebar', 'board', 'data', 'icon') {
+            foreach ($tab in 'general', 'appearance', 'sidebar', 'board', 'data', 'icon', 'connectors') {
                 Invoke-Ui "settings-tab-$tab"
                 Start-Sleep -Milliseconds 500
                 Shot "settings-$tab"

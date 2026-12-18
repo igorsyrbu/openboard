@@ -381,7 +381,50 @@ public sealed class TaskPanel
     {
         links.Children.Clear();
         var items = Model.LinksFor(task.Id);
-        if (items.Count == 0)
+        try
+        {
+            foreach (var outside in Model.Store.OutsideLinks(task.Id))
+            {
+                var open = Ui.Button($"{outside.Connector} · {outside.OutsideId}", () =>
+                {
+                    if (Uri.TryCreate(outside.Url, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https")
+                        _ = Launcher.LaunchUriAsync(uri);
+                });
+                open.IsEnabled = Uri.TryCreate(outside.Url, UriKind.Absolute, out var target)
+                    && target.Scheme is "http" or "https";
+                var copy = Ui.Button("Copy ID", () =>
+                {
+                    var data = new DataPackage();
+                    data.SetText(outside.OutsideId);
+                    Clipboard.SetContent(data);
+                });
+                var copyUrl = Ui.Button("Copy URL", () =>
+                {
+                    var data = new DataPackage();
+                    data.SetText(outside.Url);
+                    Clipboard.SetContent(data);
+                });
+                var unlink = Ui.Button("Disconnect", async () =>
+                {
+                    var prompt = new ContentDialog
+                    {
+                        XamlRoot = links.XamlRoot, Title = "Disconnect " + outside.Connector + "?",
+                        Content = "Both items will stay in place. A later sync may link them again or import another copy.",
+                        PrimaryButtonText = "Disconnect", CloseButtonText = "Cancel"
+                    };
+                    try
+                    {
+                        if (await prompt.ShowAsync() != ContentDialogResult.Primary) return;
+                        Model.Store.Disconnect(task.Id, outside.Connector);
+                        if (taskId == task.Id) RenderLinks(task);
+                    }
+                    catch (Exception error) { Model.ErrorMessage = error.Message; }
+                });
+                links.Children.Add(Ui.Column(4, open, Ui.Row(4, copy, open.IsEnabled ? copyUrl : null, unlink)));
+            }
+        }
+        catch (CoreException error) { links.Children.Add(Ui.Caption(error.UserMessage)); }
+        if (items.Count == 0 && links.Children.Count == 0)
         {
             links.Children.Add(Ui.Text("No links yet", 12, null, Ui.TextTertiary));
             return;
