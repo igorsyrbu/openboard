@@ -74,7 +74,7 @@ public sealed class TaskPanel
             showsHistory = tabs.SelectedItem == historyTab;
             ShowTab();
         };
-        var expand = Ui.IconButton("", "Open in a larger window (Ctrl+O)", () =>
+        var expand = Ui.IconButton("", "Open full page (Ctrl+O)", () =>
         {
             if (Model.SelectedTask is { } task) Model.OpenInSheet(task);
         }, 12).Id("panel-expand");
