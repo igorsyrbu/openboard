@@ -22,16 +22,17 @@ Every command prints JSON. Errors go to stderr with exit code 1 and say what to 
 ```
 openboard projects                                  projects, keys, lanes, labels, modules
 openboard repository WEB /absolute/path/to/repo     link local working tree (empty path unlinks)
-openboard tasks WEB [--status doing] [--label Bug] [--module Launch] [--blocked] [--all] [--archived]
+openboard tasks WEB [--status doing] [--label Bug] [--module Launch] [--blocked] [--parent WEB-1] [--all] [--archived]
               [--agent claude] [--session working]
                                                     open work items in board order (--blocked shows only blocked items,
+                                                    --parent filters subtasks,
                                                     --all adds done, --archived lists the archived ones instead)
 openboard next [WEB] [--label Bug] [--module Launch] top open To Do item by priority, due date, and position
 openboard show WEB-12                               one item with notes and change history (each entry includes `actor`)
 openboard search "header bug" [--limit 20]          search every project
 openboard add WEB "Title" [--notes …] [--status todo] [--priority high] [--type bug]
               [--commit-id abc1234]
-              [--due 2026-12-01] [--label Bug] [--label Design] [--module Launch] [--top]
+              [--due 2026-12-01] [--label Bug] [--label Design] [--module Launch] [--parent WEB-1] [--top]
 openboard label-add WEB "Perf" [--color orange]     create a label in a project
 openboard module-add WEB "Checkout" [--description …] create a module in a project
 openboard label-edit WEB Bug [--name …] [--color …] rename or recolor a label
@@ -47,6 +48,7 @@ openboard edit WEB-12 [--title …] [--notes …] [--append-notes …] [--status
               [--priority …] [--type …] [--due 2026-12-01 | --no-due]
               [--commit-id abc1234 | --no-commit-id]
               [--label …]… [--add-label …] [--remove-label …] [--module … | --no-module]
+              [--parent WEB-1 | --no-parent]
               [--agent-session blocked | working --agent claude --claim KEY]
 openboard claim WEB-12 --agent claude [--force]     take it before you start: moves it to In Progress;
                                                     prints the claim KEY, yours alone

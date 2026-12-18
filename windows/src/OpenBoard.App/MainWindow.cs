@@ -49,6 +49,7 @@ public sealed class MainWindow : Window
     private readonly SpringAnimation inspectorMotion = new();
     private readonly TranslateTransform inspectorPosition = new();
     private readonly TaskPanel taskPanel;
+    internal void FocusSubtask() => taskPanel.FocusSubtask();
     private readonly HomeView home;
     private readonly ProjectView projectView;
     private readonly Presenter presenter;

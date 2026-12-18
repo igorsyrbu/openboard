@@ -191,7 +191,12 @@ fn dispatch(store: &ProjectStore, method: &str, args: &Value) -> Result<Result<V
         "delete_lane" => to_json(store.delete_lane(a.get("id")?, a.get("move_tasks_to")?)),
 
         "tasks" => to_json(store.tasks(a.get("project_id")?)),
-        "create_task" => to_json(store.create_task(a.get("lane_id")?, a.get("title")?, a.get("at_top")?)),
+        "create_task" => to_json(store.create_task_with_parent(
+            a.get("lane_id")?,
+            a.get("title")?,
+            a.get("at_top")?,
+            a.optional("parent_id")?,
+        )),
         "update_task" => {
             // Older clients (including the Windows UI) do not serialize commit fields.
             // Omission preserves the stored reference; explicit null still unlinks it.
@@ -220,6 +225,7 @@ fn dispatch(store: &ProjectStore, method: &str, args: &Value) -> Result<Result<V
         "archived_tasks" => to_json(store.archived_tasks(a.get("project_id")?)),
         "task_history" => to_json(store.task_history(a.get("task_id")?)),
         "restore_change" => to_json(store.restore_change(a.get("change")?)),
+        "subtasks" => to_json(store.subtasks(a.get("task_id")?)),
 
         "item_links" => to_json(store.item_links(a.get("task_id")?)),
         "create_item_link" => to_json(store.create_item_link(

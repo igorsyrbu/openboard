@@ -1140,6 +1140,8 @@ public sealed class BoardView
         var showsLabels = Settings.Bool(SettingKey.ShowLabels) && labels.Count > 0;
         var showsModule = Settings.Bool(SettingKey.ShowModule) && module is not null;
         var isBlocked = Model.IsBlocked(task.Id);
+        var subtasks = Model.SubtasksOf(task);
+        var showsSubtasks = subtasks.Count > 0;
         var isDone = task.Status == TaskStatus.Done;
 
         var column = new StackPanel { Spacing = density.Spacing() };
@@ -1179,10 +1181,15 @@ public sealed class BoardView
             }
             column.Children.Add(title);
         }
-        if (isBlocked || showsDue || showsLabels || showsModule || task.AgentSession.Holds())
+        if (isBlocked || showsSubtasks || showsDue || showsLabels || showsModule || task.AgentSession.Holds())
         {
             var chips = new FlowPanel { Spacing = 4 };
             if (isBlocked) chips.Children.Add(Parts.BlockedChip());
+            if (showsSubtasks)
+            {
+                var doneCount = subtasks.Count(s => s.Status == TaskStatus.Done);
+                chips.Children.Add(Parts.Chip(Ui.Icon("\uE8FD", 11, Ui.TextSecondary), $"{doneCount}/{subtasks.Count}", tip: $"{doneCount} of {subtasks.Count} subtasks done"));
+            }
             if (showsLabels)
             {
                 if (labels.Count > 2)
