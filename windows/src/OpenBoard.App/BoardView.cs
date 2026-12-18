@@ -127,7 +127,8 @@ public sealed class BoardView
         var expandedCount = columns.Count - collapsedCount;
         var room = root.ActualWidth - lanesPanel.Padding.Left - lanesPanel.Padding.Right
             - LaneSpacing * columns.Count - AddLaneWidth - collapsedCount * CollapsedLaneWidth;
-        return Math.Clamp(Math.Floor(room / Math.Max(1, expandedCount)), MinLaneWidth, MaxLaneWidth);
+        var minimum = Model.IsFirstBoard && expandedCount == 4 && collapsedCount == 0 ? 170 : MinLaneWidth;
+        return Math.Clamp(Math.Floor(room / Math.Max(1, expandedCount)), minimum, MaxLaneWidth);
     }
 
     private void FitLanes()
@@ -494,7 +495,8 @@ public sealed class BoardView
             items.Children.Add(loadMore);
         }
         if (adding && !onTop) items.Children.Add(NewTaskField(lane));
-        if (tasks.Count == 0 && !adding)
+        var firstTask = Model.ShowFirstTaskAction && lane == Model.Lanes.FirstOrDefault(item => item.Status == TaskStatus.Todo);
+        if (tasks.Count == 0 && !adding && !firstTask)
         {
             items.Children.Add(new Border
             {
@@ -520,6 +522,15 @@ public sealed class BoardView
                 Tag = "add",
             }.Id($"lane-new-task-{lane.Name}", $"New task in {lane.Name}").Tip(NewTaskTooltip);
             add.Click += (_, _) => ActivateLaneAdd(lane);
+            if (firstTask)
+            {
+                add.Content = Ui.Row(8, Ui.Icon("", 14, Ui.AccentText), Ui.Text("Add your first task", 13, FontWeights.SemiBold, Ui.AccentText));
+                add.MinHeight = 64;
+                add.HorizontalContentAlignment = HorizontalAlignment.Center;
+                add.BorderBrush = Ui.CardStroke;
+                add.Background = Ui.CardBackground;
+                add.Id("board-first-task", "Add your first task in To Do");
+            }
             items.Children.Add(add);
         }
         if (hidden > 0)
@@ -950,6 +961,11 @@ public sealed class BoardView
             Ui.Text(lane.Name, 14, FontWeights.SemiBold).Margin(0, 0, 8, 0),
             badge, null, add, more);
         header.Margin = new Thickness(12, 8, 6, 6);
+        if (Model.IsFirstBoard)
+        {
+            header.Margin = new Thickness(8, 8, 4, 6);
+            header.SizeChanged += (_, e) => badge.Visibility = e.NewSize.Width < 196 ? Visibility.Collapsed : Visibility.Visible;
+        }
         return header;
     }
 

@@ -43,6 +43,7 @@ public static class SettingKey
     public const string PageCornerRadius = "pageCornerRadius";
     public const string PageFrameInFullScreen = "pageFrameInFullScreen";
     public const string WindowBounds = "windowBounds";
+    public const string OnboardingVersion = "onboardingVersion";
 }
 
 public static class Inspector
@@ -131,6 +132,7 @@ public sealed class AppSettings
         [SettingKey.PageCornerRadius] = PageFrame.DefaultCornerRadius,
         [SettingKey.PageFrameInFullScreen] = "keep",
         [SettingKey.SettingsTab] = "general",
+        [SettingKey.OnboardingVersion] = 0,
     };
 
     private readonly string? path;

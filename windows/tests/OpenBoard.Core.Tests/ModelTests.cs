@@ -500,4 +500,103 @@ public class ModelTests
         Assert.Equal(Priority.High, model.Tasks.First(item => item.Id == task.Id).Priority);
         Assert.Null(model.ErrorMessage);
     }
+
+    [Fact]
+    public void OnboardingClassifiesFreshVsExistingAndRoutesFlows()
+    {
+        var fresh = new Onboarding.LaunchProfile(StoreExistedBeforeOpen: false, SettingsExistedBeforeLoad: false, IsSeededTest: false);
+        var existingStore = new Onboarding.LaunchProfile(StoreExistedBeforeOpen: true, SettingsExistedBeforeLoad: false, IsSeededTest: false);
+        var existingSettings = new Onboarding.LaunchProfile(StoreExistedBeforeOpen: false, SettingsExistedBeforeLoad: true, IsSeededTest: false);
+        var seeded = new Onboarding.LaunchProfile(StoreExistedBeforeOpen: false, SettingsExistedBeforeLoad: false, IsSeededTest: true);
+
+        // Fresh empty profile shows welcome; cancel returns to welcome without persisting completion.
+        using (var temp = new TempStore(seeded: false))
+        {
+            var settings = AppSettings.InMemory();
+            var model = new AppModel(temp.Store, temp.Path, settings, fresh, supportsDefaultGrain: true);
+            Assert.True(model.IsShowingWelcome);
+            Assert.Equal(0, settings.Double(SettingKey.OnboardingVersion));
+
+            model.StartProjectFromWelcome();
+            Assert.False(model.IsShowingWelcome);
+            Assert.NotNull(model.ProjectDraft);
+            Assert.Equal(Onboarding.DefaultProjectGrain, model.ProjectDraft!.ThemeGrain);
+
+            model.CancelNewProject();
+            Assert.True(model.IsShowingWelcome);
+            Assert.Null(model.ProjectDraft);
+            Assert.Empty(temp.Store.Projects(true));
+            Assert.Equal(0, settings.Double(SettingKey.OnboardingVersion));
+
+            // Create from welcome lands directly on the Board and persists onboarding completion.
+            model.StartProjectFromWelcome();
+            model.DraftKeyEdited = true;
+            model.EditDraft(draft => draft with { Name = "First Space", Key = "1" });
+            Assert.NotNull(model.DraftKeyError);
+            model.EditDraft(draft => draft with { Key = "A!" });
+            Assert.NotNull(model.DraftKeyError);
+            model.EditDraft(draft => draft with { Key = "SPACE" });
+            Assert.Null(model.DraftKeyError);
+            Assert.True(model.CreateDraftProject());
+            Assert.False(model.IsShowingWelcome);
+            Assert.Equal(ProjectTab.WorkItems, model.ProjectTab);
+            Assert.Equal(Onboarding.CurrentVersion, settings.Double(SettingKey.OnboardingVersion));
+            Assert.Equal(Onboarding.DefaultProjectGrain, model.SelectedProject!.ThemeGrain);
+            Assert.Equal("SPACE", model.SelectedProject.Key);
+            Assert.True(model.ShowFirstTaskAction);
+            Assert.Empty(model.Tasks);
+            temp.Store.CreateTask(model.Lanes[1].Id, "First task", false);
+            model.ReloadTasks();
+            Assert.False(model.ShowFirstTaskAction);
+        }
+
+        // Low-end system disables default grain on new project drafts.
+        using (var temp = new TempStore(seeded: false))
+        {
+            var settings = AppSettings.InMemory();
+            var model = new AppModel(temp.Store, temp.Path, settings, fresh, supportsDefaultGrain: false);
+            model.StartProjectFromWelcome();
+            Assert.Equal(0, model.ProjectDraft!.ThemeGrain);
+            model.CancelNewProject();
+            model.SkipWelcome();
+            Assert.False(model.IsShowingWelcome);
+            Assert.True(model.Destination.IsHome);
+            Assert.Equal(Onboarding.CurrentVersion, settings.Double(SettingKey.OnboardingVersion));
+
+            // Relaunch after skip does not show welcome again.
+            var relaunched = new AppModel(temp.Store, temp.Path, settings, fresh, supportsDefaultGrain: false);
+            Assert.False(relaunched.IsShowingWelcome);
+        }
+
+        // Existing store, existing settings, seeded tests, and archived-only stores never show welcome.
+        using (var temp = new TempStore(seeded: false))
+        {
+            Assert.False(new AppModel(temp.Store, temp.Path, AppSettings.InMemory(), existingStore).IsShowingWelcome);
+            Assert.False(new AppModel(temp.Store, temp.Path, AppSettings.InMemory(), existingSettings).IsShowingWelcome);
+            Assert.False(new AppModel(temp.Store, temp.Path, AppSettings.InMemory(), seeded).IsShowingWelcome);
+
+            var archived = temp.Store.CreateProject("Old Project");
+            temp.Store.SetProjectArchived(archived.Id, true);
+            Assert.False(new AppModel(temp.Store, temp.Path, AppSettings.InMemory(), fresh).IsShowingWelcome);
+        }
+
+        // Import failure keeps welcome recoverable; valid import completes onboarding and opens Board.
+        string validExport;
+        using (var src = new TempStore(seeded: true)) validExport = src.Store.ExportJson();
+        using (var temp = new TempStore(seeded: false))
+        {
+            var settings = AppSettings.InMemory();
+            var model = new AppModel(temp.Store, temp.Path, settings, fresh);
+            Assert.True(model.IsShowingWelcome);
+            Assert.Null(model.ImportJson("{not valid json", ImportMode.Merge));
+            Assert.True(model.IsShowingWelcome);
+            Assert.Equal(0, settings.Double(SettingKey.OnboardingVersion));
+
+            var summary = model.ImportJson(validExport, ImportMode.Merge);
+            Assert.NotNull(summary);
+            Assert.False(model.IsShowingWelcome);
+            Assert.Equal(ProjectTab.WorkItems, model.ProjectTab);
+            Assert.Equal(Onboarding.CurrentVersion, settings.Double(SettingKey.OnboardingVersion));
+        }
+    }
 }
