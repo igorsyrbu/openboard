@@ -73,6 +73,7 @@ public sealed class MainWindow : Window
     private readonly TaskPanel taskPanel;
     internal void AttachImage() => taskPanel.AttachImageAsync();
     internal void AttachFiles() => taskPanel.AttachFilesAsync();
+    internal void FocusSubtask() => taskPanel.FocusSubtask();
     private readonly HomeView home;
     private readonly ProjectView projectView;
     private readonly Presenter presenter;

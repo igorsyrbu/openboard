@@ -171,6 +171,7 @@ Headline gaps:
 
 | Feature | macOS | Windows | Linux |
 |---|---|---|---|
+| Parent and child work items | ❌ | ✅ Parent picker, inline subtasks and board progress | ❌ |
 | Internal links blocks/relates/evidence in GUI | ✅ Add Link sheet (⌘L), Links section, badges, open target, http evidence, remove | ✅ Add Link dialog (Ctrl+L), badges, open target, launch http evidence, remove | ◐ Links dialog (Ctrl+L), add, navigate and remove, evidence copy only |
 | Blocked chip on board (unfinished blocker) | ✅ board cards only | ✅ board cards only | ✅ board cards and list rows |
 | Outside (connector) links shown on a task | ✅ read-only chips; click opens URL (disabled without one), copy ID/URL | ❌ | ✅ read-only references, copy ID and open or copy HTTP(S) URLs |
