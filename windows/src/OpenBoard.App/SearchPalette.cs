@@ -18,7 +18,7 @@ public sealed class SearchPalette
     private readonly MainWindow shell;
     private readonly Button titleBarButton;
     private readonly FontIcon titleSearchIcon = Ui.Icon("", 12).Margin(0, 0, 10, 0);
-    private readonly TextBlock titleSearchPrompt = Ui.Text("Search or run a command", 13);
+    private readonly TextBlock titleSearchPrompt = Ui.Text(L10n.Get("Search_Prompt"), 13);
     private readonly TextBlock titleSearchShortcut = Ui.Text("Ctrl+K", 12).Margin(16, 0, 0, 0);
     private readonly Grid layer = new() { Visibility = Visibility.Collapsed };
     private readonly Border scrim = new() { Background = Ui.Smoke };
@@ -26,7 +26,7 @@ public sealed class SearchPalette
     private readonly FontIcon searchIcon = Ui.Icon("", 16).Margin(4, 0, 6, 0);
     private readonly List<TextBlock> footerHints = new();
     private readonly List<Border> dividers = new();
-    private readonly TextBox field = new() { PlaceholderText = "Search or run a command", FontSize = 16, BorderThickness = new Thickness(0), Background = Ui.Transparent };
+    private readonly TextBox field = new() { PlaceholderText = L10n.Get("Search_Prompt"), FontSize = 16, BorderThickness = new Thickness(0), Background = Ui.Transparent };
     private readonly StackPanel list = new() { Spacing = 1, Padding = new Thickness(6) };
     private readonly ScrollViewer scroll = new() { MaxHeight = 420 };
     private readonly TextBlock empty = Ui.Text("", 14);
@@ -44,6 +44,7 @@ public sealed class SearchPalette
     {
         this.shell = shell;
         titleSearchPrompt.TextTrimming = TextTrimming.CharacterEllipsis;
+        titleSearchShortcut.FlowDirection = FlowDirection.LeftToRight;
         titleBarButton = new Button
         {
             Content = Ui.Columns("auto,*,auto", titleSearchIcon, titleSearchPrompt, titleSearchShortcut),
@@ -55,7 +56,7 @@ public sealed class SearchPalette
             Padding = new Thickness(12, 0, 12, 0),
             Margin = new Thickness(8, 0, 8, 0),
             VerticalAlignment = VerticalAlignment.Center,
-        }.Tip("Search or run a command (Ctrl+K)").Id("titlebar-search", "Search");
+        }.Tip(L10n.Get("Search_Prompt") + " (Ctrl+K)").Id("titlebar-search", L10n.Get("Common_Search"));
         titleBarButton.SizeChanged += (_, e) => UpdateTitleSearchLayout(e.NewSize.Width);
         titleBarButton.Click += (_, _) => Model.IsSearching = true;
 
@@ -83,7 +84,7 @@ public sealed class SearchPalette
         top.Margin = new Thickness(10, 8, 10, 8);
         scroll.Content = list;
         var footer = Ui.Columns("auto,auto,auto,*,auto",
-            Hint("↑ ↓  Move"), Hint("Enter  Open"), Hint("Esc  Close"), null, Hint("Searches all projects · runs commands", right: true));
+            Hint("Search_HintMove"), Hint("Search_HintOpen"), Hint("Search_HintClose"), null, Hint("Search_HintScope", right: true));
         footer.Margin = new Thickness(14, 8, 14, 8);
         var topDivider = new Border { Height = 1, Background = Ui.Divider };
         var bottomDivider = new Border { Height = 1, Background = Ui.Divider };
@@ -100,16 +101,17 @@ public sealed class SearchPalette
         panel.Margin = new Thickness(0, 70, 0, 0);
         panel.Shadow = new ThemeShadow();
         panel.Translation = new System.Numerics.Vector3(0, 0, 48);
-        panel.Id("search-palette", "Search and commands");
+        panel.Id("search-palette", L10n.Get("Search_AccessibleName"));
 
         scrim.Tapped += (_, _) => Close();
         layer.Children.Add(scrim);
         layer.Children.Add(panel);
     }
 
-    private TextBlock Hint(string text, bool right = false)
+    private TextBlock Hint(string key, bool right = false)
     {
-        var hint = Ui.Caption(text, Ui.TextTertiary).Margin(0, 0, right ? 0 : 14, 0);
+        var hint = Ui.Caption(L10n.Get(key), Ui.TextTertiary).Margin(0, 0, right ? 0 : 14, 0);
+        hint.Tag = key;
         footerHints.Add(hint);
         return hint;
     }
@@ -120,10 +122,23 @@ public sealed class SearchPalette
         var iconOnly = width < 120;
         titleSearchPrompt.Visibility = iconOnly ? Visibility.Collapsed : Visibility.Visible;
         titleSearchShortcut.Visibility = width < 210 ? Visibility.Collapsed : Visibility.Visible;
-        titleSearchPrompt.Text = width < 295 ? "Search" : "Search or run a command";
+        titleSearchPrompt.Text = L10n.Get(width < (L10n.IsPseudo ? 340 : 295) ? "Search_ShortPrompt" : "Search_Prompt");
         titleSearchIcon.Margin = iconOnly ? new Thickness(0) : new Thickness(0, 0, 8, 0);
         titleBarButton.HorizontalContentAlignment = iconOnly ? HorizontalAlignment.Center : HorizontalAlignment.Stretch;
         titleBarButton.Padding = iconOnly ? new Thickness(8, 0, 8, 0) : new Thickness(10, 0, 10, 0);
+    }
+
+    public void ApplyLanguage()
+    {
+        UpdateTitleSearchLayout(titleBarButton.ActualWidth);
+        field.PlaceholderText = L10n.Get("Search_Prompt");
+        titleBarButton.Id("titlebar-search", L10n.Get("Common_Search"));
+        panel.Id("search-palette", L10n.Get("Search_AccessibleName"));
+        foreach (var hint in footerHints)
+        {
+            if (hint.Tag is string key) hint.Text = L10n.Get(key);
+        }
+        if (shown) Refresh();
     }
 
     public Button TitleBarButton() => titleBarButton;
@@ -228,7 +243,7 @@ public sealed class SearchPalette
     {
         list.Children.Clear();
         empty.Visibility = results.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        empty.Text = field.Text.Length == 0 ? "Type to search." : $"No matches for “{field.Text}”.";
+        empty.Text = field.Text.Length == 0 ? L10n.Get("Search_TypeToSearch") : L10n.Format("Search_NoMatches", field.Text);
         empty.Foreground = Ui.TextSecondary;
         empty.HorizontalAlignment = HorizontalAlignment.Center;
         empty.Margin = new Thickness(0, 28, 0, 28);
@@ -241,11 +256,11 @@ public sealed class SearchPalette
                 last = item.Section;
                 var title = item.Section switch
                 {
-                    Section.Projects => "Projects",
-                    Section.Tasks => "Work items",
-                    Section.Modules => "Modules",
-                    Section.Actions => "Actions",
-                    _ => "Settings",
+                    Section.Projects => L10n.Get("Search_SectionProjects"),
+                    Section.Tasks => L10n.Get("Search_SectionTasks"),
+                    Section.Modules => L10n.Get("Search_SectionModules"),
+                    Section.Actions => L10n.Get("Search_SectionActions"),
+                    _ => L10n.Get("Search_SectionSettings"),
                 };
                 list.Children.Add(Ui.Text(title, 12, FontWeights.SemiBold, Ui.TextSecondary).Margin(10, 8, 0, 2));
             }
@@ -260,10 +275,10 @@ public sealed class SearchPalette
             { Project: { } project } => Ui.Columns("auto,*,auto",
                 Parts.ProjectIcon(project, 18).Margin(0, 0, 10, 0),
                 Ui.Text(project.Name, 14),
-                Ui.Text(project.Key, 12, FontWeights.SemiBold, Ui.TextSecondary)),
+                Ui.Text(L10n.Ltr(project.Key), 12, FontWeights.SemiBold, Ui.TextSecondary)),
             { Task: { } task } => Ui.Columns("auto,auto,*,auto,auto",
                 Parts.KindIcon(task.Kind, 14).Margin(0, 0, 10, 0),
-                Ui.Text(Model.Identifier(task), 12, FontWeights.Medium, Ui.TextSecondary).Width(64),
+                Ui.Text(L10n.Ltr(Model.Identifier(task)), 12, FontWeights.Medium, Ui.TextSecondary).Width(64),
                 Strike(Ui.Text(task.Title, 14), task.Status == TaskStatus.Done),
                 Parts.StatusIcon(task.Status).Margin(8, 0, 8, 0),
                 ProjectBadge(Model.ProjectOf(task))),
@@ -274,7 +289,7 @@ public sealed class SearchPalette
             { Command: { } command } => Ui.Columns("auto,*,auto",
                 Ui.Icon(command.Glyph, 14, Ui.TextSecondary).Width(18).Margin(0, 0, 10, 0),
                 Ui.Text(command.Title, 14),
-                command.Shortcut is { } shortcut ? Ui.Text(shortcut, 12, null, Ui.TextSecondary) : null),
+                command.Shortcut is { } shortcut ? new TextBlock { Text = shortcut, FontSize = 12, Foreground = Ui.TextSecondary, FlowDirection = FlowDirection.LeftToRight, VerticalAlignment = VerticalAlignment.Center } : null),
             { Setting: { } setting } => Ui.Columns("auto,*,auto",
                 Ui.Icon(SettingEntry.PaneGlyph(setting.Pane), 14, Ui.TextSecondary).Width(18).Margin(0, 0, 10, 0),
                 Ui.Text(setting.Title, 14),

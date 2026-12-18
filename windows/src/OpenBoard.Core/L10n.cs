@@ -1,0 +1,249 @@
+using System.Collections.Concurrent;
+using System.Globalization;
+using System.Resources;
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace OpenBoard.Core;
+
+public sealed record AppLanguageOption(string Tag, string NativeName, bool IsRtl);
+
+public enum PluralCategory { Zero, One, Two, Few, Many, Other }
+
+public static class L10n
+{
+    public const string SystemTag = "system";
+    public const string PseudoLtrTag = "qps-ploc";
+    public const string PseudoRtlTag = "qps-plocm";
+
+    private const char Lri = '\u2066';
+    private const char Pdi = '\u2069';
+
+    private static readonly ResourceManager Manager = new("OpenBoard.Core.Resources.Strings", typeof(L10n).Assembly);
+    private static readonly Regex PlaceholderPattern = new(@"\{(\d+)(?:[^}]*)\}", RegexOptions.Compiled);
+    private static readonly ConcurrentDictionary<string, byte> MissingKeysMap = new(StringComparer.Ordinal);
+    private static readonly CultureInfo EnglishCulture = CultureInfo.GetCultureInfo("en");
+    private static readonly CultureInfo InitialSystemCulture = CultureInfo.CurrentUICulture;
+
+    public static readonly IReadOnlyList<AppLanguageOption> Supported = new[]
+    {
+        new AppLanguageOption(SystemTag, "", false),
+        new AppLanguageOption("en", "English", false),
+        new AppLanguageOption("ar", "العربية", true),
+        new AppLanguageOption("es", "Español", false),
+    };
+
+    private static CultureInfo activeCulture = InitialSystemCulture;
+    private static string activeSetting = SystemTag;
+    private static string resolvedTag = ResolveTag(SystemTag, InitialSystemCulture);
+    private static bool pseudoLtr;
+    private static bool pseudoRtl;
+
+    public static event Action? Changed;
+
+    public static string SettingTag => activeSetting;
+    public static string CurrentTag => resolvedTag;
+    public static CultureInfo Culture => activeCulture;
+    public static CultureInfo SystemCulture => InitialSystemCulture;
+    public static bool IsRtl => pseudoRtl || activeCulture.TextInfo.IsRightToLeft;
+    public static bool IsPseudo => pseudoLtr || pseudoRtl;
+    public static string BreadcrumbSeparator => IsRtl ? "‹" : "›";
+    public static IReadOnlyCollection<string> MissingKeys => MissingKeysMap.Keys.ToArray();
+
+    public static void ClearMissingKeys() => MissingKeysMap.Clear();
+
+    public static string Chevron(bool forward = true) =>
+        (forward ^ IsRtl) ? "\uE76C" : "\uE76B";
+
+    public static string Arrow(bool forward = true) =>
+        (forward ^ IsRtl) ? "\uE72A" : "\uE72B";
+
+    public static string OptionLabel(AppLanguageOption option) =>
+        option.Tag == SystemTag ? Get("Setting_Language_System") : option.NativeName;
+
+    public static string ResolveTag(string? setting, CultureInfo? systemCulture = null)
+    {
+        var raw = (setting ?? SystemTag).Trim();
+        if (string.Equals(raw, PseudoLtrTag, StringComparison.OrdinalIgnoreCase)) return PseudoLtrTag;
+        if (string.Equals(raw, PseudoRtlTag, StringComparison.OrdinalIgnoreCase)) return PseudoRtlTag;
+        if (string.IsNullOrEmpty(raw) || string.Equals(raw, SystemTag, StringComparison.OrdinalIgnoreCase))
+        {
+            var sys = (systemCulture ?? InitialSystemCulture).TwoLetterISOLanguageName;
+            return sys switch
+            {
+                "ar" => "ar",
+                "es" => "es",
+                _ => "en",
+            };
+        }
+        var lower = raw.ToLowerInvariant();
+        if (lower == "ar" || lower.StartsWith("ar-", StringComparison.Ordinal)) return "ar";
+        if (lower == "es" || lower.StartsWith("es-", StringComparison.Ordinal)) return "es";
+        return "en";
+    }
+
+    public static void ApplySetting(string? setting, CultureInfo? systemCulture = null)
+    {
+        var normalized = string.IsNullOrWhiteSpace(setting) ? SystemTag : setting.Trim();
+        var tag = ResolveTag(normalized, systemCulture);
+        activeSetting = normalized;
+        resolvedTag = tag;
+        pseudoLtr = tag == PseudoLtrTag;
+        pseudoRtl = tag == PseudoRtlTag;
+
+        activeCulture = tag switch
+        {
+            PseudoLtrTag or PseudoRtlTag => EnglishCulture,
+            "ar" => CultureInfo.GetCultureInfo("ar"),
+            "es" => CultureInfo.GetCultureInfo("es"),
+            _ => EnglishCulture,
+        };
+
+        CultureInfo.CurrentUICulture = activeCulture;
+        CultureInfo.CurrentCulture = activeCulture;
+        CultureInfo.DefaultThreadCurrentUICulture = activeCulture;
+        CultureInfo.DefaultThreadCurrentCulture = activeCulture;
+        Changed?.Invoke();
+    }
+
+    public static string Get(string key) => GetFor(key, activeCulture, pseudoLtr || pseudoRtl);
+
+    public static string GetEnglish(string key) => GetFor(key, EnglishCulture, applyPseudo: false);
+
+    private static string GetFor(string key, CultureInfo culture, bool applyPseudo)
+    {
+        var value = Manager.GetString(key, culture);
+        if (value is null)
+        {
+            MissingKeysMap.TryAdd($"{culture.Name}:{key}", 0);
+            value = Manager.GetString(key, EnglishCulture) ?? key;
+        }
+        return applyPseudo && key != "Common_AppName" ? PseudoLocalize(value) : value;
+    }
+
+    public static string Format(string key, params object?[] args) =>
+        string.Format(activeCulture, Get(key), args);
+
+    public static string Plural(string keyPrefix, long count, params object?[] extraArgs)
+    {
+        var category = SelectPluralCategory(activeCulture.TwoLetterISOLanguageName, count);
+        var specificKey = $"{keyPrefix}_{category}";
+        var fallbackKey = $"{keyPrefix}_Other";
+        var template = Manager.GetString(specificKey, activeCulture)
+            ?? Manager.GetString(fallbackKey, activeCulture)
+            ?? Manager.GetString(specificKey, EnglishCulture)
+            ?? Manager.GetString(fallbackKey, EnglishCulture);
+        if (template is null)
+        {
+            MissingKeysMap.TryAdd($"{activeCulture.Name}:{specificKey}", 0);
+            template = "{0}";
+        }
+        if (pseudoLtr || pseudoRtl) template = PseudoLocalize(template);
+        if (extraArgs.Length == 0) return string.Format(activeCulture, template, count);
+        var all = new object?[extraArgs.Length + 1];
+        all[0] = count;
+        Array.Copy(extraArgs, 0, all, 1, extraArgs.Length);
+        return string.Format(activeCulture, template, all);
+    }
+
+    /// CLDR cardinal plural rules for supported languages (Arabic 6-form, English/Spanish 2-form).
+    public static PluralCategory SelectPluralCategory(string twoLetterIso, long count)
+    {
+        var n = Math.Abs(count);
+        if (string.Equals(twoLetterIso, "ar", StringComparison.OrdinalIgnoreCase))
+        {
+            if (n == 0) return PluralCategory.Zero;
+            if (n == 1) return PluralCategory.One;
+            if (n == 2) return PluralCategory.Two;
+            var mod100 = n % 100;
+            if (mod100 is >= 3 and <= 10) return PluralCategory.Few;
+            if (mod100 is >= 11 and <= 99) return PluralCategory.Many;
+            return PluralCategory.Other;
+        }
+        return n == 1 ? PluralCategory.One : PluralCategory.Other;
+    }
+
+    /// Isolates LTR-only technical strings (task IDs, git hashes, paths, commands, URLs) inside RTL contexts.
+    public static string Ltr(string? text)
+    {
+        if (string.IsNullOrEmpty(text)) return "";
+        return IsRtl ? $"{Lri}{text}{Pdi}" : text;
+    }
+
+    /// Detects whether user content begins with a strong RTL letter (Arabic/Hebrew/Syriac/Thaana) or LTR letter.
+    public static bool? DetectRtlContent(ReadOnlySpan<char> text)
+    {
+        foreach (var ch in text)
+        {
+            if (!char.IsLetter(ch)) continue;
+            if (ch is (>= '\u0590' and <= '\u08FF') or (>= '\uFB1D' and <= '\uFDFF') or (>= '\uFE70' and <= '\uFEFF'))
+                return true;
+            return false;
+        }
+        return null;
+    }
+
+    public static string Number(long value) => value.ToString("N0", activeCulture);
+
+    public static string BadgeNumber(long value) => value.ToString("D", activeCulture);
+
+    public static string Percent(double fraction) =>
+        string.Format(activeCulture, "{0:0}%", Math.Round(fraction * 100));
+
+    public static string PseudoLocalize(string input)
+    {
+        if (string.IsNullOrEmpty(input)) return input;
+        var builder = new StringBuilder(input.Length + 16);
+        builder.Append('[');
+        var index = 0;
+        foreach (Match match in PlaceholderPattern.Matches(input))
+        {
+            AppendAccented(builder, input.AsSpan(index, match.Index - index));
+            builder.Append(match.Value);
+            index = match.Index + match.Length;
+        }
+        AppendAccented(builder, input.AsSpan(index));
+        var extra = Math.Max(3, (int)Math.Ceiling(input.Length * 0.35));
+        builder.Append(' ');
+        for (var i = 0; i < extra; i++) builder.Append('~');
+        builder.Append(']');
+        return builder.ToString();
+    }
+
+    private static void AppendAccented(StringBuilder builder, ReadOnlySpan<char> span)
+    {
+        foreach (var ch in span)
+        {
+            builder.Append(ch switch
+            {
+                'a' => 'á', 'A' => 'Á',
+                'e' => 'é', 'E' => 'É',
+                'i' => 'í', 'I' => 'Í',
+                'o' => 'ó', 'O' => 'Ó',
+                'u' => 'ú', 'U' => 'Ú',
+                'n' => 'ñ', 'N' => 'Ñ',
+                _ => ch,
+            });
+        }
+    }
+
+    internal static Dictionary<string, string> ReadResourceSet(CultureInfo culture)
+    {
+        var set = Manager.GetResourceSet(culture, createIfNotExists: true, tryParents: false);
+        var map = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (set is null) return map;
+        foreach (System.Collections.DictionaryEntry entry in set)
+        {
+            if (entry.Key is string key && entry.Value is string value)
+                map[key] = value;
+        }
+        return map;
+    }
+
+    internal static HashSet<string> Placeholders(string text)
+    {
+        var set = new HashSet<string>(StringComparer.Ordinal);
+        foreach (Match match in PlaceholderPattern.Matches(text)) set.Add(match.Groups[1].Value);
+        return set;
+    }
+}

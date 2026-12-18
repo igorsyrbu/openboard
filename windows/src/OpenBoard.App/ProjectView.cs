@@ -116,7 +116,7 @@ public sealed class ProjectView
     }
 
 
-    private static int HeaderTier(double width) => width <= 0 ? 0 : width < 480 ? 3 : width < 680 ? 2 : width < 880 ? 1 : 0;
+    private static int HeaderTier(double width) => width <= 0 ? 0 : width < 480 ? 3 : width < 680 ? 2 : width < (L10n.IsPseudo ? 960 : 880) ? 1 : 0;
 
     private void RenderHeader(Project project)
     {
@@ -141,7 +141,7 @@ public sealed class ProjectView
         var crumbs = Ui.Columns("auto,*,auto,auto",
             Parts.ProjectIcon(project, 18).Margin(0, 0, 8, 0),
             projectTitle,
-            compact ? null : Ui.Icon("", 10, Ui.TextTertiary).Margin(0, 0, 8, 0),
+            compact ? null : Ui.Icon(L10n.Chevron(), 10, Ui.TextTertiary).Margin(0, 0, 8, 0),
             compact ? null : Ui.Text(tab.Title(), 14, null, Ui.TextSecondary).Id("project-tab-title"));
         crumbs.VerticalAlignment = VerticalAlignment.Center;
         crumbs.Margin = new Thickness(0, 0, 10, 0);
@@ -153,7 +153,7 @@ public sealed class ProjectView
                 Padding = new Thickness(4),
                 Background = Ui.Transparent,
                 BorderBrush = Ui.Transparent,
-            }.Tip("Show all work items").Id("scope-clear");
+            }.Tip(L10n.Get("Project_ShowAllItemsTip")).Id("scope-clear");
             clear.Click += (_, _) => Model.ModuleFilter = null;
             var scopeRow = Ui.Row(6, crumbs, Parts.Chip(Ui.Icon("", 11, Ui.TextSecondary), scoped.Name).Id("scope-chip"), clear);
             scopeRow.VerticalAlignment = VerticalAlignment.Center;
@@ -169,7 +169,7 @@ public sealed class ProjectView
         switch (tab)
         {
             case ProjectTab.Overview:
-                actions.Children.Add(Ui.Button("Edit Project…", () => Model.ProjectBeingEdited = project, glyph: "").Id("overview-edit-project"));
+                actions.Children.Add(Ui.Button(L10n.Get("Project_EditProject"), () => Model.ProjectBeingEdited = project, glyph: "").Id("overview-edit-project"));
                 break;
             case ProjectTab.WorkItems:
                 var addButton = iconAdd
@@ -179,9 +179,9 @@ public sealed class ProjectView
                         Style = (Style)Application.Current.Resources["AccentButtonStyle"],
                         Padding = new Thickness(10, 6, 10, 6),
                     }
-                    : Ui.Button("Add work item", () => Model.BeginNewTask(), accent: true, glyph: "");
+                    : Ui.Button(L10n.Get("Project_AddWorkItem"), () => Model.BeginNewTask(), accent: true, glyph: "");
                 if (iconAdd) addButton.Click += (_, _) => Model.BeginNewTask();
-                addButton.Tip("Add work item (Ctrl+N)").Id("add-work-item", "Add work item");
+                addButton.Tip(L10n.Get("Project_AddWorkItemTip")).Id("add-work-item", L10n.Get("Project_AddWorkItem"));
 
                 if (twoRow)
                 {
@@ -205,10 +205,10 @@ public sealed class ProjectView
                 actions.Children.Add(addButton);
                 break;
             case ProjectTab.Modules:
-                actions.Children.Add(Ui.Button("New Module", () => Model.IsCreatingModule = true, accent: true, glyph: "").Id("modules-new"));
+                actions.Children.Add(Ui.Button(L10n.Get("Project_NewModule"), () => Model.IsCreatingModule = true, accent: true, glyph: "").Id("modules-new"));
                 break;
             default:
-                actions.Children.Add(Ui.Button("Edit Labels", () => Model.ProjectBeingEdited = project, accent: true, glyph: "").Id("labels-edit"));
+                actions.Children.Add(Ui.Button(L10n.Get("Project_EditLabels"), () => Model.ProjectBeingEdited = project, accent: true, glyph: "").Id("labels-edit"));
                 break;
         }
         Grid.SetColumn(actions, 1);
@@ -221,25 +221,25 @@ public sealed class ProjectView
         var content = compact
             ? (UIElement)Ui.Icon(layout.Glyph(), 14)
             : Ui.Row(8, Ui.Icon(layout.Glyph(), 14), Ui.Text(layout.Title()));
-        var button = new DropDownButton { Content = content }.Tip("Layout").Id("layout-menu");
+        var button = new DropDownButton { Content = content }.Tip(L10n.Get("Project_LayoutTip")).Id("layout-menu");
         button.Flyout = Ui.Menu(
-            Ui.Radio("Kanban", "layout", layout == WorkLayout.Kanban, () => Settings.Set(SettingKey.WorkLayout, WorkLayout.Kanban)),
-            Ui.Radio("List", "layout", layout == WorkLayout.List, () => Settings.Set(SettingKey.WorkLayout, WorkLayout.List)));
+            Ui.Radio(WorkLayout.Kanban.Title(), "layout", layout == WorkLayout.Kanban, () => Settings.Set(SettingKey.WorkLayout, WorkLayout.Kanban)),
+            Ui.Radio(WorkLayout.List.Title(), "layout", layout == WorkLayout.List, () => Settings.Set(SettingKey.WorkLayout, WorkLayout.List)));
         return button;
     }
 
     private FrameworkElement FilterControls()
     {
         var bar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-        bar.Children.Add(MultiFilter("Type", "\uE80A", "kind",
+        bar.Children.Add(MultiFilter(L10n.Get("Parts_Type"), "\uE80A", "kind",
             Names.Kinds.Select(kind => (kind.Title(), kind)),
             () => Model.KindFilter, next => Model.KindFilter = next, enabled: true));
         bar.Children.Add(FilterDivider());
-        bar.Children.Add(MultiFilter("Priority", "\uE904", "priority",
+        bar.Children.Add(MultiFilter(L10n.Get("Parts_Priority"), "\uE904", "priority",
             Names.Priorities.Select(priority => (priority.Title(), priority)),
             () => Model.PriorityFilter, next => Model.PriorityFilter = next, enabled: true));
         bar.Children.Add(FilterDivider());
-        bar.Children.Add(MultiFilter("Labels", "\uE8EC", "labels",
+        bar.Children.Add(MultiFilter(L10n.Get("Parts_Labels"), "\uE8EC", "labels",
             Model.Labels.Select(label => (label.Name, label.Id)),
             () => Model.LabelFilter, next => Model.LabelFilter = next, enabled: Model.Labels.Count > 0, itemGroup: "label"));
         bar.Children.Add(FilterDivider());
@@ -254,7 +254,7 @@ public sealed class ProjectView
             BorderBrush = Ui.CardStroke,
             BorderThickness = new Thickness(1),
             VerticalAlignment = VerticalAlignment.Center,
-        }.Id("filter-controls", "Filters");
+        }.Id("filter-controls", L10n.Get("Project_FiltersAccessible"));
     }
 
     private static FrameworkElement FilterDivider() => new Border
@@ -294,7 +294,7 @@ public sealed class ProjectView
             list.Children.Add(check);
         }
 
-        clear = Ui.Button("Clear filter", () =>
+        clear = Ui.Button(L10n.Get("Project_ClearFilter"), () =>
         {
             apply(new HashSet<T>());
             flyout.Hide();
@@ -305,7 +305,7 @@ public sealed class ProjectView
         viewport.MaxHeight = 320;
         var panel = Ui.Column(10, Ui.BodyStrong(title), viewport, new Border { Height = 1, Background = Ui.Divider }, clear);
         panel.Width = 220;
-        flyout.Content = panel.Id($"filter-{id}-panel", $"{title} filter");
+        flyout.Content = panel.Id($"filter-{id}-panel", L10n.Format("Project_FilterTitle", title));
         button.Flyout = flyout;
         return button;
     }
@@ -314,7 +314,7 @@ public sealed class ProjectView
     {
         var enabled = Model.Modules.Count > 0;
         var active = Model.ModuleFilter is not null;
-        var button = FilterButton("Module", "\uE7B8", "module", active, enabled);
+        var button = FilterButton(L10n.Get("Parts_Module"), "\uE7B8", "module", active, enabled);
         if (!enabled) return button;
 
         var flyout = FilterFlyout();
@@ -339,10 +339,10 @@ public sealed class ProjectView
             list.Children.Add(radio);
         }
 
-        AddOption("Any module", null, "filter-module-any");
+        AddOption(L10n.Get("Project_AnyModule"), null, "filter-module-any");
         foreach (var module in Model.Modules) AddOption(module.Name, module.Id, $"filter-module-{module.Id}");
 
-        clear = Ui.Button("Clear filter", () =>
+        clear = Ui.Button(L10n.Get("Project_ClearFilter"), () =>
         {
             Model.ModuleFilter = null;
             flyout.Hide();
@@ -351,9 +351,9 @@ public sealed class ProjectView
 
         var viewport = Ui.Scroll(list);
         viewport.MaxHeight = 320;
-        var panel = Ui.Column(10, Ui.BodyStrong("Module"), viewport, new Border { Height = 1, Background = Ui.Divider }, clear);
+        var panel = Ui.Column(10, Ui.BodyStrong(L10n.Get("Parts_Module")), viewport, new Border { Height = 1, Background = Ui.Divider }, clear);
         panel.Width = 220;
-        flyout.Content = panel.Id("filter-module-panel", "Module filter");
+        flyout.Content = panel.Id("filter-module-panel", L10n.Format("Project_FilterTitle", L10n.Get("Parts_Module")));
         button.Flyout = flyout;
         return button;
     }
@@ -371,12 +371,12 @@ public sealed class ProjectView
             BorderThickness = new Thickness(0),
             Background = active ? Ui.Solid(Ui.AccentColor with { A = 0x24 }) : Ui.Transparent,
             IsEnabled = enabled,
-        }.Tip($"Filter by {title.ToLowerInvariant()}").Id($"filter-{id}", $"{title} filter");
+        }.Tip(L10n.Format("Project_FilterBy", title)).Id($"filter-{id}", L10n.Format("Project_FilterTitle", title));
     }
 
     private Flyout FilterFlyout()
     {
-        var flyout = new Flyout { Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft, ShowMode = FlyoutShowMode.Standard };
+        var flyout = new Flyout { Placement = L10n.IsRtl ? FlyoutPlacementMode.BottomEdgeAlignedRight : FlyoutPlacementMode.BottomEdgeAlignedLeft, ShowMode = FlyoutShowMode.Standard };
         if (Ui.UsesTintedOverlays) flyout.FlyoutPresenterStyle = Ui.OverlayStyle<FlyoutPresenter>();
         flyout.Opening += (_, _) => openFilter = flyout;
         flyout.Closed += (_, _) =>
@@ -411,7 +411,7 @@ public sealed class ProjectView
             CornerRadius = new CornerRadius(9),
             Background = Ui.SubtleTertiary,
             Padding = new Thickness(5, 0, 5, 0),
-            Child = Ui.Text(visible.Count.ToString(CultureInfo.InvariantCulture), 11, FontWeights.SemiBold, Ui.TextSecondary).Center(),
+            Child = Ui.Text(L10n.Number(visible.Count), 11, FontWeights.SemiBold, Ui.TextSecondary).Center(),
         };
         var button = new Button
         {
@@ -421,7 +421,7 @@ public sealed class ProjectView
             Background = Ui.CardBackground,
             BorderBrush = Ui.CardStroke,
             BorderThickness = new Thickness(1),
-        }.Tip($"Browse hidden Done items ({visible.Count})").Id("settled-done-button", $"Hidden Done items ({visible.Count})");
+        }.Tip(L10n.Format("Board_BrowseHiddenDoneTip", visible.Count)).Id("settled-done-button", L10n.Format("Board_HiddenDoneAccessible", visible.Count));
 
         var flyout = FilterFlyout();
         flyout.Placement = FlyoutPlacementMode.BottomEdgeAlignedRight;
@@ -429,7 +429,7 @@ public sealed class ProjectView
         var list = Ui.Column(2);
         if (visible.Count == 0)
         {
-            list.Children.Add(Ui.Text(Model.HasActiveFilters ? "No matching done items." : "No completed items yet.", 13, null, Ui.TextSecondary).Margin(6, 8, 6, 8));
+            list.Children.Add(Ui.Text(L10n.Get(Model.HasActiveFilters ? "Board_NoMatchingDone" : "Board_NoCompletedYet"), 13, null, Ui.TextSecondary).Margin(6, 8, 6, 8));
         }
         else
         {
@@ -438,7 +438,7 @@ public sealed class ProjectView
                 var id = Model.Identifier(task);
                 var title = Ui.Column(2,
                     Ui.Text(task.Title, 13, FontWeights.Medium, Ui.TextSecondary, wrap: true),
-                    Ui.Caption(id, Ui.TextTertiary));
+                    Ui.Caption(L10n.Ltr(id), Ui.TextTertiary));
                 FrameworkElement? when = task.CompletedAt is { } completed
                     ? Ui.Caption(Day.Relative(completed), Ui.TextTertiary).Margin(8, 0, 0, 0)
                     : null;
@@ -461,21 +461,21 @@ public sealed class ProjectView
         if (hiddenOlder > 0)
         {
             var window = Settings.Choice(SettingKey.DoneWindow, DoneWindow.Month);
-            list.Children.Add(Ui.Caption($"{hiddenOlder} older hidden · {window.Title().ToLowerInvariant()} shown", Ui.TextTertiary).Margin(8, 6, 8, 4));
+            list.Children.Add(Ui.Caption(L10n.Format("Board_OlderHiddenFormat", hiddenOlder, window.Title().ToLower(L10n.Culture)), Ui.TextTertiary).Margin(8, 6, 8, 4));
         }
 
         var viewport = Ui.Scroll(list);
         viewport.MaxHeight = 340;
 
         var footer = Ui.Row(6);
-        footer.Children.Add(Ui.Button("Expand", () =>
+        footer.Children.Add(Ui.Button(L10n.Get("Board_Expand"), () =>
         {
             flyout.Hide();
             Settings.Set(SettingKey.DoneDisplay, DoneDisplay.Expanded);
         }).Id("settled-done-expand"));
         if (doneDisplay == DoneDisplay.Hidden)
         {
-            footer.Children.Add(Ui.Button("Collapse to rail", () =>
+            footer.Children.Add(Ui.Button(L10n.Get("Board_CollapseToRail"), () =>
             {
                 flyout.Hide();
                 Settings.Set(SettingKey.DoneDisplay, DoneDisplay.Collapsed);
@@ -483,7 +483,7 @@ public sealed class ProjectView
         }
         else
         {
-            footer.Children.Add(Ui.Button("Hide", () =>
+            footer.Children.Add(Ui.Button(L10n.Get("Board_Hide"), () =>
             {
                 flyout.Hide();
                 Settings.Set(SettingKey.DoneDisplay, DoneDisplay.Hidden);
@@ -492,13 +492,13 @@ public sealed class ProjectView
 
         var panel = Ui.Column(10,
             Ui.Columns("*,auto",
-                Ui.BodyStrong($"Done ({visible.Count})"),
-                Ui.Caption(doneDisplay == DoneDisplay.Hidden ? "Hidden" : "Collapsed", Ui.TextTertiary)),
+                Ui.BodyStrong(L10n.Format("Board_DoneCount", visible.Count)),
+                Ui.Caption(doneDisplay.Title(), Ui.TextTertiary)),
             viewport,
             new Border { Height = 1, Background = Ui.Divider },
             footer);
         panel.Width = 340;
-        flyout.Content = panel.Id("settled-done-panel", "Settled Done items");
+        flyout.Content = panel.Id("settled-done-panel", L10n.Get("Board_SettledDoneAccessible"));
         button.Flyout = flyout;
         return button;
     }
@@ -507,42 +507,42 @@ public sealed class ProjectView
     {
         var content = compact
             ? (UIElement)Ui.Icon("", 14)
-            : Ui.Row(8, Ui.Icon("", 14), Ui.Text("Display"));
-        var button = new DropDownButton { Content = content }.Tip("Display options").Id("display-menu");
+            : Ui.Row(8, Ui.Icon("", 14), Ui.Text(L10n.Get("Project_Display")));
+        var button = new DropDownButton { Content = content }.Tip(L10n.Get("Project_DisplayTip")).Id("display-menu");
         var density = Settings.Choice(SettingKey.Density, CardDensity.Comfortable);
         var doneDisplay = Settings.Choice(SettingKey.DoneDisplay, DoneDisplay.Expanded);
         var doneWindow = Settings.Choice(SettingKey.DoneWindow, DoneWindow.Month);
         var swimlanes = Settings.Choice(SettingKey.Swimlanes, SwimlaneGroup.None);
         var menu = Ui.Menu();
-        menu.Items.Add(Ui.Header("Show on cards"));
-        foreach (var (key, title) in CardProperties) menu.Items.Add(Ui.Toggle(title, Settings.Bool(key), on => Settings.Set(key, on)));
+        menu.Items.Add(Ui.Header(L10n.Get("Settings_Section_ShowOnCards")));
+        foreach (var (key, titleKey) in CardPropertyKeys) menu.Items.Add(Ui.Toggle(L10n.Get(titleKey), Settings.Bool(key), on => Settings.Set(key, on)));
         menu.Items.Add(Ui.Separator());
-        menu.Items.Add(Ui.Toggle("Backlog column", Settings.Bool(SettingKey.ShowBacklogColumn), on => Settings.Set(SettingKey.ShowBacklogColumn, on)));
-        menu.Items.Add(Ui.Submenu("Done lanes", null,
-            Ui.Radio("Expanded", "done-display", doneDisplay == DoneDisplay.Expanded, () => Settings.Set(SettingKey.DoneDisplay, DoneDisplay.Expanded)),
-            Ui.Radio("Collapsed", "done-display", doneDisplay == DoneDisplay.Collapsed, () => Settings.Set(SettingKey.DoneDisplay, DoneDisplay.Collapsed)),
-            Ui.Radio("Hidden", "done-display", doneDisplay == DoneDisplay.Hidden, () => Settings.Set(SettingKey.DoneDisplay, DoneDisplay.Hidden))));
-        menu.Items.Add(Ui.Submenu("Density", null,
-            Ui.Radio("Comfortable", "density", density == CardDensity.Comfortable, () => Settings.Set(SettingKey.Density, CardDensity.Comfortable)),
-            Ui.Radio("Compact", "density", density == CardDensity.Compact, () => Settings.Set(SettingKey.Density, CardDensity.Compact))));
-        menu.Items.Add(Ui.Submenu("Swimlanes", null,
-            Ui.Radio("None", "swimlanes", swimlanes == SwimlaneGroup.None, () => Settings.Set(SettingKey.Swimlanes, SwimlaneGroup.None)),
-            Ui.Radio("Module", "swimlanes", swimlanes == SwimlaneGroup.Module, () => Settings.Set(SettingKey.Swimlanes, SwimlaneGroup.Module)),
-            Ui.Radio("Priority", "swimlanes", swimlanes == SwimlaneGroup.Priority, () => Settings.Set(SettingKey.Swimlanes, SwimlaneGroup.Priority)),
-            Ui.Radio("Label", "swimlanes", swimlanes == SwimlaneGroup.Label, () => Settings.Set(SettingKey.Swimlanes, SwimlaneGroup.Label))));
-        menu.Items.Add(Ui.Submenu("Done lanes show", null, new[] { DoneWindow.Week, DoneWindow.Month, DoneWindow.All }.Select(value =>
+        menu.Items.Add(Ui.Toggle(L10n.Get("Project_BacklogColumn"), Settings.Bool(SettingKey.ShowBacklogColumn), on => Settings.Set(SettingKey.ShowBacklogColumn, on)));
+        menu.Items.Add(Ui.Submenu(L10n.Get("Setting_DoneDisplay"), null,
+            Ui.Radio(DoneDisplay.Expanded.Title(), "done-display", doneDisplay == DoneDisplay.Expanded, () => Settings.Set(SettingKey.DoneDisplay, DoneDisplay.Expanded)),
+            Ui.Radio(DoneDisplay.Collapsed.Title(), "done-display", doneDisplay == DoneDisplay.Collapsed, () => Settings.Set(SettingKey.DoneDisplay, DoneDisplay.Collapsed)),
+            Ui.Radio(DoneDisplay.Hidden.Title(), "done-display", doneDisplay == DoneDisplay.Hidden, () => Settings.Set(SettingKey.DoneDisplay, DoneDisplay.Hidden))));
+        menu.Items.Add(Ui.Submenu(L10n.Get("Project_Density"), null,
+            Ui.Radio(CardDensity.Comfortable.Title(), "density", density == CardDensity.Comfortable, () => Settings.Set(SettingKey.Density, CardDensity.Comfortable)),
+            Ui.Radio(CardDensity.Compact.Title(), "density", density == CardDensity.Compact, () => Settings.Set(SettingKey.Density, CardDensity.Compact))));
+        menu.Items.Add(Ui.Submenu(L10n.Get("Project_Swimlanes"), null,
+            Ui.Radio(SwimlaneGroup.None.Title(), "swimlanes", swimlanes == SwimlaneGroup.None, () => Settings.Set(SettingKey.Swimlanes, SwimlaneGroup.None)),
+            Ui.Radio(SwimlaneGroup.Module.Title(), "swimlanes", swimlanes == SwimlaneGroup.Module, () => Settings.Set(SettingKey.Swimlanes, SwimlaneGroup.Module)),
+            Ui.Radio(SwimlaneGroup.Priority.Title(), "swimlanes", swimlanes == SwimlaneGroup.Priority, () => Settings.Set(SettingKey.Swimlanes, SwimlaneGroup.Priority)),
+            Ui.Radio(SwimlaneGroup.Label.Title(), "swimlanes", swimlanes == SwimlaneGroup.Label, () => Settings.Set(SettingKey.Swimlanes, SwimlaneGroup.Label))));
+        menu.Items.Add(Ui.Submenu(L10n.Get("Setting_DoneWindow"), null, new[] { DoneWindow.Week, DoneWindow.Month, DoneWindow.All }.Select(value =>
             (MenuFlyoutItemBase)Ui.Radio(value.Title(), "done-window", doneWindow == value, () => Settings.Set(SettingKey.DoneWindow, value))).ToArray()));
         button.Flyout = menu;
         return button;
     }
 
-    public static readonly (string Key, string Title)[] CardProperties =
+    private static readonly (string Key, string TitleKey)[] CardPropertyKeys =
     {
-        (SettingKey.ShowTaskId, "Type and ID"),
-        (SettingKey.ShowPriority, "Priority"),
-        (SettingKey.ShowDueDate, "Due date"),
-        (SettingKey.ShowLabels, "Labels"),
-        (SettingKey.ShowModule, "Module"),
+        (SettingKey.ShowTaskId, "Setting_ShowTaskId"),
+        (SettingKey.ShowPriority, "Setting_ShowPriority"),
+        (SettingKey.ShowDueDate, "Setting_ShowDueDate"),
+        (SettingKey.ShowLabels, "Setting_ShowLabels"),
+        (SettingKey.ShowModule, "Setting_ShowModule"),
     };
 
 
@@ -559,20 +559,20 @@ public sealed class ProjectView
         var complete = tasks.Where(task => task.Status == TaskStatus.Done)
             .OrderByDescending(task => task.CompletedAt ?? 0).ToList();
 
-        var attention = Ui.Column(12, Ui.Subtitle("Due dates"),
-            AttentionList("Overdue", overdue, 4, Ui.Critical),
-            AttentionList("Next 7 days", upcoming, 5, Ui.TextSecondary));
+        var attention = Ui.Column(12, Ui.Subtitle(L10n.Get("Project_DueDates")),
+            AttentionList(L10n.Get("Home_Overdue"), overdue, 4, Ui.Critical),
+            AttentionList(L10n.Get("Project_Next7Days"), upcoming, 5, Ui.TextSecondary));
         if (overdue.Count == 0 && upcoming.Count == 0)
-            attention.Children.Add(Ui.Text("Nothing due in the next 7 days.", 14, null, Ui.TextSecondary));
+            attention.Children.Add(Ui.Text(L10n.Get("Project_NothingDue7Days"), 14, null, Ui.TextSecondary));
 
-        var recent = Ui.Column(10, Ui.Subtitle("Recently completed"),
+        var recent = Ui.Column(10, Ui.Subtitle(L10n.Get("Project_RecentlyCompleted")),
             AttentionList(null, complete, 4, Ui.TextSecondary));
         if (complete.Count == 0)
-            recent.Children.Add(Ui.Text("No completed work yet.", 14, null, Ui.TextSecondary));
+            recent.Children.Add(Ui.Text(L10n.Get("Project_NoCompletedWork"), 14, null, Ui.TextSecondary));
 
         var work = Ui.Column(24,
-            Ui.Card(attention, 20, 12).Id("overview-due-soon", "Due dates"),
-            Ui.Card(recent, 20, 12).Id("overview-recently-done", "Recently completed"));
+            Ui.Card(attention, 20, 12).Id("overview-due-soon", L10n.Get("Project_DueDates")),
+            Ui.Card(recent, 20, 12).Id("overview-recently-done", L10n.Get("Project_RecentlyCompleted")));
         var summary = Ui.Column(16,
             ProgressSummary(tasks, open.Count),
             ModuleSummary(),
@@ -616,14 +616,14 @@ public sealed class ProjectView
         var progress = Parts.Progress(tasks);
         var working = tasks.Count(task => task.Status == TaskStatus.Doing);
         var quickStats = new FlowPanel { Spacing = 12 };
-        quickStats.Children.Add(Ui.Caption($"{openCount} open", Ui.TextSecondary));
-        quickStats.Children.Add(Ui.Caption($"{working} in progress", Ui.TextSecondary));
-        var body = Ui.Column(12, Ui.Subtitle("Progress"),
-            Ui.Text($"{progress.Done} of {progress.Total} complete", 17, FontWeights.SemiBold, wrap: true),
+        quickStats.Children.Add(Ui.Caption(L10n.Format("Home_OpenCount", L10n.Number(openCount)), Ui.TextSecondary));
+        quickStats.Children.Add(Ui.Caption(L10n.Format("Project_InProgressCount", L10n.Number(working)), Ui.TextSecondary));
+        var body = Ui.Column(12, Ui.Subtitle(L10n.Get("Project_Progress")),
+            Ui.Text(L10n.Format("Project_CompleteRatio", L10n.Number(progress.Done), L10n.Number(progress.Total)), 17, FontWeights.SemiBold, wrap: true),
             Parts.ProgressBar(progress.Fraction, Ui.Accent, 6),
             quickStats,
-            Ui.Button("Open board", () => Model.ProjectTab = ProjectTab.WorkItems).Id("overview-open-board"));
-        return Ui.Card(body, 20, 12).Id("overview-stats", "Project progress");
+            Ui.Button(L10n.Get("Project_OpenBoard"), () => Model.ProjectTab = ProjectTab.WorkItems).Id("overview-open-board"));
+        return Ui.Card(body, 20, 12).Id("overview-stats", L10n.Get("Project_ProgressAccessible"));
     }
 
     private FrameworkElement? AttentionList(string? heading, IReadOnlyList<TaskItem> tasks, int limit,
@@ -638,7 +638,7 @@ public sealed class ProjectView
             var id = Model.Identifier(task);
             var title = Ui.Column(2,
                 Ui.Text(task.Title, 14, FontWeights.Medium, wrap: true),
-                Ui.Caption(id, Ui.TextSecondary));
+                Ui.Caption(L10n.Ltr(id), Ui.TextSecondary));
             FrameworkElement? date = task.Status == TaskStatus.Done
                 ? task.CompletedAt is { } completed ? Ui.Caption(Day.Relative(completed), Ui.TextSecondary) : null
                 : task.DueDate is { } due ? Parts.DueChip(due, false) : null;
@@ -649,25 +649,25 @@ public sealed class ProjectView
             rows.Children.Add(row);
         }
         if (tasks.Count > limit)
-            rows.Children.Add(Ui.Caption($"+{tasks.Count - limit} more on the board", Ui.TextSecondary).Margin(8, 5, 0, 0));
+            rows.Children.Add(Ui.Caption(L10n.Format("Project_MoreOnBoard", L10n.Number(tasks.Count - limit)), Ui.TextSecondary).Margin(8, 5, 0, 0));
         return rows;
     }
 
     private FrameworkElement? ModuleSummary()
     {
         if (Model.Modules.Count == 0) return null;
-        var rows = Ui.Column(6, Ui.Subtitle("Modules"));
+        var rows = Ui.Column(6, Ui.Subtitle(L10n.Get("Tab_Modules")));
         foreach (var module in Model.Modules)
         {
             var progress = Parts.Progress(Model.TasksInModule(module));
             rows.Children.Add(OverviewLink(Ui.Columns("auto,*,auto",
                 Ui.Icon("", 15, Ui.TextSecondary).Margin(0, 0, 10, 0),
                 Ui.Text(module.Name, 14, wrap: true),
-                Ui.Caption($"{progress.Done}/{progress.Total}", Ui.TextSecondary)),
-                $"progress-{module.Name}", $"{module.Name}, {progress.Done} of {progress.Total} complete",
+                Ui.Caption(L10n.Ltr($"{progress.Done}/{progress.Total}"), Ui.TextSecondary)),
+                $"progress-{module.Name}", $"{module.Name}, {L10n.Format("Project_CompleteRatio", progress.Done, progress.Total)}",
                 () => Model.ShowWorkItems(module: module)));
         }
-        return Ui.Card(rows, 20, 12).Id("overview-modules", "Modules");
+        return Ui.Card(rows, 20, 12).Id("overview-modules", L10n.Get("Tab_Modules"));
     }
 
     private FrameworkElement? LabelSummary()
@@ -682,7 +682,7 @@ public sealed class ProjectView
             badge.HorizontalAlignment = HorizontalAlignment.Left;
             labels.Children.Add(badge);
         }
-        return Ui.Card(Ui.Column(12, Ui.Subtitle("Labels"), labels), 20, 12).Id("overview-labels", "Labels");
+        return Ui.Card(Ui.Column(12, Ui.Subtitle(L10n.Get("Tab_Labels")), labels), 20, 12).Id("overview-labels", L10n.Get("Tab_Labels"));
     }
 
     private static Button OverviewLink(FrameworkElement content, string id, string name, Action action)
@@ -710,7 +710,7 @@ public sealed class ProjectView
         var grid = Ui.Columns("auto,auto,auto,*,auto,auto",
             Parts.PriorityIcon(task.Priority, 14, task.Status == TaskStatus.Done).Width(18).Margin(0, 0, 8, 0),
             Parts.KindIcon(task.Kind, 14).Margin(0, 0, 10, 0),
-            Ui.Text(Model.Identifier(task), 12, FontWeights.Medium, Ui.TextSecondary).Width(64),
+            Ui.Text(L10n.Ltr(Model.Identifier(task)), 12, FontWeights.Medium, Ui.TextSecondary).Width(64),
             Ui.Row(8, Parts.StatusIcon(task.Status), Ui.Text(task.Title, 14, null, task.Status == TaskStatus.Done ? Ui.TextSecondary : Ui.TextPrimary)),
             chips,
             task.DueDate is { } due ? Parts.DueChip(due, task.Status == TaskStatus.Done).Margin(8, 0, 0, 0) : null);
@@ -768,7 +768,7 @@ public sealed class ProjectView
                     continue;
                 }
                 var collapsed = doneDisplay == DoneDisplay.Collapsed;
-                var addDone = Ui.IconButton("", $"Add a work item to {lane.Name}", () => Model.BeginNewTask(lane), 12).Id($"list-add-{lane.Name}");
+                var addDone = Ui.IconButton("", L10n.Format("Project_AddWorkItemToLane", lane.Name), () => Model.BeginNewTask(lane), 12).Id($"list-add-{lane.Name}");
                 var badge = new Border
                 {
                     MinWidth = 22,
@@ -776,9 +776,9 @@ public sealed class ProjectView
                     CornerRadius = new CornerRadius(9),
                     Background = Ui.SubtleTertiary,
                     Padding = new Thickness(6, 0, 6, 0),
-                    Child = Ui.Text(tasks.Count.ToString(CultureInfo.InvariantCulture), 11, FontWeights.SemiBold, Ui.TextSecondary).Center(),
+                    Child = Ui.Text(L10n.Number(tasks.Count), 11, FontWeights.SemiBold, Ui.TextSecondary).Center(),
                 };
-                var chevron = Ui.Icon("\uE76C", 10, Ui.TextSecondary);
+                var chevron = Ui.Icon(L10n.Chevron(forward: true), 10, Ui.TextSecondary);
                 chevron.Width = 12;
                 chevron.Height = 12;
                 chevron.RenderTransformOrigin = new Point(0.5, 0.5);
@@ -801,9 +801,9 @@ public sealed class ProjectView
                     BorderThickness = new Thickness(0),
                     CornerRadius = new CornerRadius(6),
                     Padding = new Thickness(12, 8, 10, 8),
-                }.Tip(collapsed ? $"Expand {lane.Name} ({tasks.Count})" : $"Collapse {lane.Name} (Ctrl+Shift+D)")
+                }.Tip(collapsed ? $"{L10n.Get("Board_Expand")} {lane.Name} ({L10n.Number(tasks.Count)})" : L10n.Format("Board_CollapseLaneTip", lane.Name))
                  .Id(collapsed ? $"list-lane-collapsed-{lane.Name}" : $"list-collapse-{lane.Name}",
-                     collapsed ? $"{lane.Name} (collapsed, {tasks.Count})" : $"Collapse {lane.Name} ({tasks.Count})");
+                     collapsed ? $"{lane.Name} ({L10n.Get("Opt_DoneDisplay_Collapsed")}, {L10n.Number(tasks.Count)})" : L10n.Format("Board_CollapseLaneTip", lane.Name));
                 toggle.Click += (_, _) => Settings.Set(SettingKey.DoneDisplay, collapsed ? DoneDisplay.Expanded : DoneDisplay.Collapsed);
                 column.Children.Add(Ui.Columns("*,auto", toggle, addDone).Margin(0, 14, 4, 4).Id($"list-lane-{lane.Name}"));
 
@@ -868,11 +868,11 @@ public sealed class ProjectView
                 }
                 continue;
             }
-            var add = Ui.IconButton("", $"Add a work item to {lane.Name}", () => Model.BeginNewTask(lane), 12).Id($"list-add-{lane.Name}");
+            var add = Ui.IconButton("", L10n.Format("Project_AddWorkItemToLane", lane.Name), () => Model.BeginNewTask(lane), 12).Id($"list-add-{lane.Name}");
             column.Children.Add(Ui.Columns("auto,auto,auto,*,auto",
                 Parts.StatusIcon(lane.Status).Margin(0, 0, 8, 0),
                 Ui.Text(lane.Name, 14, FontWeights.SemiBold).Margin(0, 0, 8, 0),
-                Ui.Caption(tasks.Count.ToString(CultureInfo.InvariantCulture)),
+                Ui.Caption(L10n.BadgeNumber(tasks.Count)),
                 null,
                 add).Margin(10, 14, 4, 4).Id($"list-lane-{lane.Name}"));
             foreach (var task in tasks) column.Children.Add(WorkItemRow(task));
@@ -952,7 +952,7 @@ public sealed class ProjectView
         {
             if (e.Key == VirtualKey.Delete && Model.SelectedTask is { } task) Model.RequestDelete(task);
         };
-        return column.Id("list-layout", "Work item list");
+        return column.Id("list-layout", L10n.Get("Project_WorkItemListAccessible"));
     }
 
 
@@ -960,23 +960,23 @@ public sealed class ProjectView
     {
         if (Model.Modules.Count == 0)
         {
-            return Ui.Unavailable("", "No Modules Yet", "A module groups related work, like an epic or a feature, so you can see how far it is.",
-                Ui.Button("New Module", () => Model.IsCreatingModule = true, accent: true)).Margin(0, 80, 0, 0);
+            return Ui.Unavailable("", L10n.Get("Project_NoModulesTitle"), L10n.Get("Project_NoModulesMessage"),
+                Ui.Button(L10n.Get("Project_NewModule"), () => Model.IsCreatingModule = true, accent: true)).Margin(0, 80, 0, 0);
         }
         var grid = new VariableSizedWrapGrid { Orientation = Orientation.Horizontal, ItemWidth = 300, ItemHeight = 220, Margin = new Thickness(24) };
         foreach (var module in Model.Modules)
         {
             var progress = Parts.Progress(Model.TasksInModule(module));
-            var more = Ui.IconButton("", "More", () => { }, 14);
+            var more = Ui.IconButton("", L10n.Get("Common_More"), () => { }, 14);
             more.Flyout = Parts.ModuleMenu(shell, module);
-            var view = Ui.Button("View on Board", () => Model.ShowWorkItems(module: module));
+            var view = Ui.Button(L10n.Get("Project_ViewOnBoard"), () => Model.ShowWorkItems(module: module));
             view.HorizontalAlignment = HorizontalAlignment.Stretch;
             view.Id($"module-view-{module.Name}");
             var card = Ui.Card(Ui.Column(10,
                 Ui.Columns("auto,*,auto", Ui.Icon("", 16, Ui.TextSecondary).Margin(0, 0, 8, 0), Ui.BodyStrong(module.Name), more),
-                Ui.Text(module.Description.Length == 0 ? "No description." : module.Description, 13, null, Ui.TextSecondary, wrap: true).Height(38),
+                Ui.Text(module.Description.Length == 0 ? L10n.Get("Project_NoDescription") : module.Description, 13, null, Ui.TextSecondary, wrap: true).Height(38),
                 Parts.ProgressBar(progress.Fraction, Ui.Accent),
-                Ui.Columns("*,auto", Ui.Caption($"{progress.Done} of {progress.Total} done"), Ui.Text(progress.Percent, 12, FontWeights.SemiBold)),
+                Ui.Columns("*,auto", Ui.Caption(L10n.Format("Project_DoneRatio", L10n.Number(progress.Done), L10n.Number(progress.Total))), Ui.Text(progress.Percent, 12, FontWeights.SemiBold)),
                 view)).Margin(0, 0, 12, 12);
             card.HorizontalAlignment = HorizontalAlignment.Stretch;
             card.VerticalAlignment = VerticalAlignment.Stretch;
@@ -984,7 +984,7 @@ public sealed class ProjectView
             card.ContextFlyout = Parts.ModuleMenu(shell, module);
             grid.Children.Add(card);
         }
-        return grid.Id("modules-page", "Project modules");
+        return grid.Id("modules-page", L10n.Get("Project_ModulesAccessible"));
     }
 
 
@@ -992,28 +992,28 @@ public sealed class ProjectView
     {
         if (Model.Labels.Count == 0)
         {
-            return Ui.Unavailable("", "No Labels Yet", "Labels sort work across modules, like Bug, Design, or Docs.",
-                Ui.Button("Add Labels", () => Model.ProjectBeingEdited = project, accent: true)).Margin(0, 80, 0, 0);
+            return Ui.Unavailable("", L10n.Get("Project_NoLabelsTitle"), L10n.Get("Project_NoLabelsMessage"),
+                Ui.Button(L10n.Get("Project_AddLabels"), () => Model.ProjectBeingEdited = project, accent: true)).Margin(0, 80, 0, 0);
         }
         var grid = new VariableSizedWrapGrid { Orientation = Orientation.Horizontal, ItemWidth = 260, ItemHeight = 168, Margin = new Thickness(24) };
         foreach (var label in Model.Labels)
         {
             var tasks = Model.TasksWithLabel(label);
             var progress = Parts.Progress(tasks);
-            var view = Ui.Button("View on Board", () => Model.ShowWorkItems(label: label));
+            var view = Ui.Button(L10n.Get("Project_ViewOnBoard"), () => Model.ShowWorkItems(label: label));
             view.HorizontalAlignment = HorizontalAlignment.Stretch;
             view.Id($"label-view-{label.Name}");
             var card = Ui.Card(Ui.Column(10,
                 Ui.Columns("auto,*,auto", Ui.Dot(Ui.Token(label.Color), 10).Margin(0, 0, 8, 0), Ui.BodyStrong(label.Name),
-                    Ui.Caption($"{tasks.Count} {(tasks.Count == 1 ? "item" : "items")}")),
+                    Ui.Caption(L10n.Plural("Count_Item", tasks.Count))),
                 Parts.ProgressBar(progress.Fraction, Ui.Solid(Ui.Token(label.Color))),
-                Ui.Columns("*,auto", Ui.Caption($"{progress.Done} of {progress.Total} done"), Ui.Text(progress.Percent, 12, FontWeights.SemiBold)),
+                Ui.Columns("*,auto", Ui.Caption(L10n.Format("Project_DoneRatio", L10n.Number(progress.Done), L10n.Number(progress.Total))), Ui.Text(progress.Percent, 12, FontWeights.SemiBold)),
                 view)).Margin(0, 0, 12, 12);
             card.HorizontalAlignment = HorizontalAlignment.Stretch;
             card.VerticalAlignment = VerticalAlignment.Stretch;
             card.Id($"label-card-{label.Name}", label.Name);
             grid.Children.Add(card);
         }
-        return grid.Id("labels-page", "Project labels");
+        return grid.Id("labels-page", L10n.Get("Project_LabelsAccessible"));
     }
 }

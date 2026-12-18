@@ -15,26 +15,32 @@ public sealed class TaskPanel
     private readonly MainWindow shell;
     private readonly Grid root = new() { Padding = new Thickness(12, 12, 12, 0) };
     private readonly SelectorBar tabs = new();
-    private readonly SelectorBarItem detailsTab = new() { Text = "Details" };
-    private readonly SelectorBarItem historyTab = new() { Text = "History" };
+    private readonly SelectorBarItem detailsTab = new() { Text = L10n.Get("Panel_Details") };
+    private readonly SelectorBarItem historyTab = new() { Text = L10n.Get("Panel_History") };
     private readonly ScrollViewer detailsScroll = new() { HorizontalScrollMode = ScrollMode.Disabled };
     private readonly ScrollViewer historyScroll = new() { HorizontalScrollMode = ScrollMode.Disabled };
     private readonly TextBlock breadcrumb = Ui.Caption("");
-    private readonly FontIcon breadcrumbChevron = Ui.Icon("", 9, Ui.TextTertiary);
+    private readonly FontIcon breadcrumbChevron = Ui.Icon(L10n.Chevron(), 9, Ui.TextTertiary);
     private readonly TextBlock identifier = Ui.Text("", 12, FontWeights.SemiBold, null).Id("panel-id");
-    private readonly TextBlock notesHeading = Ui.BodyStrong("Notes");
+    private readonly TextBlock notesHeading = Ui.BodyStrong(L10n.Get("Panel_Notes"));
+    private readonly TextBlock linksHeading = Ui.BodyStrong(L10n.Get("Panel_Links"));
     private readonly List<FontIcon> propertyIcons = new();
-    private readonly List<TextBlock> propertyLabels = new();
-    private readonly TextBox title = new() { TextWrapping = TextWrapping.Wrap, FontSize = 17, FontWeight = FontWeights.SemiBold, PlaceholderText = "Title", AcceptsReturn = false };
+    private readonly List<(string Key, TextBlock Block)> propertyLabels = new();
+    private readonly TextBox title = new() { TextWrapping = TextWrapping.Wrap, FontSize = 17, FontWeight = FontWeights.SemiBold, PlaceholderText = L10n.Get("Panel_TitlePlaceholder"), AcceptsReturn = false };
     private readonly Button saveTitle;
     private readonly ComboBox status = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly ComboBox kind = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly ComboBox priority = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly ComboBox module = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
-    private readonly CalendarDatePicker due = new() { HorizontalAlignment = HorizontalAlignment.Stretch, PlaceholderText = "No due date" };
+    private readonly CalendarDatePicker due = new() { HorizontalAlignment = HorizontalAlignment.Stretch, PlaceholderText = L10n.Get("Panel_NoDueDate") };
     private readonly Button clearDue;
+    private readonly Button expandButton;
+    private readonly Button closeButton;
+    private readonly Button moreButton;
+    private readonly Button copyButton;
+    private readonly Button addLinkButton;
     private readonly FlowPanel labels = new() { Spacing = 4 };
-    private readonly StackPanel agent = new() { Orientation = Orientation.Horizontal, Spacing = 8 };
+    private readonly FlowPanel agent = new() { Spacing = 8 };
     private FrameworkElement? agentRow;
     private readonly Button saveNotes;
     private readonly MarkdownEditor notes;
@@ -59,8 +65,8 @@ public sealed class TaskPanel
     {
         this.shell = shell;
         Model.Reloaded += () => dataRevision++;
-        notes = new MarkdownEditor(shell) { Placeholder = "Add notes…" };
-        root.Id("task-panel", "Work item panel");
+        notes = new MarkdownEditor(shell) { Placeholder = L10n.Get("Panel_NotesPlaceholder") };
+        root.Id("task-panel", L10n.Get("Panel_AccessibleName"));
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
@@ -74,17 +80,17 @@ public sealed class TaskPanel
             showsHistory = tabs.SelectedItem == historyTab;
             ShowTab();
         };
-        var expand = Ui.IconButton("", "Open in a larger window (Ctrl+O)", () =>
+        expandButton = Ui.IconButton("", L10n.Get("Panel_ExpandTip"), () =>
         {
             if (Model.SelectedTask is { } task) Model.OpenInSheet(task);
         }, 12).Id("panel-expand");
-        var close = Ui.IconButton("", "Close (Esc)", () => Model.SelectedTaskId = null, 12).Id("panel-close");
-        var more = Ui.IconButton("", "More", () => { }, 12).Id("panel-more");
-        more.Click += (_, _) =>
+        closeButton = Ui.IconButton("", L10n.Get("Panel_CloseTip"), () => Model.SelectedTaskId = null, 12).Id("panel-close");
+        moreButton = Ui.IconButton("", L10n.Get("Common_More"), () => { }, 12).Id("panel-more");
+        moreButton.Click += (_, _) =>
         {
-            if (Model.SelectedTask is { } task) Parts.TaskMenu(shell, task).ShowAt(more);
+            if (Model.SelectedTask is { } task) Parts.TaskMenu(shell, task).ShowAt(moreButton);
         };
-        root.Children.Add(Ui.Columns("*,auto,auto,auto", tabs, expand, more, close));
+        root.Children.Add(Ui.Columns("*,auto,auto,auto", tabs, expandButton, moreButton, closeButton));
 
         saveTitle = SaveButton(SaveText).Id("panel-save-title");
         saveNotes = SaveButton(SaveText).Id("panel-save-notes");
@@ -101,7 +107,7 @@ public sealed class TaskPanel
         title.LostFocus += (_, _) => SaveText();
         notes.Changed += TextEdited;
         notes.FocusLost += SaveText;
-        notes.Element.Id("panel-notes", "Notes");
+        notes.Element.Id("panel-notes", L10n.Get("Panel_Notes"));
         pause.Tick += (_, _) =>
         {
             pause.Stop();
@@ -114,6 +120,7 @@ public sealed class TaskPanel
         priority.Id("panel-priority");
         module.Id("panel-module");
         due.Id("panel-due");
+        ApplyDueDateFormat();
         status.SelectionChanged += (_, _) =>
         {
             if (syncing || Model.SelectedTask is not { } task || status.SelectedItem is not ComboBoxItem { Tag: Lane lane } || lane.Id == task.LaneId) return;
@@ -140,8 +147,8 @@ public sealed class TaskPanel
             var day = due.Date is { } date ? Day.String(date.DateTime) : null;
             if (day != task.DueDate) Model.Save(task with { DueDate = day });
         };
-        clearDue = Ui.IconButton("", "No due date", () => due.Date = null, 10).Id("panel-clear-due");
-        var copy = Ui.IconButton("", "Copy ID", () =>
+        clearDue = Ui.IconButton("", L10n.Get("Panel_NoDueDate"), () => due.Date = null, 10).Id("panel-clear-due");
+        copyButton = Ui.IconButton("", L10n.Get("Parts_CopyId"), () =>
         {
             if (Model.SelectedTask is not { } task) return;
             var package = new DataPackage();
@@ -150,25 +157,25 @@ public sealed class TaskPanel
         }, 11).Id("panel-copy-id");
 
         var head = Ui.Column(6,
-            Ui.Columns("*,auto", Ui.Row(6, breadcrumb, breadcrumbChevron, identifier), copy),
+            Ui.Columns("*,auto", Ui.Row(6, breadcrumb, breadcrumbChevron, identifier), copyButton),
             Ui.Columns("*,auto", title, saveTitle));
         var properties = Ui.Column(6,
-            Property("Status", "", status),
-            Property("Type", "", kind),
-            Property("Priority", "", priority),
-            Property("Labels", "", labels),
-            Property("Due date", "", Ui.Columns("*,auto", due, clearDue)),
-            Property("Module", "", module),
-            agentRow = Property("Agent", "\uE945", agent));
+            Property("Parts_Status", "", status),
+            Property("Parts_Type", "", kind),
+            Property("Parts_Priority", "", priority),
+            Property("Parts_Labels", "", labels),
+            Property("Parts_DueDate", "", Ui.Columns("*,auto", due, clearDue)),
+            Property("Parts_Module", "", module),
+            agentRow = Property("Panel_Agent", "\uE945", agent));
         var notesGroup = Ui.Column(6,
             Ui.Columns("*,auto", notesHeading, saveNotes),
             notes.Element);
-        var addLink = Ui.IconButton("", "Add Link… (Ctrl+L)", () =>
+        addLinkButton = Ui.IconButton("", L10n.Get("Panel_AddLinkTip"), () =>
         {
             if (Model.SelectedTask is { } task) Model.TaskAddingLink = task;
         }, 11).Id("panel-add-link");
         var linksGroup = Ui.Column(6,
-            Ui.Columns("*,auto", Ui.BodyStrong("Links"), addLink),
+            Ui.Columns("*,auto", linksHeading, addLinkButton),
             links);
         var details = Ui.Column(10, Group(head), Group(properties), Group(notesGroup), Group(linksGroup), Group(dates));
         details.Padding = new Thickness(0, 10, 0, 16);
@@ -177,7 +184,7 @@ public sealed class TaskPanel
         Grid.SetRow(historyScroll, 1);
         root.Children.Add(detailsScroll);
         root.Children.Add(historyScroll);
-        historyScroll.Id("panel-history", "Work item history");
+        historyScroll.Id("panel-history", L10n.Get("Panel_HistoryAccessible"));
         ShowTab();
     }
 
@@ -191,7 +198,7 @@ public sealed class TaskPanel
             VerticalAlignment = VerticalAlignment.Top,
             Margin = new Thickness(6, 0, 0, 0),
             Style = (Style)Application.Current.Resources["AccentButtonStyle"],
-        }.Tip("Save");
+        }.Tip(L10n.Get("Common_Save"));
         button.Click += (_, _) => save();
         return button;
     }
@@ -206,13 +213,52 @@ public sealed class TaskPanel
         BorderThickness = new Thickness(1),
     };
 
-    private FrameworkElement Property(string name, string glyph, FrameworkElement control)
+    private FrameworkElement Property(string key, string glyph, FrameworkElement control)
     {
         var icon = Ui.Icon(glyph, 13, Ui.TextSecondary);
-        var label = Ui.Text(name, 13, null, Ui.TextSecondary);
+        var label = Ui.Text(L10n.Get(key), 13, null, Ui.TextSecondary);
+        label.Tip(L10n.Get(key));
         propertyIcons.Add(icon);
-        propertyLabels.Add(label);
-        return Ui.Columns("84,*", Ui.Row(6, icon, label), control);
+        propertyLabels.Add((key, label));
+        return Ui.Columns("118,*", Ui.Row(6, icon, label).Margin(0, 0, 8, 0), control);
+    }
+
+    public void ApplyLanguage()
+    {
+        detailsTab.Text = L10n.Get("Panel_Details");
+        historyTab.Text = L10n.Get("Panel_History");
+        breadcrumbChevron.Glyph = L10n.Chevron();
+        notesHeading.Text = L10n.Get("Panel_Notes");
+        linksHeading.Text = L10n.Get("Panel_Links");
+        title.PlaceholderText = L10n.Get("Panel_TitlePlaceholder");
+        notes.Placeholder = L10n.Get("Panel_NotesPlaceholder");
+        due.PlaceholderText = L10n.Get("Panel_NoDueDate");
+        ApplyDueDateFormat();
+        expandButton.Tip(L10n.Get("Panel_ExpandTip"));
+        closeButton.Tip(L10n.Get("Panel_CloseTip"));
+        moreButton.Tip(L10n.Get("Common_More"));
+        copyButton.Tip(L10n.Get("Parts_CopyId"));
+        clearDue.Tip(L10n.Get("Panel_NoDueDate"));
+        addLinkButton.Tip(L10n.Get("Panel_AddLinkTip"));
+        saveTitle.Tip(L10n.Get("Common_Save"));
+        saveNotes.Tip(L10n.Get("Common_Save"));
+        foreach (var (key, label) in propertyLabels)
+        {
+            var text = L10n.Get(key);
+            label.Text = text;
+            label.Tip(text);
+        }
+        PopulateStaticChoices();
+        dataRevision++;
+    }
+
+    private void ApplyDueDateFormat()
+    {
+        var lang = L10n.Culture.TwoLetterISOLanguageName;
+        due.Language = L10n.Culture.Name;
+        due.DateFormat = lang is "ar" or "es"
+            ? "{day.integer}/{month.integer}/{year.full}"
+            : "{month.integer}/{day.integer}/{year.full}";
     }
 
     private void ApplyTheme()
@@ -220,8 +266,9 @@ public sealed class TaskPanel
         PopulateStaticChoices();
         breadcrumbChevron.Foreground = Ui.TextTertiary;
         notesHeading.Foreground = Ui.TextPrimary;
+        linksHeading.Foreground = Ui.TextPrimary;
         foreach (var icon in propertyIcons) icon.Foreground = Ui.TextSecondary;
-        foreach (var label in propertyLabels) label.Foreground = Ui.TextSecondary;
+        foreach (var (_, label) in propertyLabels) label.Foreground = Ui.TextSecondary;
     }
 
     private void PopulateStaticChoices()
@@ -285,7 +332,7 @@ public sealed class TaskPanel
             }
             breadcrumb.Text = Model.ProjectOf(task)?.Name ?? "";
             breadcrumb.Foreground = Ui.TextSecondary;
-            identifier.Text = Model.Identifier(task);
+            identifier.Text = L10n.Ltr(Model.Identifier(task));
             identifier.Foreground = Ui.TextPrimary;
             if (isNew || (!TitleUnsaved() && title.FocusState == FocusState.Unfocused))
             {
@@ -310,7 +357,7 @@ public sealed class TaskPanel
             kind.SelectedItem = kind.Items.OfType<ComboBoxItem>().FirstOrDefault(item => (TaskKind)item.Tag == task.Kind);
             priority.SelectedItem = priority.Items.OfType<ComboBoxItem>().FirstOrDefault(item => (Priority)item.Tag == task.Priority);
             module.Items.Clear();
-            var none = new ComboBoxItem { Content = Ui.Text("None"), Tag = null };
+            var none = new ComboBoxItem { Content = Ui.Text(L10n.Get("Common_None")), Tag = null };
             module.Items.Add(none);
             module.SelectedItem = none;
             string? selectedModuleName = null;
@@ -324,7 +371,7 @@ public sealed class TaskPanel
                     selectedModuleName = value.Name;
                 }
             }
-            ToolTipService.SetToolTip(module, selectedModuleName ?? "No module");
+            ToolTipService.SetToolTip(module, selectedModuleName ?? L10n.Get("Panel_NoModule"));
             due.Date = Day.Date(task.DueDate) is { } date ? new DateTimeOffset(date) : null;
             clearDue.Visibility = task.DueDate is null ? Visibility.Collapsed : Visibility.Visible;
             RenderLabels(task);
@@ -348,11 +395,11 @@ public sealed class TaskPanel
         if (agentRow is not null) agentRow.Visibility = task.Agent.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         if (task.Agent.Length == 0) return;
         var state = task.AgentSession == AgentSession.None ? "" : $" · {task.AgentSession.Title()}";
-        agent.Children.Add(Ui.Text(task.Agent + state, 13, null, Ui.TextSecondary).Id("panel-agent"));
+        agent.Children.Add(Ui.Text(L10n.Ltr(task.Agent) + state, 13, null, Ui.TextSecondary).Id("panel-agent"));
         if (task.AgentSession.Holds())
         {
             // The task this row was drawn for, not whatever is selected by the time of the click.
-            agent.Children.Add(Ui.Button("Release", () => Model.ReleaseTask(task)).Tip($"Hand it back from {task.Agent} so another agent can claim it").Id("panel-release-agent"));
+            agent.Children.Add(Ui.Button(L10n.Get("Panel_Release"), () => Model.ReleaseTask(task)).Tip(L10n.Format("Panel_ReleaseTip", task.Agent)).Id("panel-release-agent"));
         }
     }
 
@@ -360,9 +407,9 @@ public sealed class TaskPanel
     {
         labels.Children.Clear();
         var taskLabels = Model.LabelsOf(task);
-        if (taskLabels.Count == 0) labels.Children.Add(Ui.Text("None", 13, null, Ui.TextTertiary));
+        if (taskLabels.Count == 0) labels.Children.Add(Ui.Text(L10n.Get("Common_None"), 13, null, Ui.TextTertiary));
         foreach (var label in taskLabels) labels.Children.Add(Parts.LabelChip(label));
-        var add = new Button { Content = Ui.Icon("", 10), Padding = new Thickness(6, 3, 6, 3) }.Tip("Add or remove labels").Id("panel-labels");
+        var add = new Button { Content = Ui.Icon("", 10), Padding = new Thickness(6, 3, 6, 3) }.Tip(L10n.Get("Panel_EditLabelsTip")).Id("panel-labels");
         var menu = Ui.Menu();
         foreach (var label in Model.LabelsFor(task.ProjectId))
         {
@@ -372,7 +419,7 @@ public sealed class TaskPanel
             }));
         }
         if (menu.Items.Count > 0) menu.Items.Add(Ui.Separator());
-        menu.Items.Add(Ui.Item("Manage Labels…", () => Model.ProjectBeingEdited = Model.ProjectOf(task), ""));
+        menu.Items.Add(Ui.Item(L10n.Get("Panel_ManageLabels"), () => Model.ProjectBeingEdited = Model.ProjectOf(task), ""));
         add.Flyout = menu;
         labels.Children.Add(add);
     }
@@ -383,7 +430,7 @@ public sealed class TaskPanel
         var items = Model.LinksFor(task.Id);
         if (items.Count == 0)
         {
-            links.Children.Add(Ui.Text("No links yet", 12, null, Ui.TextTertiary));
+            links.Children.Add(Ui.Text(L10n.Get("Panel_NoLinksYet"), 12, null, Ui.TextTertiary));
             return;
         }
         foreach (var link in items)
@@ -391,20 +438,20 @@ public sealed class TaskPanel
             var outgoing = link.SourceItem == task.Id;
             var badge = (link.Kind, outgoing) switch
             {
-                (LinkKind.Blocks, true) => "Blocks",
-                (LinkKind.Blocks, false) => "Blocked by",
-                (LinkKind.Relates, _) => "Relates to",
-                _ => "Evidence",
+                (LinkKind.Blocks, true) => L10n.Get("Panel_LinkBlocks"),
+                (LinkKind.Blocks, false) => L10n.Get("Panel_LinkBlockedBy"),
+                (LinkKind.Relates, _) => L10n.Get("Panel_LinkRelatesTo"),
+                _ => L10n.Get("Panel_LinkEvidence"),
             };
             var otherId = outgoing ? link.TargetItem : link.SourceItem;
             var targetTask = link.Kind == LinkKind.Evidence || string.IsNullOrEmpty(otherId)
                 ? null
                 : Model.FindTaskById(otherId);
             var labelText = link.Kind == LinkKind.Evidence
-                ? link.TargetRef ?? ""
+                ? L10n.Ltr(link.TargetRef ?? "")
                 : targetTask is not null
-                    ? $"{Model.Identifier(targetTask)} · {targetTask.Title}"
-                    : otherId ?? "";
+                    ? $"{L10n.Ltr(Model.Identifier(targetTask))} · {targetTask.Title}"
+                    : L10n.Ltr(otherId ?? "");
             var targetRef = link.TargetRef;
 
             var openBtn = new Button
@@ -429,7 +476,7 @@ public sealed class TaskPanel
                 }
             };
             var linkId = link.Id;
-            var remove = Ui.IconButton("", "Remove link", () => Model.DeleteItemLink(linkId), 10);
+            var remove = Ui.IconButton("", L10n.Get("Panel_RemoveLinkTip"), () => Model.DeleteItemLink(linkId), 10);
             links.Children.Add(Ui.Columns("*,auto", openBtn, remove));
         }
     }
@@ -438,10 +485,10 @@ public sealed class TaskPanel
     {
         dates.Children.Clear();
         void Line(string name, long millis) =>
-            dates.Children.Add(Ui.Columns("96,*", Ui.Caption(name), Ui.Text(Day.Timestamp(millis), 12, null, Ui.TextSecondary)));
-        Line("Created", task.CreatedAt);
-        if (history.Count > 0 && history[^1].At > task.CreatedAt) Line("Updated", history.Max(change => change.At));
-        if (task.CompletedAt is { } completed) Line("Completed", completed);
+            dates.Children.Add(Ui.Columns("104,*", Ui.Caption(name), Ui.Text(Day.Timestamp(millis), 12, null, Ui.TextSecondary)));
+        Line(L10n.Get("Panel_Created"), task.CreatedAt);
+        if (history.Count > 0 && history[^1].At > task.CreatedAt) Line(L10n.Get("Panel_Updated"), history.Max(change => change.At));
+        if (task.CompletedAt is { } completed) Line(L10n.Get("Panel_Completed"), completed);
     }
 
     private void RenderHistory(TaskItem task) => RenderHistory(Model.History(task));
@@ -450,24 +497,24 @@ public sealed class TaskPanel
     {
         if (changes.Count == 0)
         {
-            historyScroll.Content = Ui.Unavailable("", "No Changes Yet", "Edits to this work item show here.").Margin(0, 60, 0, 0);
+            historyScroll.Content = Ui.Unavailable("", L10n.Get("Panel_NoChangesTitle"), L10n.Get("Panel_NoChangesMessage")).Margin(0, 60, 0, 0);
             return;
         }
         var column = Ui.Column(8);
         column.Padding = new Thickness(0, 10, 0, 16);
         foreach (var change in changes.OrderByDescending(change => change.At))
         {
-            var heading = change.Field == "created" ? "Created" : char.ToUpperInvariant(change.Field[0]) + change.Field[1..];
-            var actor = string.IsNullOrWhiteSpace(change.Actor) ? "" : $"{change.Actor} · ";
+            var heading = Names.HistoryTitle(change.Field);
+            var actor = string.IsNullOrWhiteSpace(change.Actor) ? "" : $"{L10n.Ltr(change.Actor)} · ";
             var body = Ui.Column(4, Ui.Columns("*,auto", Ui.Text(heading, 13, FontWeights.SemiBold), Ui.Caption($"{actor}{Day.Relative(change.At)}").Tip(Day.Timestamp(change.At))));
             if (change.Field == "created")
             {
-                body.Children.Add(Ui.Caption($"In {change.NewValue}"));
+                body.Children.Add(Ui.Caption(L10n.Format("Panel_CreatedIn", change.NewValue)));
             }
             else if (change.Field is not ("archived" or "restored"))
             {
                 body.Children.Add(Value(change.OldValue, change.Field, isOld: true));
-                body.Children.Add(Ui.Row(6, Ui.Icon("", 11, Ui.TextTertiary), Value(change.NewValue, change.Field, isOld: false)));
+                body.Children.Add(Ui.Row(6, Ui.Icon(L10n.Arrow(forward: true), 11, Ui.TextTertiary), Value(change.NewValue, change.Field, isOld: false)));
             }
             column.Children.Add(Group(Ui.Columns("auto,*", Ui.Icon(Names.HistoryGlyph(change.Field), 14, Ui.TextSecondary).Margin(0, 2, 10, 0).Align(vertical: VerticalAlignment.Top), body)));
         }
@@ -476,7 +523,8 @@ public sealed class TaskPanel
 
     private static TextBlock Value(string text, string field, bool isOld)
     {
-        var block = Ui.Text(text.Length == 0 ? "None" : text, 13, null, isOld ? Ui.TextTertiary : Ui.TextPrimary, wrap: true);
+        var display = Names.HistoryValue(field, text);
+        var block = Ui.Text(display.Length == 0 ? L10n.Get("Common_None") : display, 13, null, isOld ? Ui.TextTertiary : Ui.TextPrimary, wrap: true);
         block.MaxLines = field == "notes" ? 4 : 2;
         if (isOld) block.TextDecorations = Windows.UI.Text.TextDecorations.Strikethrough;
         return block;

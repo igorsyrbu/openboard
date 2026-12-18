@@ -121,7 +121,7 @@ public sealed class SidebarView
         var folded = shell.Settings.String(SettingKey.FoldedSidebarSections);
         var showPlanning = shell.Settings.Bool(SettingKey.SidebarShowsPlanning);
         var parts = new System.Text.StringBuilder(256);
-        parts.Append(dark).Append('|').Append(Ui.AccentColor).Append('|').Append(Model.Destination).Append('|').Append(Model.ProjectTab)
+        parts.Append(dark).Append('|').Append(Ui.AccentColor).Append('|').Append(L10n.CurrentTag).Append('|').Append(Model.Destination).Append('|').Append(Model.ProjectTab)
             .Append('|').Append(currentId).Append('|').Append(Pager.AnchorId).Append('|').Append(Pager.NeighborId).Append('|').Append(Pager.Direction)
             .Append('|').Append(Model.RenamingProjectId)
             .Append('|').Append(folded).Append('|').Append(showPlanning)
@@ -150,7 +150,7 @@ public sealed class SidebarView
     private void RenderHome()
     {
         homeArea.Children.Clear();
-        homeArea.Children.Add(NavItem("", "Home", Model.Destination.IsHome, () => Model.Destination = Destination.Home, "sidebar-home"));
+        homeArea.Children.Add(NavItem("", L10n.Get("Cmd_Home"), Model.Destination.IsHome, () => Model.Destination = Destination.Home, "sidebar-home"));
     }
 
     private FrameworkElement NavItem(string glyph, string title, bool selected, Action click, string id, UIElement? trailing = null,
@@ -205,8 +205,8 @@ public sealed class SidebarView
         var project = id is null ? null : Model.ProjectWithId(id);
         if (project is null)
         {
-            return Ui.Unavailable("", "No Projects", "Projects show here one at a time.",
-                Ui.Button("New Project", Model.BeginNewProject, accent: true).Id("sidebar-new-project"));
+            return Ui.Unavailable("", L10n.Get("Sidebar_NoProjectsTitle"), L10n.Get("Sidebar_NoProjectsMessage"),
+                Ui.Button(L10n.Get("Home_NewProject"), Model.BeginNewProject, accent: true).Id("sidebar-new-project"));
         }
         var column = new StackPanel { Margin = new Thickness(8, 0, 8, 12) };
         column.Children.Add(Header(project));
@@ -222,14 +222,14 @@ public sealed class SidebarView
         var pinned = Model.PinnedItems(project.Id);
         if (pinned.Count > 0)
         {
-            column.Children.Add(Section("pinned", "Pinned", pinned.Select(item => PinnedRow(project, item)).ToList()));
+            column.Children.Add(Section("pinned", L10n.Get("Sidebar_Pinned"), pinned.Select(item => PinnedRow(project, item)).ToList()));
         }
         if (shell.Settings.Bool(SettingKey.SidebarShowsPlanning))
         {
             var modules = Model.ModulesFor(project.Id);
             if (modules.Count > 0)
             {
-                column.Children.Add(Section("modules", "Modules", modules.Select(module =>
+                column.Children.Add(Section("modules", L10n.Get("Sidebar_Modules"), modules.Select(module =>
                 {
                     var selected = isCurrent && Model.ProjectTab == ProjectTab.WorkItems && Model.ModuleFilter == module.Id;
                     var row = NavItem("", module.Name, selected, () =>
@@ -244,7 +244,7 @@ public sealed class SidebarView
             var labels = Model.LabelsFor(project.Id);
             if (labels.Count > 0)
             {
-                column.Children.Add(Section("labels", "Labels", labels.Select(label =>
+                column.Children.Add(Section("labels", L10n.Get("Sidebar_Labels"), labels.Select(label =>
                 {
                     var selected = isCurrent && Model.ProjectTab == ProjectTab.WorkItems && Model.LabelFilter.Count == 1 && Model.LabelFilter.Contains(label.Id);
                     return NavItem("", label.Name, selected, () =>
@@ -270,7 +270,7 @@ public sealed class SidebarView
             Padding = new Thickness(0),
             Background = Ui.Transparent,
             BorderBrush = Ui.Transparent,
-        }.Tip("Change icon").Id("sidebar-project-icon");
+        }.Tip(L10n.Get("Cmd_ChangeIcon").TrimEnd('…')).Id("sidebar-project-icon");
         icon.Click += (_, _) => Model.ChangeIcon(project);
         iconAnchors[project.Id] = icon;
 
@@ -306,7 +306,7 @@ public sealed class SidebarView
             title.DoubleTapped += (_, _) => Model.BeginRename(project);
             name = title;
         }
-        var more = Ui.IconButton("", "Project menu", () => { }, 14).Id("sidebar-project-menu");
+        var more = Ui.IconButton("", L10n.Get("Sidebar_ProjectOptionsTip"), () => { }, 14).Id("sidebar-project-menu");
         more.Flyout = Parts.ProjectMenu(shell, project);
         var header = Ui.Columns("auto,*,auto", icon, name.Margin(6, 0, 4, 0), more);
         header.Margin = new Thickness(4, 8, 0, 8);
@@ -334,11 +334,11 @@ public sealed class SidebarView
             row = NavItem("", task.Title, selected, () => Model.Open(task), $"sidebar-pin-{Model.Identifier(task)}",
                 icon: Parts.KindIcon(task.Kind, 14).Width(16));
             row.ContextFlyout = Ui.Menu(
-                Ui.Item("Open", () => Model.Open(task), ""),
-                Ui.Item("Unpin from Sidebar", () => Model.Unpin(PinKind.Task, task.Id), ""),
+                Ui.Item(L10n.Get("Common_OpenEllipsis").TrimEnd('…'), () => Model.Open(task), ""),
+                Ui.Item(L10n.Get("Parts_UnpinFromSidebar"), () => Model.Unpin(PinKind.Task, task.Id), ""),
                 Ui.Separator(),
-                Ui.Item("Move Up", () => Model.MovePin(item.Pin.Id, Index(project, item) - 1), ""),
-                Ui.Item("Move Down", () => Model.MovePin(item.Pin.Id, Index(project, item) + 1), ""));
+                Ui.Item(L10n.Get("Dialog_MoveUp"), () => Model.MovePin(item.Pin.Id, Index(project, item) - 1), ""),
+                Ui.Item(L10n.Get("Dialog_MoveDown"), () => Model.MovePin(item.Pin.Id, Index(project, item) + 1), ""));
         }
         else
         {
@@ -349,15 +349,15 @@ public sealed class SidebarView
                 Model.ShowWorkItems(module: module);
             }, $"sidebar-pin-module-{module.Name}");
             row.ContextFlyout = Ui.Menu(
-                Ui.Item("View on Board", () =>
+                Ui.Item(L10n.Get("Project_ViewOnBoard"), () =>
                 {
                     Model.Destination = Destination.Project(project.Id);
                     Model.ShowWorkItems(module: module);
                 }, ""),
-                Ui.Item("Unpin from Sidebar", () => Model.Unpin(PinKind.Module, module.Id), ""),
+                Ui.Item(L10n.Get("Parts_UnpinFromSidebar"), () => Model.Unpin(PinKind.Module, module.Id), ""),
                 Ui.Separator(),
-                Ui.Item("Move Up", () => Model.MovePin(item.Pin.Id, Index(project, item) - 1), ""),
-                Ui.Item("Move Down", () => Model.MovePin(item.Pin.Id, Index(project, item) + 1), ""));
+                Ui.Item(L10n.Get("Dialog_MoveUp"), () => Model.MovePin(item.Pin.Id, Index(project, item) - 1), ""),
+                Ui.Item(L10n.Get("Dialog_MoveDown"), () => Model.MovePin(item.Pin.Id, Index(project, item) + 1), ""));
         }
         row.CanDrag = true;
         row.AllowDrop = true;
@@ -382,7 +382,7 @@ public sealed class SidebarView
     {
         var folded = shell.Settings.String(SettingKey.FoldedSidebarSections).Split(',', StringSplitOptions.RemoveEmptyEntries).ToHashSet();
         var isFolded = folded.Contains(key);
-        var chevron = Ui.Icon(isFolded ? "" : "", 10, tertiaryInk);
+        var chevron = Ui.Icon(isFolded ? L10n.Chevron() : "", 10, tertiaryInk);
         var header = new Border
         {
             Child = Ui.Columns("*,auto", Ui.Caption(title, secondaryInk), chevron).Margin(12, 0, 12, 0),
@@ -412,7 +412,7 @@ public sealed class SidebarView
         spaceBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         spaceBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         spaceBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        listButton = Ui.IconButton("", "All projects (Ctrl+P)", Model.ShowProjectList, 15).Id("spacebar-list");
+        listButton = Ui.IconButton("", L10n.Get("Sidebar_AllProjectsTip"), Model.ShowProjectList, 15).Id("spacebar-list");
         listButton.Foreground = secondaryInk;
         listButton.Margin = new Thickness(6, 0, 0, 0);
         listButton.VerticalAlignment = VerticalAlignment.Center;
@@ -468,7 +468,7 @@ public sealed class SidebarView
         };
         Grid.SetColumn(scroller, 1);
         spaceBar.Children.Add(scroller);
-        var add = Ui.IconButton("", "New project (Ctrl+Shift+N)", Model.BeginNewProject, 15).Id("spacebar-new-project");
+        var add = Ui.IconButton("", L10n.Get("Sidebar_NewProjectTip"), Model.BeginNewProject, 15).Id("spacebar-new-project");
         add.Foreground = secondaryInk;
         add.Margin = new Thickness(0, 0, 6, 0);
         add.VerticalAlignment = VerticalAlignment.Center;

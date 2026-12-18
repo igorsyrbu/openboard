@@ -20,7 +20,7 @@ public sealed class Presenter
     {
         this.shell = shell;
         errorBar.Id("error-bar");
-        errorBar.Title = "Something went wrong";
+        errorBar.Title = L10n.Get("Common_ErrorTitle");
         errorBar.HorizontalAlignment = HorizontalAlignment.Center;
         errorBar.VerticalAlignment = VerticalAlignment.Top;
         errorBar.Margin = new Thickness(0, 56, 0, 0);
@@ -127,10 +127,16 @@ public sealed class Presenter
         }
     }
 
+    public void ApplyLanguage()
+    {
+        errorBar.Title = L10n.Get("Common_ErrorTitle");
+    }
+
     public void Prepare(ContentDialog dialog)
     {
         dialog.XamlRoot = shell.Root.XamlRoot;
         dialog.RequestedTheme = shell.Root.ActualTheme;
+        dialog.FlowDirection = shell.Root.FlowDirection;
         dialog.Style ??= (Style)Application.Current.Resources["DefaultContentDialogStyle"];
     }
 
@@ -231,7 +237,7 @@ public sealed class Presenter
         {
             Title = title,
             Content = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true },
-            CloseButtonText = "OK",
+            CloseButtonText = L10n.Get("Common_OK"),
             DefaultButton = ContentDialogButton.Close,
         };
         await ShowDialog(dialog);

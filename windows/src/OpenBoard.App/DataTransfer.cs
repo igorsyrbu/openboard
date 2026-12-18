@@ -68,15 +68,15 @@ public static class DataTransfer
         shell.Activate();
         var question = new ContentDialog
         {
-            Title = $"Import “{Path.GetFileName(path)}”?",
+            Title = L10n.Format("Transfer_ImportQuestionTitle", L10n.Ltr(Path.GetFileName(path))),
             Content = new TextBlock
             {
-                Text = "Merge adds the file’s projects and tasks and updates the ones you already have. Replace All deletes your current data first.",
+                Text = L10n.Get("Transfer_ImportQuestionBody"),
                 TextWrapping = TextWrapping.Wrap,
             },
-            PrimaryButtonText = "Merge",
-            SecondaryButtonText = "Replace All",
-            CloseButtonText = "Cancel",
+            PrimaryButtonText = L10n.Get("Transfer_Merge"),
+            SecondaryButtonText = L10n.Get("Transfer_ReplaceAll"),
+            CloseButtonText = L10n.Get("Common_Cancel"),
             DefaultButton = ContentDialogButton.Primary,
         }.Id("import-question");
         var answer = await shell.ShowDialog(question);
@@ -89,9 +89,9 @@ public static class DataTransfer
         if (mode is not { } chosen || shell.Model.ImportJson(json, chosen) is not { } summary) return;
         await shell.ShowDialog(new ContentDialog
         {
-            Title = "Import Complete",
-            Content = $"Imported {Day.Counted(summary.Projects, "project")} and {Day.Counted(summary.Tasks, "task")}.",
-            CloseButtonText = "OK",
+            Title = L10n.Get("Transfer_ImportCompleteTitle"),
+            Content = L10n.Format("Transfer_ImportCompleteBody", Day.Counted(summary.Projects, "project"), Day.Counted(summary.Tasks, "task")),
+            CloseButtonText = L10n.Get("Common_OK"),
             DefaultButton = ContentDialogButton.Close,
         }.Id("import-complete"));
     }

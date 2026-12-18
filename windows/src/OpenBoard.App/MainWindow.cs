@@ -31,6 +31,8 @@ public sealed class MainWindow : Window
 
     private readonly MenuBar menuBar = new();
     private readonly Grid titleBar = new() { Height = 48 };
+    private readonly ColumnDefinition titleBarStartInset = new() { Width = new GridLength(0) };
+    private readonly ColumnDefinition titleBarEndInset = new() { Width = new GridLength(140) };
     // SemiBold, so the wordmark doesn't read as another menu and still matches the rest of the Windows UI. Same weight in both themes.
     private readonly TextBlock titleBarName = Ui.Text("OpenBoard", 14, FontWeights.SemiBold).Margin(0, 0, 12, 0);
     private readonly Grid body = new();
@@ -113,6 +115,7 @@ public sealed class MainWindow : Window
 
         BuildLayout();
         ApplyAppearance();
+        ApplyLanguage();
         Content = Root;
 
         model.PropertyChanged += OnModelChanged;
@@ -171,18 +174,20 @@ public sealed class MainWindow : Window
         menuBar.VerticalAlignment = VerticalAlignment.Center;
         menuBar.Id("menu-bar");
         var search = palette.TitleBarButton();
+        titleBar.ColumnDefinitions.Add(titleBarStartInset);
         titleBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         titleBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         titleBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         titleBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        titleBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(140) });
+        titleBar.ColumnDefinitions.Add(titleBarEndInset);
         titleBar.Background = Ui.Solid(Colors.Transparent);
+        Grid.SetColumn(icon, 1);
         titleBar.Children.Add(icon);
-        Grid.SetColumn(titleBarName, 1);
+        Grid.SetColumn(titleBarName, 2);
         titleBar.Children.Add(titleBarName);
-        Grid.SetColumn(menuBar, 2);
+        Grid.SetColumn(menuBar, 3);
         titleBar.Children.Add(menuBar);
-        Grid.SetColumn(search, 3);
+        Grid.SetColumn(search, 4);
         search.HorizontalAlignment = HorizontalAlignment.Stretch;
         titleBar.Children.Add(search);
         Root.Children.Add(titleBar);
@@ -398,8 +403,21 @@ public sealed class MainWindow : Window
 
     private double SidebarWidth => Math.Clamp(Settings.Double(SettingKey.SidebarWidth), OpenBoard.Core.Sidebar.MinWidth, OpenBoard.Core.Sidebar.MaxWidth);
 
+    private void UpdateTitleBarInsets()
+    {
+        var scale = Content?.XamlRoot?.RasterizationScale ?? 1.0;
+        if (scale <= 0) scale = 1.0;
+        var left = AppWindow.TitleBar.LeftInset / scale;
+        var right = AppWindow.TitleBar.RightInset / scale;
+        if (left <= 0 && right <= 0) right = 140;
+        var rtl = Root.FlowDirection == FlowDirection.RightToLeft;
+        titleBarStartInset.Width = new GridLength(rtl ? right : left);
+        titleBarEndInset.Width = new GridLength(rtl ? left : right);
+    }
+
     private void UpdateTitleBarRegions()
     {
+        UpdateTitleBarInsets();
         if (Content?.XamlRoot is not { } xamlRoot) return;
         var scale = xamlRoot.RasterizationScale;
         RectInt32 Rect(FrameworkElement element)
@@ -470,7 +488,8 @@ public sealed class MainWindow : Window
             "|", Model.IsSidebarVisible,
             "|", Settings.Choice(SettingKey.DoneDisplay, DoneDisplay.Expanded),
             "|", Ui.IsDark,
-            "|", Ui.OverlayTint);
+            "|", Ui.OverlayTint,
+            "|", L10n.CurrentTag);
         if (sig == menuSignature) return;
         menuSignature = sig;
         Commands.Fill(menuBar, this);
@@ -511,7 +530,7 @@ public sealed class MainWindow : Window
         if (projectId != shownProjectId)
         {
             shownProjectId = projectId;
-            Motion.Nudge(pageHost, x: Sidebar.Pager.Direction * 8);
+            Motion.Nudge(pageHost, x: Sidebar.Pager.Direction * (L10n.IsRtl ? -8 : 8));
         }
         SyncInspector();
         presenter.Sync();
@@ -679,6 +698,13 @@ public sealed class MainWindow : Window
             ApplyAppearance();
             return;
         }
+        if (key == SettingKey.AppLanguage)
+        {
+            L10n.ApplySetting(Settings.String(SettingKey.AppLanguage));
+            ApplyLanguage();
+            RenderNow();
+            return;
+        }
         if (key == SettingKey.Accent)
         {
             Accent.Apply(Application.Current.Resources, Settings);
@@ -703,6 +729,18 @@ public sealed class MainWindow : Window
             _ => ElementTheme.Default,
         };
         if (settingsWindow?.Content is FrameworkElement settingsRoot) settingsRoot.RequestedTheme = Root.RequestedTheme;
+    }
+
+    private void ApplyLanguage()
+    {
+        var flow = L10n.IsRtl ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
+        Root.FlowDirection = flow;
+        titleBarName.Text = L10n.Get("Common_AppName");
+        palette.ApplyLanguage();
+        taskPanel.ApplyLanguage();
+        presenter.ApplyLanguage();
+        settingsWindow?.ApplyLanguage();
+        DispatcherQueue.TryEnqueue(UpdateTitleBarRegions);
     }
 
     private void RebuildForTheme()
@@ -766,18 +804,16 @@ public sealed class MainWindow : Window
         settingsWindow?.Reveal(tab, settingId);
     }
 
-    public void ShowAbout() => _ = presenter.Alert("About OpenBoard",
-        $"Version {typeof(MainWindow).Assembly.GetName().Version?.ToString(3)}\n\nA local project manager. Your data stays in\n{Model.StorePath}");
+    public void ShowAbout() => _ = presenter.Alert(L10n.Get("Help_AboutTitle"),
+        L10n.Format("Help_AboutBody", typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "", L10n.Ltr(Model.StorePath)));
 
-    public void ShowAgentGuide() => _ = presenter.Alert("Agents and the openboard command",
-        "OpenBoard ships an openboard command next to the app. Agents read and change work items with it, or with its MCP server:\n\n" +
-        "claude mcp add openboard -- openboard mcp\n\nTurn on Settings › General › “Add openboard to PATH” to use it from any terminal. " +
-        "Every change shows in the app within a second, and each edit is kept in the work item's History.");
+    public void ShowAgentGuide() => _ = presenter.Alert(L10n.Get("Help_AgentsTitle"),
+        L10n.Format("Help_AgentsBody", L10n.Ltr("claude mcp add openboard -- openboard mcp")));
 
     public void ShowShortcuts()
     {
         var body = Ui.Column(12);
-        foreach (var (heading, items) in Commands.Menus(this))
+        foreach (var (_, heading, items) in Commands.Menus(this))
         {
             var rows = new List<(string Label, string Keys)>();
             var addedGoTo = false;
@@ -788,7 +824,7 @@ public sealed class MainWindow : Window
                     if (!addedGoTo)
                     {
                         addedGoTo = true;
-                        rows.Add(("Go to Project 1–9", "Alt+1 – Alt+9"));
+                        rows.Add((L10n.Get("Cmd_GoToProjectRange"), "Alt+1 – Alt+9"));
                     }
                     continue;
                 }
@@ -806,6 +842,7 @@ public sealed class MainWindow : Window
                     BorderThickness = new Thickness(1),
                     CornerRadius = new CornerRadius(4),
                     Padding = new Thickness(6, 2, 6, 2),
+                    FlowDirection = FlowDirection.LeftToRight,
                     Child = Ui.Text(keys, 12, null, Ui.TextSecondary),
                 };
                 group.Children.Add(Ui.Columns("*,auto", Ui.Text(label, 13), badge));
@@ -815,9 +852,9 @@ public sealed class MainWindow : Window
 
         var dialog = new ContentDialog
         {
-            Title = "Keyboard Shortcuts",
+            Title = L10n.Get("Help_ShortcutsTitle"),
             Content = new ScrollViewer { Content = body, MaxHeight = 460, Padding = new Thickness(0, 0, 12, 0) },
-            CloseButtonText = "Done",
+            CloseButtonText = L10n.Get("Common_Done"),
             DefaultButton = ContentDialogButton.Close,
         }.Id("shortcuts-dialog");
         _ = ShowDialog(dialog);
@@ -916,7 +953,9 @@ public sealed class ResizeGrip : Grid
         PointerMoved += (_, e) =>
         {
             if (!dragging) return;
-            Resized?.Invoke(startWidth + e.GetCurrentPoint(null).Position.X - startX);
+            var delta = e.GetCurrentPoint(null).Position.X - startX;
+            if (FlowDirection == FlowDirection.RightToLeft) delta = -delta;
+            Resized?.Invoke(startWidth + delta);
         };
         PointerReleased += (_, e) =>
         {
