@@ -8,7 +8,7 @@ use crate::error::CoreError;
 use crate::feed::{self, Target};
 use crate::model::{
     AgentSession, Cycle, DEFAULT_PROJECT_ICON, ItemLink, Lane, LinkKind, Module, OutsideLink, PROJECT_COLORS, Pin,
-    PinKind, Project, TaskChange, TaskItem, TaskLabel, TaskStatus, suggested_key,
+    PinKind, Project, TaskChange, TaskItem, TaskLabel, TaskStatus, TimeEntry, suggested_key,
 };
 
 pub(crate) type Migration = fn(&Connection) -> Result<(), CoreError>;
@@ -37,6 +37,7 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
     ensure_task_agent,
     ensure_added_columns,
     ensure_module_archive_and_task_agent,
+    add_task_time_entries,
 ];
 
 pub(crate) const DEFAULT_LANES: [(&str, TaskStatus); 4] = [
@@ -290,6 +291,21 @@ fn add_project_repository(conn: &Connection) -> Result<(), CoreError> {
 fn add_task_commit_metadata(conn: &Connection) -> Result<(), CoreError> {
     add_column(conn, "task", "commit_id", "TEXT")?;
     add_column(conn, "task", "commit_date", "TEXT")
+}
+
+fn add_task_time_entries(conn: &Connection) -> Result<(), CoreError> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS task_time_entry (
+            id         TEXT PRIMARY KEY,
+            task_id    TEXT NOT NULL REFERENCES task(id) ON DELETE CASCADE,
+            started_at INTEGER NOT NULL,
+            ended_at   INTEGER,
+            seconds    INTEGER NOT NULL DEFAULT 0,
+            note       TEXT NOT NULL DEFAULT ''
+        );
+        CREATE INDEX IF NOT EXISTS idx_time_entry_task ON task_time_entry(task_id, started_at DESC);",
+    )?;
+    Ok(())
 }
 
 fn add_task_archive(conn: &Connection) -> Result<(), CoreError> {
@@ -664,7 +680,7 @@ pub(crate) fn ensure_item_links(conn: &Connection) -> Result<(), CoreError> {
 
 /// Agent columns once more, for stores that reached this schema without them. A store can already
 /// have `agent_claim` from an older layout and still be missing `agent` and `agent_session`.
-fn ensure_task_agent(conn: &Connection) -> Result<(), CoreError> {
+pub(crate) fn ensure_task_agent(conn: &Connection) -> Result<(), CoreError> {
     add_task_agent(conn)?;
     add_task_agent_claim(conn)
 }
@@ -854,6 +870,36 @@ pub(crate) fn extend_change(conn: &Connection, seq: i64, new_value: &str, at: i6
 
 pub(crate) fn delete_change(conn: &Connection, seq: i64) -> Result<(), CoreError> {
     conn.prepare_cached("DELETE FROM task_change WHERE seq = ?1")?.execute([seq])?;
+    Ok(())
+}
+
+/// Every logged time entry, oldest first, for export.
+pub(crate) fn all_time_entries(conn: &Connection) -> Result<Vec<TimeEntry>, CoreError> {
+    let mut statement = conn.prepare_cached(
+        "SELECT id, task_id, started_at, ended_at, seconds, note FROM task_time_entry ORDER BY started_at ASC, id ASC",
+    )?;
+    let rows = statement.query_map([], |row| {
+        Ok(TimeEntry {
+            id: row.get(0)?,
+            task_id: row.get(1)?,
+            started_at: row.get(2)?,
+            ended_at: row.get(3)?,
+            seconds: row.get(4)?,
+            note: row.get(5)?,
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+pub(crate) fn upsert_time_entry(conn: &Connection, entry: &TimeEntry) -> Result<(), CoreError> {
+    conn.prepare_cached(
+        "INSERT INTO task_time_entry (id, task_id, started_at, ended_at, seconds, note)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT (id) DO UPDATE SET
+             task_id = excluded.task_id, started_at = excluded.started_at, ended_at = excluded.ended_at,
+             seconds = excluded.seconds, note = excluded.note",
+    )?
+    .execute(params![entry.id, entry.task_id, entry.started_at, entry.ended_at, entry.seconds, entry.note])?;
     Ok(())
 }
 
