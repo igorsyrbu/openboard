@@ -194,7 +194,7 @@ public static class Json
     public static string Write<T>(T value) => JsonSerializer.Serialize(value, Options);
 
     public static T Read<T>(string json) => JsonSerializer.Deserialize<T>(json, Options)
-        ?? throw new CoreException(CoreErrorKind.Storage, "The store answered with nothing.");
+        ?? throw new CoreException(CoreErrorKind.Storage, L10n.Get("Common_EmptyStoreAnswer"));
 
     public static bool Same<T>(T a, T b) => Write(a) == Write(b);
 

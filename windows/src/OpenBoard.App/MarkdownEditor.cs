@@ -409,7 +409,13 @@ public sealed class MarkdownEditor
 
     private FrameworkElement LineView(MdResult result, MdLine line)
     {
-        var block = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = BodySize, Foreground = line.IsQuote ? Ui.TextSecondary : Ui.TextPrimary };
+        var block = new TextBlock
+        {
+            TextWrapping = TextWrapping.Wrap,
+            TextReadingOrder = TextReadingOrder.DetectFromContent,
+            FontSize = BodySize,
+            Foreground = line.IsQuote ? Ui.TextSecondary : Ui.TextPrimary,
+        };
         if (line.HeadingLevel > 0)
         {
             block.FontSize = MarkdownStyler.HeadingSizes[line.HeadingLevel - 1];
@@ -417,6 +423,9 @@ public sealed class MarkdownEditor
             block.Margin = new Thickness(0, line.Start == 0 ? 0 : 6, 0, 2);
         }
         var from = line.Start + (line.Symbol != MdSymbol.None ? line.SymbolLength : line.IsNumbered ? line.HangLength : 0);
+        var contentSlice = from < line.Start + line.Length ? text.AsSpan(from, line.Start + line.Length - from) : ReadOnlySpan<char>.Empty;
+        var detectedRtl = L10n.DetectRtlContent(contentSlice);
+        var lineFlow = detectedRtl is { } rtl ? (rtl ? FlowDirection.RightToLeft : FlowDirection.LeftToRight) : (L10n.IsRtl ? FlowDirection.RightToLeft : FlowDirection.LeftToRight);
         AddRuns(block.Inlines, result, from, line.Start + line.Length);
         if (line.Length == 0) block.Text = " ";
         if (line.Symbol == MdSymbol.Checked) block.Foreground = Ui.TextSecondary;
@@ -458,11 +467,13 @@ public sealed class MarkdownEditor
             };
             content = Ui.Columns("auto,*", check, block);
         }
+        content.FlowDirection = lineFlow;
         if (line.IsQuote)
         {
             return new Border
             {
                 Child = content,
+                FlowDirection = lineFlow,
                 BorderBrush = Ui.ControlStrong,
                 BorderThickness = new Thickness(3, 0, 0, 0),
                 Padding = new Thickness(10, 2, 0, 2),
@@ -579,7 +590,7 @@ public sealed class MarkdownEditor
 
     private FrameworkElement CodePanel(MdResult result, List<MdLine> lines, string language, string code)
     {
-        var body = new StackPanel();
+        var body = new StackPanel { FlowDirection = FlowDirection.LeftToRight };
         foreach (var line in lines)
         {
             var block = new TextBlock { FontFamily = Ui.Mono, FontSize = 13, Foreground = Ui.TextPrimary, TextWrapping = TextWrapping.Wrap };
@@ -589,21 +600,21 @@ public sealed class MarkdownEditor
         }
         var copy = new Button
         {
-            Content = Ui.Row(6, Ui.Icon("", 12), Ui.Text("Copy", 12)),
+            Content = Ui.Row(6, Ui.Icon("", 12), Ui.Text(L10n.Get("Common_Copy"), 12)),
             Padding = new Thickness(8, 3, 8, 3),
             Background = Ui.Transparent,
             BorderThickness = new Thickness(0),
-        }.Tip("Copy code").Id("notes-copy-code");
+        }.Tip(L10n.Get("Markdown_CopyCodeTip")).Id("notes-copy-code");
         copy.Click += async (_, _) =>
         {
             var package = new DataPackage();
             package.SetText(code);
             Clipboard.SetContent(package);
-            copy.Content = Ui.Row(6, Ui.Icon("", 12), Ui.Text("Copied", 12));
+            copy.Content = Ui.Row(6, Ui.Icon("", 12), Ui.Text(L10n.Get("Common_Copied"), 12));
             await Task.Delay(1500);
-            copy.Content = Ui.Row(6, Ui.Icon("", 12), Ui.Text("Copy", 12));
+            copy.Content = Ui.Row(6, Ui.Icon("", 12), Ui.Text(L10n.Get("Common_Copy"), 12));
         };
-        var header = Ui.Columns("*,auto", Ui.Caption(language.Length == 0 ? "code" : language, Ui.TextTertiary).Align(vertical: VerticalAlignment.Center), copy);
+        var header = Ui.Columns("*,auto", Ui.Caption(language.Length == 0 ? L10n.Get("Markdown_DefaultCodeLang") : language, Ui.TextTertiary).Align(vertical: VerticalAlignment.Center), copy);
         return new Border
         {
             Child = Ui.Column(4, header, body),

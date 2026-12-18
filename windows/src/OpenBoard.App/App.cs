@@ -33,6 +33,7 @@ public sealed class App : Application, IXamlMetadataProvider
         Resources.MergedDictionaries.Add(new XamlControlsResources());
         var launch = Program.Launch;
         var settings = launch.LoadSettings();
+        L10n.ApplySetting(settings.String(SettingKey.AppLanguage));
         Accent.Apply(Resources, settings);
         ProjectStore store;
         try
@@ -44,14 +45,15 @@ public sealed class App : Application, IXamlMetadataProvider
         {
             Program.Log($"store failed: {error}");
             Ui.IsDark = Application.Current.RequestedTheme == ApplicationTheme.Dark;
-            var failed = new Window { Title = "OpenBoard" };
+            var failed = new Window { Title = L10n.Get("Common_AppName") };
             failed.Content = new Grid
             {
                 Background = Ui.SolidBase,
                 RequestedTheme = Ui.IsDark ? ElementTheme.Dark : ElementTheme.Light,
+                FlowDirection = L10n.IsRtl ? FlowDirection.RightToLeft : FlowDirection.LeftToRight,
                 Children =
                 {
-                    Ui.Unavailable("", "Your data could not be opened.", $"{error.Message}\n\n{launch.StorePath}"),
+                    Ui.Unavailable("", L10n.Get("Common_DataOpenFailed"), $"{error.Message}\n\n{L10n.Ltr(launch.StorePath)}"),
                 },
             };
             failed.Activate();
