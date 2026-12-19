@@ -237,6 +237,9 @@ def scenarios(w):
           "a direct ask becomes a card in To Do, labelled Email, tied to its thread\n{} {}".format(status, card))
     check("Thread: conv-budget" in card["notes"] and "From: Sam Boss <sam@corp.example>" in card["notes"],
           "the card's notes name the sender and the thread")
+    log = w.ob("connector", "log", "mail-triage").stdout
+    check("'Budget numbers' from Sam Boss: create, high confidence. Asked directly." in log,
+          "the log says what the model decided and why\n" + log[-600:])
     check(w.pending("inbox") == [] and len(os.listdir(os.path.join(w.mail, "processed", "inbox"))) == 1,
           "the file moves to processed/ once read")
     before = calls()
@@ -557,6 +560,8 @@ def backfill(url):
         before = calls()
         w.run()
         check(calls() == before, "D14: with no 'since', mail before the first run is backfill")
+        check("older than the start" in w.ob("connector", "log", "mail-triage").stdout,
+              "D14: the log says backfilled mail was kept, not read")
     finally:
         shutil.rmtree(root)
 

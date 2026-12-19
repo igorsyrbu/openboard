@@ -115,8 +115,10 @@ make it do anything else.
   on This Device**; they're read on the next run.
 - **Files pile up in `failed/`**: they aren't email JSON. Look at one; the log says why
   (`openboard connector log mail-triage`).
-- **A card you expected didn't come**: add to **About your role**, or look for the thread in the
-  log.
+- **A card you expected didn't come**: `openboard connector log mail-triage` has a line for each
+  thread the model read: its decision, confidence, and reason. Mail older than the start (the
+  first run, or **Process mail since**) is logged as kept, not read. If the model got it wrong, add
+  to **About your role**. `ollama ps` shows whether the model is loaded right now.
 
 ## Limits
 

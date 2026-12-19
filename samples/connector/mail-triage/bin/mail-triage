@@ -426,6 +426,8 @@ def ingest(settings, cache, cutoff, moment):
                     thread["messages"][message["key"]] = message
                     if parse_date(message["date"]) < cutoff:
                         thread["applied"].append(message["key"])  # backfill: kept, never read by AI
+                        log("'{}' from {}: older than the start ({}); kept, not read".format(
+                            message["subject"], message["from"], cutoff.date().isoformat()))
                     elif thread["state"] in ("stuck", "ignored", "idle"):
                         thread["state"], thread["failures"] = "pending", 0
                     thread["activity"] = moment.isoformat()
@@ -803,6 +805,7 @@ def run(settings, retry=False):
         if state in ("archived", "deleted") and not any(m["from_me"] or m["to_me"] for m in fresh):
             thread["applied"], thread["state"] = list(thread["messages"]), "ignored"
             cache.save(thread)
+            log("{}: its card is {} and the new mail isn't to you; left alone".format(label_of(thread), state))
             continue
         try:
             answer = ask_ai(thread, settings, card_id and "{} ({})".format(card_id, state) or "none", timeout)
@@ -818,6 +821,9 @@ def run(settings, retry=False):
                 newly_stuck.append(thread)
             cache.save(thread)
             continue
+        log("{}: {}, {} confidence{}. {}".format(
+            label_of(thread), answer["decision"], answer["confidence"],
+            ", card " + card_id if card_id else "", answer.get("reason") or ""))
         event = apply(thread, answer, (card_id, state), agreed, settings, key)
         if os.environ.get("MAIL_TRIAGE_CRASH") == "board":
             os._exit(3)
