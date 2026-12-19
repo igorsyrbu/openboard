@@ -188,6 +188,8 @@ struct TaskDetailView: View {
                     }
                 }
 
+                TaskAttachmentsSection(model: model, task: task)
+
                 GlassGroup {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
@@ -198,9 +200,16 @@ struct TaskDetailView: View {
                         }
                         .frame(minHeight: 24)
                         // Live Preview: the line being edited shows its Markdown, the rest shows formatted.
-                        MarkdownEditor(text: $draft.notes, placeholder: "Add notes…", minHeight: 150, maxHeight: 360) { isFocused in
-                            if !isFocused { saveText() }
-                        }
+                        MarkdownEditor(
+                            text: $draft.notes,
+                            placeholder: "Add notes…",
+                            minHeight: 150,
+                            maxHeight: 360,
+                            onFocusChange: { isFocused in if !isFocused { saveText() } },
+                            onPasteImage: { tempURL, filename in
+                                model.attachFile(at: tempURL, to: task.id, filename: filename)?.storageKey
+                            }
+                        )
                     }
                     .padding(12)
                 }
@@ -408,6 +417,7 @@ private struct ChangeRow: View {
         case "agent": "sparkles"
         case "deleted": "trash"
         case "links": "link"
+        case "attachments": "paperclip"
         default: "pencil"
         }
     }
