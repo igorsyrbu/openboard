@@ -1,0 +1,133 @@
+# Mail Triage
+
+Turns the work email that is yours into cards, and keeps each card up to date as its thread goes
+on. It's for Microsoft 365 mail you can't reach through an API: two Power Automate flows save each
+email as a file in OneDrive, OneDrive brings the files to your Mac, and a model running on your Mac
+in [Ollama](https://ollama.com) reads each thread that has new mail.
+
+It's one Python file with no packages (Python 3.9 or newer).
+
+## What it does
+
+Every minute:
+
+1. **Reads** the new files in `inbox/` and `sent/`, keeps each message in its own cache (beside the
+   store, in `MailTriage/`), and moves the file to `processed/`. A file OneDrive hasn't finished
+   bringing down waits. A file it can't read stays for 15 minutes, then goes to `failed/`.
+2. **Skips noise** without asking the model: meeting invites and replies (`Accepted:`, `Declined:`,
+   …), automatic replies, and senders on the skip list.
+3. **Asks the model** about each thread with new mail, oldest first, with the whole thread (its last
+   12 messages) and what you said about yourself. It answers create, update, or ignore, how sure it
+   is, a title, a summary, priority, type, due date, and why. It gets a calendar of the days around
+   the mail to read "by Friday" from, but a small model can still pick the wrong week: check the
+   due date when you take the card.
+4. **Writes the board** in one transaction per thread.
+
+| The model says | On the board |
+|---|---|
+| create, sure | A card in **New cards go to** (To Do), labelled `Email`, tied to the thread |
+| create, unsure | A card in **Unsure cards go to** (Triage), labelled `Email` and `Needs review` |
+| update | A dated note on the card. Title, priority, due date, and labels never change; a new deadline goes in the note. |
+| resolved | The note says "Looks resolved." The card isn't moved to Done; you do that. |
+| ignore | Nothing |
+
+- A **Done card** that gets a new question from someone else goes back to the unsure lane, with a
+  note why (turn off **Reopen Done cards** to get only the note).
+- An **archived card's** thread is left alone, unless you write in it, or someone writes to you
+  directly (not only to a list) and the model says it's yours. Then the card comes back to the
+  unsure lane with a note. A **deleted card's** thread gets a new card there, saying the earlier one
+  was deleted.
+- A thread of **only your own mail** becomes a card only when you promised something in it.
+- It doesn't create lanes or labels. The project needs the two lanes you name and the labels
+  `Email` and `Needs review`; Validate and each run say what's missing.
+- One notification per run at most, for new, reopened, and restored cards and stuck threads. Notes
+  alone don't notify.
+
+The model runs only when a thread has new mail. A run asks it for at most 45 seconds of threads
+(a minute per thread at most); the rest wait for the next run.
+
+## Set it up
+
+**1. The flows.** In Power Automate, make two flows with "When a new email arrives (V3)", one on
+Inbox and one on Sent Items. No To or Cc filters; attachments off. Each adds "Create file"
+(OneDrive for Business):
+
+- Folder: `/OpenBoard/Mail/inbox` (or `/OpenBoard/Mail/sent`)
+- File name: `formatDateTime(utcNow(), 'yyyyMMdd-HHmmss')`-`guid()`.json
+- File content: `string(triggerBody())`
+
+In Finder, set the `OpenBoard` folder in OneDrive to **Always Keep on This Device**.
+
+**2. Ollama.** Install it, then `ollama pull qwen3:14b`.
+
+**3. The project.** Add a `Triage` lane (To Do type) and the labels `Email` and `Needs review`.
+
+**4. The connector.**
+
+```bash
+openboard connector add samples/connector/mail-triage --yes
+openboard connector set mail-triage folder ~/Library/CloudStorage/OneDrive-Company/OpenBoard/Mail
+openboard connector set mail-triage project SEC
+openboard connector set mail-triage name "Pat Lee"
+openboard connector set mail-triage addresses "pat@company.example"
+openboard connector run mail-triage --check   # Validate
+openboard connector enable mail-triage
+```
+
+Or fill the same in Settings › Connectors.
+
+| Setting | Default | What |
+|---|---|---|
+| Mail folder | | The OneDrive `OpenBoard/Mail` folder, with `inbox/` and `sent/` |
+| Project | | Where cards go |
+| New cards go to | To Do | Lane for mail that is surely yours |
+| Unsure cards go to | Triage | Lane for unsure mail, and cards that come back |
+| Your name, Your addresses | | Who you are; any of the addresses makes mail yours |
+| Distribution lists you're on | | So the model knows mail to them may not be yours |
+| About your role | | A few sentences the model reads: what you own, what you don't |
+| Skip senders | `noreply@*`, … | Address patterns never read |
+| Model, Ollama address | `qwen3:14b`, `http://127.0.0.1:11434` | |
+| Process mail since | empty | YYYY-MM-DD; empty is from the first run |
+| Reopen Done cards on a new question | on | |
+| Notify me of new cards | on | A macOS notification |
+| Keep finished mail for (days) | 30 | Then processed files and finished threads are forgotten |
+
+Mail from before **Process mail since** is kept but not read. A new message on such a thread makes
+the whole thread count. Reset moves the start to the next run.
+
+## Privacy
+
+Everything stays on your Mac: the mail files, the cache, and the model. The `network` permission
+is there because it talks to Ollama over HTTP; with the default address that's this Mac only. Mail
+text is passed to the model as data, and only the fields above reach the board, so a message can't
+make it do anything else.
+
+## When something's wrong
+
+- **"Waiting for Ollama (N queued)"**: Ollama isn't running. Nothing is lost; the threads wait.
+  After an hour it's an error.
+- **"Ollama couldn't read 'Subject' from Name"**: the model failed three runs in a row on that
+  thread. It's tried again when new mail comes on the thread, or with **Retry Stuck Threads**
+  (`openboard connector run mail-triage --action retry`).
+- **Files pile up in `failed/`**: they aren't email JSON. Look at one; the log says why
+  (`openboard connector log mail-triage`).
+- **A card you expected didn't come**: add to **About your role**, or look for the thread in the
+  log.
+
+## Limits
+
+- The exact file Power Automate writes hasn't been checked against a real one yet; the reader takes
+  any key casing and the body as text or as `{contentType, content}`.
+- A reply that starts a new conversation in Outlook makes a new card.
+- If the cache folder is lost, threads are read again; cards already tied to a thread are found
+  again and get no second note.
+- Labels `Email` and `Needs review` are fixed names.
+
+## Test
+
+`test.py` runs it against a fake Ollama and a store in a temporary folder. No mail or model is
+needed:
+
+```bash
+(cd core && cargo build) && python3 samples/connector/mail-triage/test.py
+```
