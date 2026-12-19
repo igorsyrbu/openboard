@@ -3,23 +3,25 @@ use std::collections::HashSet;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
+use crate::attachments;
 use crate::db;
 use crate::error::CoreError;
 use crate::model::{
-    AgentSession, Cycle, DEFAULT_PROJECT_ICON, ItemLink, Lane, LinkKind, Module, OutsideLink, PROJECT_COLORS, Pin,
-    Project, TaskChange, TaskItem, TaskLabel, TaskStatus, normalize_agent, normalized_key, normalized_theme_colors,
-    required_text, suggested_key, validate_cycle_dates, validate_date,
+    AgentSession, Attachment, Cycle, DEFAULT_PROJECT_ICON, ItemLink, Lane, LinkKind, MAX_ATTACHMENT_BYTES, Module,
+    OutsideLink, PROJECT_COLORS, Pin, Project, TaskChange, TaskItem, TaskLabel, TaskStatus, normalize_agent,
+    normalized_key, normalized_theme_colors, required_text, suggested_key, validate_cycle_dates, validate_date,
 };
 
 const FORMAT: &str = "openboard";
 /// Version 2 added lanes, version 3 project keys, task numbers, labels, and five priorities,
 /// version 4 task types, cycles, and modules, version 5 project themes, version 6 sidebar pins, version 7 task history, version 8 archived tasks,
 /// version 9 the agent that holds a task, version 10 commit metadata, version 11 history actor, version 12 work item links,
-/// version 13 History outcomes and outside links, version 14 archived modules.
+/// version 13 History outcomes and outside links, version 14 archived modules,
+/// version 15 attachment metadata (files remain in `attachments/`).
 /// Older files still import:
 /// tasks land in lanes by status and get keys and numbers on the way in, and projects get the
 /// default theme.
-const VERSION: u32 = 14;
+const VERSION: u32 = 15;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 #[serde(rename_all = "lowercase")]
@@ -60,6 +62,9 @@ struct ExportFile {
     /// Version 13: tasks' links to items outside OpenBoard, made by connectors.
     #[serde(default)]
     outside_links: Vec<OutsideLink>,
+    /// Version 15: local attachment metadata only; file bytes remain in `attachments/`.
+    #[serde(default)]
+    attachments: Vec<Attachment>,
 }
 
 pub(crate) fn export(connection: &Connection) -> Result<String, CoreError> {
@@ -94,6 +99,10 @@ fn export_projects(connection: &Connection, only: Option<&str>) -> Result<String
         .into_iter()
         .filter(|l| exported_task_ids.contains(l.task_id.as_str()))
         .collect();
+    let attachments = db::attachments(connection, None)?
+        .into_iter()
+        .filter(|a| exported_task_ids.contains(a.task_id.as_str()))
+        .collect();
     let file = ExportFile {
         format: FORMAT.into(),
         version: VERSION,
@@ -108,6 +117,7 @@ fn export_projects(connection: &Connection, only: Option<&str>) -> Result<String
         history,
         links,
         outside_links,
+        attachments,
     };
     serde_json::to_string_pretty(&file).map_err(|error| CoreError::Storage { message: error.to_string() })
 }
@@ -164,7 +174,7 @@ pub(crate) fn import(connection: &mut Connection, json: &str, mode: ImportMode) 
     if mode == ImportMode::Replace {
         record_replaced(&transaction, &file)?;
         transaction.execute_batch(
-            "DELETE FROM outside_link; DELETE FROM item_link; DELETE FROM task_change; DELETE FROM pin; DELETE FROM task; DELETE FROM label; \
+            "DELETE FROM attachment; DELETE FROM outside_link; DELETE FROM item_link; DELETE FROM task_change; DELETE FROM pin; DELETE FROM task; DELETE FROM label; \
              DELETE FROM cycle; DELETE FROM module; DELETE FROM lane; DELETE FROM project;",
         )?;
     }
@@ -303,6 +313,25 @@ pub(crate) fn import(connection: &mut Connection, json: &str, mode: ImportMode) 
             db::upsert_outside_link(&transaction, &link)?;
         }
     }
+    // Attachments are local-only metadata in JSON exports: drop orphans and storage_key clashes.
+    for attachment in &file.attachments {
+        if db::task(&transaction, &attachment.task_id).is_err() {
+            continue;
+        }
+        let clash = db::attachment_by_storage_key(&transaction, &attachment.storage_key)?
+            .is_some_and(|existing| existing.id != attachment.id);
+        if clash {
+            continue;
+        }
+        let mime_type = if attachment.mime_type.trim().is_empty() {
+            attachments::mime_type_for(&attachment.filename, &attachment.storage_key).to_string()
+        } else {
+            attachment.mime_type.clone()
+        };
+        let normalized =
+            Attachment { filename: attachment.filename.trim().to_string(), mime_type, ..attachment.clone() };
+        db::write_attachment(&transaction, &normalized)?;
+    }
     transaction.commit()?;
 
     Ok(ImportSummary { projects: file.projects.len() as u32, tasks: file.tasks.len() as u32 })
@@ -432,6 +461,28 @@ fn validate(file: &ExportFile) -> Result<(), CoreError> {
         }
         if !task_ids.insert(task.id.as_str()) {
             return Err(CoreError::import(format!("Task id {} appears twice.", task.id)));
+        }
+    }
+    let mut attachment_ids = HashSet::new();
+    let mut storage_keys = HashSet::new();
+    for attachment in &file.attachments {
+        required_text(&attachment.id, "Attachment id").map_err(as_import_error)?;
+        attachments::validate_filename(&attachment.filename).map_err(as_import_error)?;
+        attachments::validate_storage_key(&attachment.storage_key).map_err(as_import_error)?;
+        if !(0..=MAX_ATTACHMENT_BYTES).contains(&attachment.size_bytes) {
+            return Err(CoreError::import(format!(
+                "Attachment '{}' has an invalid size ({} bytes).",
+                attachment.filename, attachment.size_bytes
+            )));
+        }
+        if !attachment_ids.insert(attachment.id.as_str()) {
+            return Err(CoreError::import(format!("Attachment id {} appears twice.", attachment.id)));
+        }
+        if !storage_keys.insert(attachment.storage_key.as_str()) {
+            return Err(CoreError::import(format!(
+                "Attachment storage key '{}' appears twice.",
+                attachment.storage_key
+            )));
         }
     }
     Ok(())
@@ -664,5 +715,133 @@ mod tests {
         let legacy_history = legacy_store.task_history("t1".into()).unwrap();
         assert_eq!(legacy_history.len(), 1);
         assert_eq!(legacy_history[0].actor, "");
+    }
+
+    #[test]
+    fn attachments_metadata_round_trips_validates_and_keeps_disk_files_on_replace() {
+        let root = std::env::temp_dir().join(format!("openboard-attach-transfer-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let sample = root.join("spec.pdf");
+        std::fs::write(&sample, b"%PDF-1.4").unwrap();
+
+        let source = ProjectStore::open(root.join("src.sqlite").to_string_lossy().into_owned()).unwrap();
+        let p = source.create_project("Docs".into()).unwrap();
+        let t = source.create_task(lane(&source, &p.id, TaskStatus::Todo).id, "Read spec".into(), false).unwrap();
+        let att = source.add_attachment(t.id.clone(), sample.to_string_lossy().into_owned(), None).unwrap();
+        let exported = source.export_json().unwrap();
+        assert!(exported.contains(&format!("\"version\": {VERSION}")));
+
+        let target_dir = root.join("target");
+        std::fs::create_dir_all(&target_dir).unwrap();
+        let target = ProjectStore::open(target_dir.join("dst.sqlite").to_string_lossy().into_owned()).unwrap();
+        let tp = target.create_project("Old".into()).unwrap();
+        let tt = target.create_task(lane(&target, &tp.id, TaskStatus::Todo).id, "Old task".into(), false).unwrap();
+        let old_att = target.add_attachment(tt.id.clone(), sample.to_string_lossy().into_owned(), None).unwrap();
+        let old_path = std::path::PathBuf::from(target.attachment_path(old_att.id.clone()).unwrap());
+        assert!(old_path.exists());
+
+        // Replace clears old metadata rows without deleting disk files, and loads imported metadata.
+        target.import_json(exported.clone(), ImportMode::Replace).unwrap();
+        assert!(old_path.exists());
+        assert!(target.attachments(tt.id).unwrap().is_empty());
+        assert_eq!(target.attachments(t.id.clone()).unwrap(), vec![att.clone()]);
+
+        // Merge drops orphan rows and storage_key clashes, and fills blank mime_type.
+        let mut parsed: serde_json::Value = serde_json::from_str(&exported).unwrap();
+        let clash_key = att.storage_key.clone();
+        let orphan_key = format!("{}.txt", uuid::Uuid::new_v4().simple());
+        let blank_mime_key = format!("{}.csv", uuid::Uuid::new_v4().simple());
+        parsed["attachments"] = serde_json::json!([
+            {
+                "id": "att-clash",
+                "task_id": t.id,
+                "filename": "clash.pdf",
+                "storage_key": clash_key,
+                "mime_type": "application/pdf",
+                "size_bytes": 8,
+                "created_at": 1
+            },
+            {
+                "id": "att-orphan",
+                "task_id": "missing-task",
+                "filename": "orphan.txt",
+                "storage_key": orphan_key,
+                "mime_type": "text/plain",
+                "size_bytes": 3,
+                "created_at": 2
+            },
+            {
+                "id": "att-blank-mime",
+                "task_id": t.id,
+                "filename": "report.csv",
+                "storage_key": blank_mime_key,
+                "mime_type": "",
+                "size_bytes": 10,
+                "created_at": att.created_at + 1
+            }
+        ]);
+        target.import_json(parsed.to_string(), ImportMode::Merge).unwrap();
+        let after_merge = target.attachments(t.id.clone()).unwrap();
+        assert_eq!(after_merge.len(), 2);
+        assert_eq!(after_merge[0].id, att.id);
+        assert_eq!(after_merge[1].id, "att-blank-mime");
+        assert_eq!(after_merge[1].mime_type, "text/csv");
+
+        // Invalid attachment entries are rejected without mutating the store.
+        let bad_cases = [
+            serde_json::json!([{
+                "id": "bad-key", "task_id": t.id, "filename": "x.pdf",
+                "storage_key": "../escape.pdf", "mime_type": "application/pdf", "size_bytes": 1, "created_at": 1
+            }]),
+            serde_json::json!([{
+                "id": "bad-size", "task_id": t.id, "filename": "x.pdf",
+                "storage_key": format!("{}.pdf", uuid::Uuid::new_v4().simple()),
+                "mime_type": "application/pdf", "size_bytes": MAX_ATTACHMENT_BYTES + 1, "created_at": 1
+            }]),
+            serde_json::json!([{
+                "id": "neg-size", "task_id": t.id, "filename": "x.pdf",
+                "storage_key": format!("{}.pdf", uuid::Uuid::new_v4().simple()),
+                "mime_type": "application/pdf", "size_bytes": -1, "created_at": 1
+            }]),
+            serde_json::json!([{
+                "id": "bad-name", "task_id": t.id, "filename": "a/b.pdf",
+                "storage_key": format!("{}.pdf", uuid::Uuid::new_v4().simple()),
+                "mime_type": "application/pdf", "size_bytes": 1, "created_at": 1
+            }]),
+            serde_json::json!([
+                {
+                    "id": "dup-id", "task_id": t.id, "filename": "a.pdf",
+                    "storage_key": format!("{}.pdf", uuid::Uuid::new_v4().simple()),
+                    "mime_type": "application/pdf", "size_bytes": 1, "created_at": 1
+                },
+                {
+                    "id": "dup-id", "task_id": t.id, "filename": "b.pdf",
+                    "storage_key": format!("{}.pdf", uuid::Uuid::new_v4().simple()),
+                    "mime_type": "application/pdf", "size_bytes": 1, "created_at": 2
+                }
+            ]),
+            serde_json::json!([
+                {
+                    "id": "k1", "task_id": t.id, "filename": "a.pdf",
+                    "storage_key": "0123456789abcdef0123456789abcdef.pdf",
+                    "mime_type": "application/pdf", "size_bytes": 1, "created_at": 1
+                },
+                {
+                    "id": "k2", "task_id": t.id, "filename": "b.pdf",
+                    "storage_key": "0123456789abcdef0123456789abcdef.pdf",
+                    "mime_type": "application/pdf", "size_bytes": 1, "created_at": 2
+                }
+            ]),
+        ];
+        for bad in bad_cases {
+            let mut doc: serde_json::Value = serde_json::from_str(&exported).unwrap();
+            doc["attachments"] = bad;
+            assert!(matches!(target.import_json(doc.to_string(), ImportMode::Replace), Err(CoreError::Import { .. })));
+        }
+        assert_eq!(target.attachments(t.id).unwrap().len(), 2);
+
+        drop(source);
+        drop(target);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }
