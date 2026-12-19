@@ -97,11 +97,9 @@ def settings_from(given):
 def state_dir():
     store = os.environ.get("OPENBOARD_STORE") or os.path.expanduser("~/.openboard-mail-triage/store")
     path = os.path.join(os.path.dirname(os.path.abspath(store)), "MailTriage")
-    threads = os.path.join(path, "threads")
-    if not os.path.isdir(threads):
-        os.makedirs(threads)
-        for folder in (path, os.path.dirname(path)):  # the new folders' entries survive a power cut (D1)
-            sync_dir(folder)
+    os.makedirs(os.path.join(path, "threads"), exist_ok=True)
+    for folder in (os.path.join(path, "threads"), path, os.path.dirname(path)):  # every run, so a sync that failed once is redone (D1)
+        sync_dir(folder)
     return path
 
 
@@ -426,6 +424,8 @@ def ingest(settings, cache, cutoff, moment):
                     thread["activity"] = moment.isoformat()
                     cache.save(thread)
                     added += 1
+                else:
+                    sync_dir(cache.folder)  # cached by a run whose sync may have failed (D1)
             move(path, root, "processed")
     return added, skipped
 
