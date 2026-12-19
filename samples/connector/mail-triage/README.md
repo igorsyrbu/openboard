@@ -110,6 +110,9 @@ make it do anything else.
 - **"Ollama couldn't read 'Subject' from Name"**: the model failed three runs in a row on that
   thread (an error, a timeout, or an answer that isn't the JSON asked for). It's tried again when new mail comes on the thread, or with **Retry Stuck Threads**
   (`openboard connector run mail-triage --action retry`).
+- **"N mail files still only in OneDrive"**: OneDrive saved the files but hasn't downloaded them
+  to this Mac. In Finder, right-click the `OpenBoard` folder in OneDrive and choose **Always Keep
+  on This Device**; they're read on the next run.
 - **Files pile up in `failed/`**: they aren't email JSON. Look at one; the log says why
   (`openboard connector log mail-triage`).
 - **A card you expected didn't come**: add to **About your role**, or look for the thread in the

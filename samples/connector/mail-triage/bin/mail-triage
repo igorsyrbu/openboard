@@ -30,6 +30,7 @@ CONNECTOR = "outlook"  # the name connections carry: one card per Outlook conver
 EMAIL, REVIEW = "Email", "Needs review"
 SF_DATALESS = 0x40000000  # a cloud placeholder whose content isn't on this Mac yet
 FRESH_SECONDS = 10
+CLOUD_SECONDS = 120  # a placeholder older than this means OneDrive isn't keeping the folder here
 FAIL_AFTER_SECONDS = 15 * 60
 STUCK_AFTER = 3
 WAIT_ERROR_SECONDS = 3600
@@ -396,12 +397,18 @@ def move(path, root, where):
 
 def ingest(settings, cache, cutoff, moment):
     """Every ready file goes into the cache (fsynced), then moves to processed/ (D1)."""
-    root, added, skipped = settings["folder"], 0, 0
+    root, added, skipped, cloud = settings["folder"], 0, 0, 0
     for folder in ("inbox", "sent"):
         place = os.path.join(root, folder)
         for name in sorted(os.listdir(place)):
             path = os.path.join(place, name)
-            if not name.lower().endswith(".json") or not os.path.isfile(path) or not ready(path, moment):
+            if not name.lower().endswith(".json") or not os.path.isfile(path):
+                continue
+            if not ready(path, moment):
+                info = os.stat(path)
+                if getattr(info, "st_flags", 0) & SF_DATALESS and \
+                        moment.timestamp() - info.st_mtime >= CLOUD_SECONDS:
+                    cloud += 1
                 continue
             try:
                 with open(path, "rb") as file:
@@ -427,7 +434,7 @@ def ingest(settings, cache, cutoff, moment):
                 else:
                     sync_dir(cache.folder)  # cached by a run whose sync may have failed (D1)
             move(path, root, "processed")
-    return added, skipped
+    return added, skipped, cloud
 
 
 # --- AI -----------------------------------------------------------------------------------------
@@ -771,7 +778,7 @@ def run(settings, retry=False):
                 thread["state"], thread["failures"] = "pending", 0
                 cache.save(thread)
 
-    added, skipped = ingest(settings, cache, cutoff, moment)
+    added, skipped, cloud = ingest(settings, cache, cutoff, moment)
     if os.environ.get("MAIL_TRIAGE_CRASH") == "ingest":
         os._exit(3)
 
@@ -855,7 +862,10 @@ def run(settings, retry=False):
         parts.append("{} updated".format(noted))
     if left:
         parts.append("{} thread{} queued".format(len(left), "s" if len(left) != 1 else ""))
-    log("read {} messages, skipped {}".format(added, skipped))
+    if cloud:
+        parts.append("{} mail file{} still only in OneDrive: set the OpenBoard folder to Always Keep on "
+                     "This Device".format(cloud, "s" if cloud != 1 else ""))
+    log("read {} messages, skipped {}{}".format(added, skipped, ", {} not downloaded".format(cloud) if cloud else ""))
     say(status=", ".join(parts) if parts else "Nothing new")
     return 0
 

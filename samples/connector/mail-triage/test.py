@@ -190,6 +190,37 @@ def parsing():
           "the model's answer is clamped: no impossible dates, unknown priorities")
 
 
+def cloud_files():
+    """A file OneDrive left in the cloud (a dataless placeholder) waits, and after two minutes the
+    status says why, instead of "Nothing new"."""
+    root = tempfile.mkdtemp(prefix="mail-triage-cloud-")
+    real_stat = os.stat
+    try:
+        for sub in ("inbox", "sent"):
+            os.makedirs(os.path.join(root, sub))
+        old = os.path.join(root, "inbox", "old.json")
+        new = os.path.join(root, "inbox", "new.json")
+        for path in (old, new):
+            open(path, "w").close()
+        moment = START
+
+        class Placeholder:
+            def __init__(self, age):
+                self.st_flags, self.st_size, self.st_mtime = mt.SF_DATALESS, 500, moment.timestamp() - age
+                self.st_mode = real_stat(root).st_mode & ~0o170000 | 0o100000
+
+        ages = {old: 600, new: 30}
+        os.stat = lambda path, *a, **k: Placeholder(ages[path]) if path in ages else real_stat(path, *a, **k)
+        settings = mt.settings_from({"settings": {"folder": root, "addresses": [ME]}})
+        added, skipped, cloud = mt.ingest(settings, mt.Cache(os.path.join(root, "cache")), START, moment)
+        os.stat = real_stat
+        check(added == 0 and cloud == 1 and sorted(os.listdir(os.path.join(root, "inbox"))) == ["new.json", "old.json"],
+              "a file only in OneDrive waits; one older than two minutes is counted as not downloaded")
+    finally:
+        os.stat = real_stat
+        shutil.rmtree(root)
+
+
 # --- The scenarios -----------------------------------------------------------------------------
 
 def scenarios(w):
@@ -611,6 +642,7 @@ def main():
     root = tempfile.mkdtemp(prefix="mail-triage-")
     try:
         parsing()
+        cloud_files()
         scenarios(World(root, url))
         backfill(url)
         real_shape(url)
