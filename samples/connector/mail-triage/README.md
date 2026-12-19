@@ -105,9 +105,10 @@ make it do anything else.
 ## When something's wrong
 
 - **"Waiting for Ollama (N queued)"**: Ollama isn't running. Nothing is lost; the threads wait.
-  After an hour it's an error.
+  After an hour it's an error. Ollama being down never marks a thread stuck: that's for one thread
+  the model can't answer.
 - **"Ollama couldn't read 'Subject' from Name"**: the model failed three runs in a row on that
-  thread. It's tried again when new mail comes on the thread, or with **Retry Stuck Threads**
+  thread (an error, a timeout, or an answer that isn't the JSON asked for). It's tried again when new mail comes on the thread, or with **Retry Stuck Threads**
   (`openboard connector run mail-triage --action retry`).
 - **Files pile up in `failed/`**: they aren't email JSON. Look at one; the log says why
   (`openboard connector log mail-triage`).

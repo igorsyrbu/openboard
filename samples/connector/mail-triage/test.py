@@ -465,6 +465,21 @@ def scenarios(w):
     w.run()
     check(len(w.notified()) == runs_with, "D15: Notify off: no notification")
 
+    # R2: the cache lost, new mail, then an old message saved again: the board's memory is kept.
+    cache = mt.Cache(os.path.join(w.root, "MailTriage"))
+    cache.drop({"conversation": "conv-budget"})
+    w.mail_file("conv-budget", "RE: Budget numbers")
+    w.tick()
+    w.run()
+    before = calls()
+    w.mail_file("conv-budget", "Budget numbers", raw=json.dumps({
+        "internetMessageId": "<m1@corp>", "conversationId": "conv-budget", "subject": "Budget numbers",
+        "receivedDateTime": START.isoformat(), "from": {"emailAddress": {"address": "sam@corp.example"}},
+        "toRecipients": [{"emailAddress": {"address": ME}}], "body": "Please do it."}))
+    w.tick()
+    w.run()
+    check(calls() == before, "R2: after the cache is lost, a message the board saw isn't read again")
+
     # D17: once a day, finished threads and old files go after keep_days.
     w.ob("done", w.card("conv-quiet")["id"])
     w.tick(60 * 25)
