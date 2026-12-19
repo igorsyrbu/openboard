@@ -117,8 +117,11 @@ make it do anything else.
 
 ## Limits
 
-- The exact file Power Automate writes hasn't been checked against a real one yet; the reader takes
-  any key casing and the body as text or as `{contentType, content}`.
+- The reader was checked against real files from "When a new email arrives (V3)": `from` is a
+  bare address with no display name (so the model sees addresses, not names), `toRecipients` and
+  `ccRecipients` are `;`-separated text, and `ccRecipients` is left out when there is no Cc. A
+  mail to yourself is saved in both `inbox/` and `sent/` with the same ids and is read once. The
+  reader also takes any key casing and the body as text or as `{contentType, content}`.
 - A reply that starts a new conversation in Outlook makes a new card.
 - If the cache folder is lost, threads are read again; cards already tied to a thread are found
   again and get no second note.

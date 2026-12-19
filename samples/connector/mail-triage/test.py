@@ -51,6 +51,7 @@ class FakeOllama(http.server.BaseHTTPRequestHandler):
     answers = {}      # subject -> answer (the newest message's subject is matched)
     mode = "ok"       # ok, 404, garbage
     calls = 0
+    prompts = []
     models = ["qwen3:14b"]
 
     def log_message(self, *args):
@@ -77,6 +78,7 @@ class FakeOllama(http.server.BaseHTTPRequestHandler):
         if FakeOllama.mode == "garbage":
             return self.reply(200, {"message": {"content": "sure! here you go"}})
         prompt = body["messages"][1]["content"]
+        FakeOllama.prompts.append(prompt)
         subject = prompt.rsplit("Subject: ", 1)[1].split("\n", 1)[0].removeprefix("RE: ")
         self.reply(200, {"message": {"role": "assistant",
                                      "content": json.dumps(FakeOllama.answers.get(subject, answer("ignore")))}})
@@ -528,6 +530,59 @@ def backfill(url):
         shutil.rmtree(root)
 
 
+def real_shape(url):
+    """The shape "When a new email arrives (V3)" really writes with string(triggerBody()): plain
+    address strings, cc left out when empty, an HTML body, a +00:00 date, routing headers, and a
+    mail to yourself saved once in inbox/ and once in sent/ with the same ids. Made-up values only."""
+    root = tempfile.mkdtemp(prefix="mail-triage-shape-")
+    try:
+        w = World(root, url)
+        FakeOllama.answers["Note to self"] = answer(title="Renew the test licence", committed=True)
+        FakeOllama.answers["Rack move"] = answer(title="Check the rack move plan")
+
+        def write(folder, conversation, subject, sender, to, cc=None, number=1):
+            date = w.clock - datetime.timedelta(seconds=60)
+            data = {"id": "AAMk-{}".format(number), "internetMessageId": "<shape{}@corp.example>".format(number),
+                    "conversationId": conversation, "receivedDateTime": date.isoformat(),
+                    "subject": subject, "bodyPreview": "Hi", "importance": "normal", "isRead": False,
+                    "isHtml": True, "hasAttachments": False, "attachments": [], "from": sender,
+                    "toRecipients": to,
+                    "body": '<html><body><div dir="ltr">Please check it.</div>'
+                            '<div id="ms-outlook-mobile-signature">Sent from Outlook</div></body></html>'}
+            if cc is not None:
+                data["ccRecipients"] = cc
+            if folder == "inbox":
+                data["internetMessageHeaders"] = [{"name": "Received", "value": "from mx.corp.example"},
+                                                  {"name": "From", "value": "Someone <{}>".format(sender)}]
+            path = os.path.join(w.mail, folder, "{}-{}.json".format(folder, number))
+            with open(path, "w", encoding="utf-8") as file:
+                file.write(json.dumps(data))
+            os.utime(path, (date.timestamp(), date.timestamp()))
+
+        settings = mt.settings_from({"settings": {"addresses": [ME]}})
+        write("inbox", "conv-self", "Note to self", ME, ME, number=1)
+        write("sent", "conv-self", "Note to self", ME, ME, number=1)
+        write("inbox", "conv-rack", "Rack move", "lee@corp.example", "team@corp.example; ann@corp.example",
+              cc="kim@corp.example; " + ME, number=2)
+        with open(os.path.join(w.mail, "inbox", "inbox-2.json"), "rb") as file:
+            message = mt.parse_message(file.read(), "inbox", settings)
+        check(message["from"] == "lee@corp.example" and message["to_me"] and not message["from_me"]
+              and message["cc"] == ["kim@corp.example", ME] and message["text"].startswith("Please check it.")
+              and message["date"].startswith((w.clock - datetime.timedelta(seconds=60)).date().isoformat()),
+              "real shape: string addresses, cc-only mail is to me, HTML body, +00:00 date\n" + repr(message))
+        FakeOllama.prompts.clear()
+        w.run()
+        check(w.card("conv-self") and w.card("conv-rack") and len(w.cards()) == 2,
+              "real shape: a cc-only ask and a mail to yourself each make one card")
+        self_prompt = next(p for p in FakeOllama.prompts if "Note to self" in p)
+        check(self_prompt.count("Subject: Note to self") == 1,
+              "real shape: the inbox and sent copies of one mail are read as one message")
+        check(w.pending("inbox") == [] and w.pending("sent") == [] and not os.path.exists(os.path.join(w.mail, "failed")),
+              "real shape: every file is read, none fails")
+    finally:
+        shutil.rmtree(root)
+
+
 def checks(url):
     root = tempfile.mkdtemp(prefix="mail-triage-check-")
     try:
@@ -558,6 +613,7 @@ def main():
         parsing()
         scenarios(World(root, url))
         backfill(url)
+        real_shape(url)
         checks(url)
     except AssertionError as error:
         print("FAIL " + str(error))
