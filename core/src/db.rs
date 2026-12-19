@@ -1417,6 +1417,15 @@ pub(crate) fn task(conn: &Connection, id: &str) -> Result<TaskItem, CoreError> {
     conn.query_row(&sql, [id], task_from_row).optional()?.ok_or_else(|| CoreError::not_found(id))
 }
 
+/// If an import repeated a number, look through active tasks in sort order, then newest archived first.
+pub(crate) fn task_by_number(conn: &Connection, project_id: &str, number: i64) -> Result<Option<TaskItem>, CoreError> {
+    let sql = format!(
+        "SELECT {TASK_COLUMNS} FROM task t WHERE t.project_id = ?1 AND t.number = ?2
+         ORDER BY t.archived_at DESC NULLS FIRST, CASE WHEN t.archived_at IS NULL THEN t.sort_order END LIMIT 1"
+    );
+    Ok(conn.prepare_cached(&sql)?.query_row(params![project_id, number], task_from_row).optional()?)
+}
+
 pub(crate) fn write_task(conn: &Connection, task: &TaskItem) -> Result<(), CoreError> {
     conn.prepare_cached(
         "INSERT INTO task (id, project_id, lane_id, title, notes, status, priority, due_date, sort_order,

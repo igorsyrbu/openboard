@@ -635,11 +635,7 @@ fn find_task(store: &ProjectStore, id: &str) -> Result<(Context, TaskItem), Core
         .and_then(|(key, number)| number.parse::<i64>().ok().map(|number| (key, number)))
         .ok_or_else(|| CoreError::invalid(format!("'{id}' is not a task id. Ids look like WEB-12.")))?;
     let context = Context::load(store, project_by_key(store, key)?)?;
-    let task = store
-        .tasks(context.project.id.clone())?
-        .into_iter()
-        .chain(store.archived_tasks(context.project.id.clone())?)
-        .find(|task| task.number == number)
+    let task = crate::db::task_by_number(&store.connection(), &context.project.id, number)?
         .ok_or_else(|| CoreError::invalid(format!("No task {id}.")))?;
     Ok((context, task))
 }
@@ -2349,6 +2345,18 @@ mod tests {
         );
         assert_eq!(run(&store, "search_tasks", json!({ "query": "sticky" })).unwrap()[0]["id"], "WEB-1");
         assert_eq!(run(&store, "list_projects", json!({})).unwrap()[0]["done_tasks"], 1);
+    }
+
+    #[test]
+    fn looking_up_one_task_does_not_decode_the_others() {
+        let store = store();
+        for title in ["First", "Second"] {
+            run(&store, "create_task", json!({ "project": "WEB", "title": title })).unwrap();
+        }
+        // An unreadable priority makes a whole-project lookup fail without relying on timings.
+        store.connection().execute("UPDATE task SET priority = 'unknown' WHERE number = 2", []).unwrap();
+        assert_eq!(run(&store, "get_task", json!({ "id": "WEB-1" })).unwrap()["title"], "First");
+        assert!(matches!(run(&store, "get_task", json!({ "id": "WEB-2" })), Err(CoreError::Storage { .. })));
     }
 
     #[test]
