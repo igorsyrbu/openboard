@@ -230,6 +230,12 @@ fn dispatch(store: &ProjectStore, method: &str, args: &Value) -> Result<Result<V
         )),
         "delete_item_link" => to_json(store.delete_item_link(a.get("id")?)),
         "blocked_task_ids" => to_json(store.blocked_task_ids(a.get("project_id")?)),
+        "attachments" => to_json(store.attachments(a.get("task_id")?)),
+        "add_attachment" => {
+            to_json(store.add_attachment(a.get("task_id")?, a.get("source_path")?, a.optional("filename")?))
+        }
+        "remove_attachment" => to_json(store.remove_attachment(a.get("id")?)),
+        "attachment_path" => to_json(store.attachment_path(a.get("id")?)),
         "outside_links" => to_json(store.outside_links(a.get("task_id")?, a.get("connector")?)),
         "outside_link" => to_json(store.outside_link(a.get("connector")?, a.get("outside_id")?)),
         "connect_task" => to_json(store.connect_task(
@@ -564,5 +570,39 @@ mod tests {
         let labels = ok(call(&store, "labels", &json!({ "project_id": project["id"] })));
         let names: Vec<_> = labels.as_array().unwrap().iter().map(|label| label["name"].clone()).collect();
         assert_eq!(names, [json!("Defect"), json!("Design")]);
+    }
+
+    #[test]
+    fn manages_attachments_through_ffi_dispatch() {
+        let root = std::env::temp_dir().join(format!("openboard-attach-ffi-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let src = root.join("note.txt");
+        std::fs::write(&src, b"hello").unwrap();
+
+        let store = ProjectStore::open(root.join("store.sqlite").to_string_lossy().into_owned()).unwrap();
+        let project = ok(call(&store, "create_project", &json!({ "name": "Files" })));
+        let lanes = ok(call(&store, "lanes", &json!({ "project_id": project["id"] })));
+        let task =
+            ok(call(&store, "create_task", &json!({ "lane_id": lanes[1]["id"], "title": "Attach", "at_top": false })));
+
+        let added =
+            ok(call(&store, "add_attachment", &json!({ "task_id": task["id"], "source_path": src.to_string_lossy() })));
+        assert_eq!(added["filename"], "note.txt");
+        assert_eq!(added["mime_type"], "text/plain");
+        assert_eq!(added["size_bytes"], 5);
+
+        let list = ok(call(&store, "attachments", &json!({ "task_id": task["id"] })));
+        assert_eq!(list.as_array().unwrap().len(), 1);
+
+        let path = ok(call(&store, "attachment_path", &json!({ "id": added["id"] })));
+        let path_buf = std::path::PathBuf::from(path.as_str().unwrap());
+        assert_eq!(std::fs::read(&path_buf).unwrap(), b"hello");
+
+        assert!(ok(call(&store, "remove_attachment", &json!({ "id": added["id"] }))).is_null());
+        assert!(!path_buf.exists());
+        assert_eq!(ok(call(&store, "attachments", &json!({ "task_id": task["id"] }))), json!([]));
+
+        drop(store);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }
