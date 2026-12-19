@@ -41,10 +41,10 @@ def check(condition, what):
 # --- A fake Ollama ------------------------------------------------------------------------------
 
 def answer(decision="create", confidence="high", title="Do the thing", summary="Asked to do the thing.",
-           priority="medium", due=None, resolved=False, committed=False, reason="Asked directly."):
+           priority="medium", due=None, resolved=False, committed=False, reason="Asked directly.", ask=False):
     return {"decision": decision, "confidence": confidence, "title": title, "summary": summary,
             "priority": priority, "type": "task", "due": due, "resolved": resolved,
-            "user_committed": committed, "reason": reason}
+            "user_committed": committed, "new_ask": ask, "reason": reason}
 
 
 class FakeOllama(http.server.BaseHTTPRequestHandler):
@@ -254,7 +254,7 @@ def scenarios(w):
 
     # AC8: Done + new question reopens to Triage (toggle on); off adds a note only.
     w.ob("done", w.card("conv-budget")["id"])
-    answers["Budget numbers"] = answer("update", summary="Sam asks for Q2 too.", reason="A new question.")
+    answers["Budget numbers"] = answer("update", summary="Sam asks for Q2 too.", reason="A new question.", ask=True)
     w.mail_file("conv-budget", "RE: Budget numbers")
     w.tick()
     w.run()
@@ -271,6 +271,11 @@ def scenarios(w):
     check(card["status"] == "done" and card["notes"].count("Sam asks for Q2 too.") == 2,
           "AC8: with Reopen off, a Done card only gets the note")
     w.ob("connector", "set", "mail-triage", "reopen", "true")
+    answers["Budget numbers"] = answer("update", summary="Sam says thanks.", reason="Just a thank-you.")
+    w.mail_file("conv-budget", "RE: Budget numbers")
+    w.tick()
+    w.run()
+    check(w.card("conv-budget")["status"] == "done", "D4: a reply with nothing new asked leaves a Done card done")
 
     # AC9 / D9: archived + list chatter is ignored without AI; a direct ask restores it.
     answers["Maybe yours"] = answer("update", summary="Pat, can you answer the vendor?")
@@ -316,6 +321,20 @@ def scenarios(w):
     w.tick()
     w.run()
     check(w.card("conv-mine") is not None, "D11: ... and gets one once you promise something")
+    w.ob("delete", w.card("conv-mine")["id"], "--yes")
+    answers["My idea"] = answer("ignore")
+    w.mail_file("conv-mine", "RE: My idea", sender=("Pat Lee", ME), folder="sent", to=("sam@corp.example",))
+    w.tick()
+    w.run()
+    check(w.card("conv-mine") is None, "D9/D11: your own uncommitted mail doesn't bring a deleted card back")
+
+    # Model text that looks like a batch reference ("$5.00") is written as it is.
+    answers["Invoice"] = answer(title="$5.00 invoice", summary="$5.00 is due.")
+    w.mail_file("conv-invoice", "Invoice")
+    w.tick()
+    w.run()
+    card = w.card("conv-invoice")
+    check(card and card["title"].endswith("$5.00 invoice"), "a '$5.00' title doesn't break the batch")
 
     # AC10 / D5 / D6: Ollama down leaves the board alone; it waits, then catches up.
     answers["Server down"] = answer(title="Check the server")
@@ -375,6 +394,24 @@ def scenarios(w):
     w.run()
     check(w.card("conv-crash")["notes"].count("Second word on the crash.") == 1 and calls() == before,
           "D8: a crash after writing the board: no second note, no AI call")
+    answers["Crash"] = answer("update", summary="Third word.")
+    w.mail_file("conv-crash", "RE: Crash")
+    w.tick()
+    w.run(ok=False, MAIL_TRIAGE_CRASH="board")
+    answers["Crash"] = answer("update", summary="Fourth word.")
+    w.mail_file("conv-crash", "RE: Crash")
+    w.tick()
+    w.run()
+    notes = w.card("conv-crash")["notes"]
+    check(notes.count("Third word.") == 1 and notes.count("Fourth word.") == 1,
+          "D8: newer mail before recovery: the written message isn't noted twice, the new one is noted")
+    answers["Crash"] = answer("update", summary="Late word.")
+    before = calls()
+    w.mail_file("conv-crash", "RE: Crash", age=3600 * 24)
+    w.tick()
+    w.run()
+    check(calls() == before + 1 and "Late word." in w.card("conv-crash")["notes"],
+          "D8: a late message dated before the newest is still read")
 
     # AC11: a failed batch writes nothing.
     thread = {"conversation": "conv-x", "messages": {"k": dict(mt.parse_message(
@@ -391,6 +428,7 @@ def scenarios(w):
 
     # AC12 / D1 / D12: an unreadable file stays, then goes to failed/; fresh or empty files wait.
     bad = w.mail_file("conv-bad", "x", raw="{not json")
+    odd = w.mail_file("conv-odd", "x", raw=json.dumps({"conversationId": "conv-odd", "toRecipients": 5}))
     fresh = w.mail_file("conv-fresh", "Fresh", age=3)
     empty = w.mail_file("conv-empty", "x", raw="")
     w.tick(0)
@@ -400,6 +438,8 @@ def scenarios(w):
     w.run()
     check(os.path.exists(os.path.join(w.mail, "failed", "inbox", os.path.basename(bad))),
           "AC12: after 15 minutes an unreadable file moves to failed/")
+    check(os.path.exists(os.path.join(w.mail, "failed", "inbox", os.path.basename(odd))),
+          "AC12: so does one with a recipient field of an odd shape")
     check(not os.path.exists(fresh), "a file that was fresh is read once it settles")
 
     # AC13: the other project is untouched.
@@ -435,8 +475,12 @@ def scenarios(w):
     for base, _, names in os.walk(os.path.join(w.mail, "processed")):
         for name in names:
             os.utime(os.path.join(base, name), (START.timestamp(), START.timestamp()))
+    mine = os.path.join(w.mail, "processed", "notes.txt")
+    open(mine, "w").close()
+    os.utime(mine, (START.timestamp(), START.timestamp()))
     w.run()
     check(not any(t["conversation"] == "conv-quiet" for t in cache.all()), "D17: ... and forgotten after keep_days")
+    check(os.path.exists(mine), "D17: cleanup leaves files it didn't put there")
     check(os.listdir(os.path.join(w.mail, "processed", "inbox")) == [], "D17: old processed files are pruned")
     check(any(t["conversation"] == "conv-down" for t in cache.all()), "D17: open cards' threads stay")
 
