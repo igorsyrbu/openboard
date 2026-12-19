@@ -153,6 +153,10 @@ the sender's address and the subject of each corrected card) stay on this Mac to
 
 ## When something's wrong
 
+Building, restarting Ollama, and backing up the guide and what it learned: see
+[RUNBOOK.md](../../../RUNBOOK.md).
+
+
 - **"Waiting for Ollama (N queued)"**: Ollama isn't running. Nothing is lost; the threads wait.
   After an hour it's an error. Ollama being down never marks a thread stuck: that's for one thread
   the model can't answer.
