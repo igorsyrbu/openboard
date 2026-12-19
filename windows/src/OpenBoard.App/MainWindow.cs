@@ -49,6 +49,8 @@ public sealed class MainWindow : Window
     private readonly SpringAnimation inspectorMotion = new();
     private readonly TranslateTransform inspectorPosition = new();
     private readonly TaskPanel taskPanel;
+    internal void AttachImage() => taskPanel.AttachImageAsync();
+    internal void AttachFiles() => taskPanel.AttachFilesAsync();
     private readonly HomeView home;
     private readonly ProjectView projectView;
     private readonly Presenter presenter;
@@ -461,6 +463,7 @@ public sealed class MainWindow : Window
             "|", Model.SpaceProject is not null,
             "|", Model.SelectedProject is not null,
             "|", task is not null,
+            "|", Model.ShowsInspector,
             "|", task?.Status,
             "|", task?.Agent,
             "|", task is not null && task.AgentSession.Holds(),

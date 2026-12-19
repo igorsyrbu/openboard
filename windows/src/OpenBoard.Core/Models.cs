@@ -81,6 +81,17 @@ public sealed record ItemLink
     public long CreatedAt { get; set; }
 }
 
+public sealed record Attachment
+{
+    public string Id { get; set; } = "";
+    public string TaskId { get; set; } = "";
+    public string Filename { get; set; } = "";
+    public string StorageKey { get; set; } = "";
+    public string MimeType { get; set; } = "application/octet-stream";
+    public long SizeBytes { get; set; }
+    public long CreatedAt { get; set; }
+}
+
 public sealed record Cycle
 {
     public string Id { get; set; } = "";

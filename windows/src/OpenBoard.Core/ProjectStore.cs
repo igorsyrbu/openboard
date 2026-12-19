@@ -79,6 +79,12 @@ public sealed class ProjectStore : IDisposable
     public void DeleteItemLink(string id) => Run("delete_item_link", new { id });
     public List<string> BlockedTaskIds(string? projectId = null) => Call<List<string>>("blocked_task_ids", new { project_id = projectId });
 
+    public List<Attachment> Attachments(string taskId) => Call<List<Attachment>>("attachments", new { task_id = taskId });
+    public Attachment AddAttachment(string taskId, string sourcePath, string? filename = null) =>
+        Call<Attachment>("add_attachment", new { task_id = taskId, source_path = sourcePath, filename });
+    public void RemoveAttachment(string id) => Run("remove_attachment", new { id });
+    public string AttachmentPath(string id) => NoteImages.NormalizeDisplayPath(Call<string>("attachment_path", new { id }));
+
 
     public SearchResults Search(string query, int limit) => Call<SearchResults>("search", new { query, limit = Index(limit) });
     public List<TaskItem> SearchTasks(string query, int limit) => Call<List<TaskItem>>("search_tasks", new { query, limit = Index(limit) });

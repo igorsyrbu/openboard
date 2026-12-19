@@ -170,6 +170,7 @@ public static class Names
         "archived" => "",
         "restored" => "",
         "agent" => "\uE945",
+        "attachments" => "\uE723",
         _ => "",
     };
 }

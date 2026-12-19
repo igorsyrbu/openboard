@@ -353,6 +353,54 @@ public sealed class AppModel : INotifyPropertyChanged
         ReloadTasks();
     }
 
+    public List<Attachment> AttachmentsFor(string taskId)
+    {
+        try { return Store.Attachments(taskId); }
+        catch (CoreException) { return new List<Attachment>(); }
+    }
+
+    public Attachment? AddAttachment(string taskId, string sourcePath, string? filename = null)
+    {
+        var added = Attempt(() => Store.AddAttachment(taskId, sourcePath, filename));
+        if (added is not null) Reloaded?.Invoke();
+        return added;
+    }
+
+    public int AddAttachments(string taskId, IEnumerable<(string SourcePath, string? Filename)> files)
+    {
+        var added = 0;
+        var errors = new List<string>();
+        foreach (var (sourcePath, filename) in files)
+        {
+            try
+            {
+                Store.AddAttachment(taskId, sourcePath, filename);
+                added++;
+            }
+            catch (CoreException error)
+            {
+                var label = string.IsNullOrWhiteSpace(filename) ? Path.GetFileName(sourcePath) : filename;
+                errors.Add($"{label}: {error.UserMessage}");
+            }
+        }
+        if (added > 0) Reloaded?.Invoke();
+        if (errors.Count > 0) ErrorMessage = string.Join("\n", errors);
+        return added;
+    }
+
+    public bool RemoveAttachment(string id)
+    {
+        if (!Attempt(() => Store.RemoveAttachment(id))) return false;
+        Reloaded?.Invoke();
+        return true;
+    }
+
+    public string? AttachmentPath(string id)
+    {
+        try { return Store.AttachmentPath(id); }
+        catch (CoreException) { return null; }
+    }
+
 
     public IReadOnlyList<Pin> PinsFor(string projectId) =>
         pinsByProject.TryGetValue(projectId, out var pins) ? pins : Array.Empty<Pin>();
