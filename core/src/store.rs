@@ -1175,6 +1175,11 @@ impl ProjectStore {
 }
 
 impl ProjectStore {
+    /// The project's task with this number, archived or not (see `db::task_by_number`).
+    pub(crate) fn task_by_number(&self, project_id: &str, number: i64) -> Result<Option<TaskItem>, CoreError> {
+        db::task_by_number(&self.connection(), project_id, number)
+    }
+
     /// The newest change feed number, 0 when there is none.
     pub(crate) fn latest_change(&self) -> Result<i64, CoreError> {
         Ok(self.connection().query_row("SELECT coalesce(max(seq), 0) FROM change_feed", [], |row| row.get(0))?)
@@ -3110,7 +3115,11 @@ mod tests {
             let conn = rusqlite::Connection::open(&path).unwrap();
             conn.execute_batch("ALTER TABLE task DROP COLUMN agent; ALTER TABLE task DROP COLUMN agent_session;")
                 .unwrap();
-            conn.pragma_update(None, "user_version", (db::MIGRATIONS.len() - 1) as i64).unwrap();
+            // Start just before that repair, however many migrations come after it.
+            let same = |a: db::Migration, b: db::Migration| a as usize == b as usize;
+            let before =
+                db::MIGRATIONS.iter().position(|m| same(*m, db::ensure_module_archive_and_task_agent)).unwrap();
+            conn.pragma_update(None, "user_version", before as i64).unwrap();
         }
 
         let store = ProjectStore::open(path).unwrap();
@@ -3129,6 +3138,33 @@ mod tests {
         assert!(columns.iter().any(|name| name == "agent_claim"));
         let project = store.projects(false).unwrap().remove(0);
         assert!(store.tasks(project.id).unwrap().is_empty());
+        drop(store);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_older_store_gains_the_task_number_index() {
+        let dir = std::env::temp_dir().join(format!("openboard-number-index-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("store.sqlite").to_string_lossy().into_owned();
+        drop(ProjectStore::open(path.clone()).unwrap());
+        {
+            let conn = rusqlite::Connection::open(&path).unwrap();
+            conn.execute_batch("DROP INDEX task_by_number;").unwrap();
+            conn.pragma_update(None, "user_version", (db::MIGRATIONS.len() - 1) as i64).unwrap();
+        }
+        let store = ProjectStore::open(path).unwrap();
+        let version: i64 = store.connection().query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
+        assert_eq!(version, db::MIGRATIONS.len() as i64);
+        let found: i64 = store
+            .connection()
+            .query_row(
+                "SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name = 'task_by_number'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(found, 1);
         drop(store);
         std::fs::remove_dir_all(dir).unwrap();
     }

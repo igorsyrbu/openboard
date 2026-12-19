@@ -37,6 +37,7 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
     ensure_task_agent,
     ensure_added_columns,
     ensure_module_archive_and_task_agent,
+    add_task_number_index,
 ];
 
 pub(crate) const DEFAULT_LANES: [(&str, TaskStatus); 4] = [
@@ -83,6 +84,12 @@ pub(crate) fn prepare(conn: &Connection) -> Result<(), CoreError> {
         transaction.pragma_update(None, "user_version", applied as i64 + 1)?;
         transaction.commit()?;
     }
+}
+
+/// Agents find a task by its id (`WEB-12`), which is a project and a number.
+fn add_task_number_index(conn: &Connection) -> Result<(), CoreError> {
+    conn.execute_batch("CREATE INDEX IF NOT EXISTS task_by_number ON task (project_id, number);")?;
+    Ok(())
 }
 
 fn create_projects_and_tasks(conn: &Connection) -> Result<(), CoreError> {
@@ -389,7 +396,7 @@ fn add_connector_state(conn: &Connection) -> Result<(), CoreError> {
     Ok(())
 }
 
-fn ensure_module_archive_and_task_agent(conn: &Connection) -> Result<(), CoreError> {
+pub(crate) fn ensure_module_archive_and_task_agent(conn: &Connection) -> Result<(), CoreError> {
     // Earlier builds used the previous schema version for either agent columns or module archiving.
     ensure_task_agent(conn)?;
     add_column(conn, "module", "archived", "INTEGER NOT NULL DEFAULT 0")
@@ -1379,6 +1386,20 @@ pub(crate) fn tasks_in_project(conn: &Connection, project_id: &str) -> Result<Ve
     let mut statement = conn.prepare_cached(&sql)?;
     let rows = statement.query_map([project_id], task_from_row)?;
     Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// What `task_by_number` reads, after its column list (a test checks its query plan).
+pub(crate) const TASK_BY_NUMBER: &str = "FROM task t WHERE t.project_id = ?1 AND t.number = ?2 \
+     ORDER BY (t.archived_at IS NOT NULL), CASE WHEN t.archived_at IS NULL THEN t.sort_order END, \
+     t.archived_at DESC, t.rowid LIMIT 1";
+
+/// The project's task with this number: an active one before an archived one, then the one first
+/// on the board, then the most recently archived, then the one saved first (as the full lists
+/// read them). Numbers are unique unless an import or sync brought in a duplicate.
+pub(crate) fn task_by_number(conn: &Connection, project_id: &str, number: i64) -> Result<Option<TaskItem>, CoreError> {
+    let sql = format!("SELECT {TASK_COLUMNS} {TASK_BY_NUMBER}");
+    let mut statement = conn.prepare_cached(&sql)?;
+    Ok(statement.query_row(params![project_id, number], task_from_row).optional()?)
 }
 
 /// The project's archived tasks, most recently archived first.
