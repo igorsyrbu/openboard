@@ -29,6 +29,7 @@ public static class Day
         var culture = L10n.Culture;
         var dayFirst = culture.TwoLetterISOLanguageName is "ar" or "es";
         var withYear = !includeYearIfDifferent || date.Year != Now().Year;
+        if (culture.TwoLetterISOLanguageName == "zh") return date.ToString(withYear ? "yyyy年M月d日" : "M月d日", culture);
         var pattern = (dayFirst, withYear) switch
         {
             (true, false) => "d MMM",

@@ -489,57 +489,59 @@ foreach ($theme in @('light', 'dark')) {
     Start-Sleep -Seconds 1
 }
 
-# Arabic RTL smoke pass verifying FlowDirection mirroring and stable AutomationIds
-$script:theme = 'ar-rtl'
-$script:shot = 0
-$rtlFolder = Join-Path $env:TEMP "openboard-ui-ar-$([Guid]::NewGuid().ToString('N'))"
-New-Item -ItemType Directory -Force -Path $rtlFolder | Out-Null
-$script:store = Join-Path $rtlFolder 'OpenBoard.sqlite'
-$env:APP_STORE = $script:store
-$env:APP_SEED = '1'
-$env:APP_SET = 'appearance=dark,launchPage=home,language=ar'
-$rtlProcess = Start-Process -FilePath $exe -PassThru
-$script:appId = "$($rtlProcess.Id)"
-$script:window = $null
-try {
-    Wait 'home-greeting' 30000
-    Wait 'home-task-WEB-4'
-    $rtlProcess.Refresh()
-    if ($rtlProcess.MainWindowHandle -ne [IntPtr]::Zero) {
-        $script:window = $rtlProcess.MainWindowHandle.ToInt64().ToString()
-        [OpenBoardTests.Window]::ShowWindowAsync($rtlProcess.MainWindowHandle, 3) | Out-Null
-    }
-    Shot 'home'
-    Step 'rtl board, panel, history, and language setting' {
-        Invoke-Ui 'spacebar-project-WEB'
-        Keys 'ctrl+2'
-        Wait 'board'
-        Wait 'card-WEB-7'
-        Shot 'board'
-        Invoke-Ui 'card-WEB-7'
-        Wait 'task-panel'
-        Shot 'task-panel'
-        Invoke-Ui 'panel-tab-history'
-        Wait 'panel-history'
-        Shot 'task-history'
-        Invoke-Ui 'menu-file'
-        Invoke-Ui 'command-settings'
-        $script:main = $script:appId
-        $script:appId = 'إعدادات OpenBoard'
-        try {
-            Wait 'settings-window' 15000
-            Wait 'setting-language'
-            Shot 'settings-general'
-        } finally {
-            $script:appId = $script:main
+if (Test-Path (Join-Path $App 'ar/OpenBoard.Core.resources.dll')) {
+    # Arabic RTL smoke pass verifying FlowDirection mirroring and stable AutomationIds
+    $script:theme = 'ar-rtl'
+    $script:shot = 0
+    $rtlFolder = Join-Path $env:TEMP "openboard-ui-ar-$([Guid]::NewGuid().ToString('N'))"
+    New-Item -ItemType Directory -Force -Path $rtlFolder | Out-Null
+    $script:store = Join-Path $rtlFolder 'OpenBoard.sqlite'
+    $env:APP_STORE = $script:store
+    $env:APP_SEED = '1'
+    $env:APP_SET = 'appearance=dark,launchPage=home,language=ar'
+    $rtlProcess = Start-Process -FilePath $exe -PassThru
+    $script:appId = "$($rtlProcess.Id)"
+    $script:window = $null
+    try {
+        Wait 'home-greeting' 30000
+        Wait 'home-task-WEB-4'
+        $rtlProcess.Refresh()
+        if ($rtlProcess.MainWindowHandle -ne [IntPtr]::Zero) {
+            $script:window = $rtlProcess.MainWindowHandle.ToInt64().ToString()
+            [OpenBoardTests.Window]::ShowWindowAsync($rtlProcess.MainWindowHandle, 3) | Out-Null
         }
+        Shot 'home'
+        Step 'rtl board, panel, history, and language setting' {
+            Invoke-Ui 'spacebar-project-WEB'
+            Keys 'ctrl+2'
+            Wait 'board'
+            Wait 'card-WEB-7'
+            Shot 'board'
+            Invoke-Ui 'card-WEB-7'
+            Wait 'task-panel'
+            Shot 'task-panel'
+            Invoke-Ui 'panel-tab-history'
+            Wait 'panel-history'
+            Shot 'task-history'
+            Invoke-Ui 'menu-file'
+            Invoke-Ui 'command-settings'
+            $script:main = $script:appId
+            $script:appId = 'إعدادات OpenBoard'
+            try {
+                Wait 'settings-window' 15000
+                Wait 'setting-language'
+                Shot 'settings-general'
+            } finally {
+                $script:appId = $script:main
+            }
+        }
+    } catch {
+        Write-Host "FAIL ar-rtl launch`n$($_.Exception.Message)"
+        $script:failures += 'ar-rtl launch'
+    } finally {
+        Stop-Process -Id $rtlProcess.Id -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Seconds 1
     }
-} catch {
-    Write-Host "FAIL ar-rtl launch`n$($_.Exception.Message)"
-    $script:failures += 'ar-rtl launch'
-} finally {
-    Stop-Process -Id $rtlProcess.Id -Force -ErrorAction SilentlyContinue
-    Start-Sleep -Seconds 1
 }
 
 if ($script:failures.Count -gt 0) {

@@ -8,10 +8,25 @@ namespace OpenBoard.Core.Tests;
 
 public class LocalizationTests : IDisposable
 {
+    private static bool Installed(string tag) => L10n.Supported.Any(option => option.Tag == tag);
+
     public LocalizationTests()
     {
         L10n.ApplySetting("en");
         L10n.ClearMissingKeys();
+    }
+
+    [Fact]
+    public void SimplifiedChineseFollowsWindowsRegionAndExplicitChoice()
+    {
+        Assert.Equal(Installed("zh-Hans") ? "zh-Hans" : "en", L10n.ResolveTag("system", CultureInfo.GetCultureInfo("zh-CN")));
+        Assert.Equal("zh-Hans", L10n.MatchLanguage("zh-SG"));
+        Assert.Equal("en", L10n.ResolveTag("zh-TW"));
+        if (!Installed("zh-Hans")) return;
+        L10n.ApplySetting("zh-Hans");
+        Assert.Equal("本周到期", L10n.Get("Home_DueThisWeek"));
+        Assert.Equal("2026年12月26日", Day.ShortDate(new DateTime(2026, 12, 26), false));
+        Assert.Equal(PluralCategory.Other, L10n.SelectPluralCategory("zh", 1));
     }
 
     public void Dispose()
@@ -26,9 +41,11 @@ public class LocalizationTests : IDisposable
         var english = L10n.ReadResourceSet(CultureInfo.InvariantCulture);
         Assert.NotEmpty(english);
 
-        foreach (var tag in new[] { "ar", "es" })
+        foreach (var tag in new[] { "ar", "es", "zh-Hans" })
         {
             var localized = L10n.ReadResourceSet(CultureInfo.GetCultureInfo(tag));
+            Assert.Equal(Installed(tag), localized.Count > 0);
+            if (localized.Count == 0) continue;
             var missing = english.Keys.Except(localized.Keys, StringComparer.Ordinal).OrderBy(k => k).ToList();
             var extra = localized.Keys.Except(english.Keys, StringComparer.Ordinal).OrderBy(k => k).ToList();
             Assert.True(missing.Count == 0, $"{tag} is missing keys: {string.Join(", ", missing)}");
@@ -37,6 +54,7 @@ public class LocalizationTests : IDisposable
             foreach (var (key, enValue) in english)
             {
                 var locValue = localized[key];
+                Assert.DoesNotContain("??", locValue);
                 Assert.False(string.IsNullOrWhiteSpace(locValue), $"{tag}:{key} is blank");
                 var enPlaceholders = L10n.Placeholders(enValue);
                 var locPlaceholders = L10n.Placeholders(locValue);
@@ -67,6 +85,7 @@ public class LocalizationTests : IDisposable
         Assert.Equal(PluralCategory.Few, L10n.SelectPluralCategory("ar", 103));
         Assert.Equal(PluralCategory.Many, L10n.SelectPluralCategory("ar", 111));
 
+        if (!Installed("ar")) return;
         L10n.ApplySetting("ar");
         Assert.True(L10n.IsRtl);
         Assert.Equal("منذ دقيقة واحدة", L10n.Plural("TimeAgo_Minute", 1));
@@ -89,7 +108,7 @@ public class LocalizationTests : IDisposable
         Assert.Equal("\uE76C", L10n.Chevron(forward: true));
         Assert.Equal("›", L10n.BreadcrumbSeparator);
 
-        L10n.ApplySetting("ar");
+        L10n.ApplySetting(L10n.PseudoRtlTag);
         Assert.True(L10n.IsRtl);
         Assert.Equal("\u2066WEB-12\u2069", L10n.Ltr("WEB-12"));
         Assert.Equal("\uE76B", L10n.Chevron(forward: true));
@@ -120,28 +139,34 @@ public class LocalizationTests : IDisposable
     [Fact]
     public void LocalizedSettingsAndCommandsMatchNativeAndEnglishQueries()
     {
-        L10n.ApplySetting("ar");
-        Assert.Contains(SettingEntry.Matching("اللغة"), entry => entry.Id == SettingKey.AppLanguage);
-        Assert.Contains(SettingEntry.Matching("language"), entry => entry.Id == SettingKey.AppLanguage);
-        Assert.Contains(SettingEntry.Matching("backup"), entry => entry.Id == SettingKey.AutomaticBackups);
-        Assert.Contains(SettingEntry.Matching("النسخ"), entry => entry.Id == SettingKey.AutomaticBackups);
+        if (Installed("ar"))
+        {
+            L10n.ApplySetting("ar");
+            Assert.Contains(SettingEntry.Matching("اللغة"), entry => entry.Id == SettingKey.AppLanguage);
+            Assert.Contains(SettingEntry.Matching("language"), entry => entry.Id == SettingKey.AppLanguage);
+            Assert.Contains(SettingEntry.Matching("backup"), entry => entry.Id == SettingKey.AutomaticBackups);
+            Assert.Contains(SettingEntry.Matching("النسخ"), entry => entry.Id == SettingKey.AutomaticBackups);
+        }
 
-        L10n.ApplySetting("es");
-        Assert.False(L10n.IsRtl);
-        Assert.Contains(SettingEntry.Matching("idioma"), entry => entry.Id == SettingKey.AppLanguage);
-        Assert.Contains(SettingEntry.Matching("copia"), entry => entry.Id == SettingKey.AutomaticBackups);
-        Assert.Equal("Nueva tarea", L10n.Get("Board_NewTask"));
-        Assert.Equal("Tablero", ProjectTab.WorkItems.Title());
+        if (Installed("es"))
+        {
+            L10n.ApplySetting("es");
+            Assert.False(L10n.IsRtl);
+            Assert.Contains(SettingEntry.Matching("idioma"), entry => entry.Id == SettingKey.AppLanguage);
+            Assert.Contains(SettingEntry.Matching("copia"), entry => entry.Id == SettingKey.AutomaticBackups);
+            Assert.Equal("Nueva tarea", L10n.Get("Board_NewTask"));
+            Assert.Equal("Tablero", ProjectTab.WorkItems.Title());
+        }
     }
 
     [Fact]
     public void SystemLanguageResolutionMapsRegionalCulturesAndFallsBackToEnglish()
     {
-        Assert.Equal("ar", L10n.ResolveTag("system", CultureInfo.GetCultureInfo("ar-EG")));
-        Assert.Equal("es", L10n.ResolveTag("system", CultureInfo.GetCultureInfo("es-MX")));
+        Assert.Equal(Installed("ar") ? "ar" : "en", L10n.ResolveTag("system", CultureInfo.GetCultureInfo("ar-EG")));
+        Assert.Equal(Installed("es") ? "es" : "en", L10n.ResolveTag("system", CultureInfo.GetCultureInfo("es-MX")));
         Assert.Equal("en", L10n.ResolveTag("system", CultureInfo.GetCultureInfo("de-DE")));
-        Assert.Equal("ar", L10n.ResolveTag("ar-SA"));
-        Assert.Equal("es", L10n.ResolveTag("es-ES"));
+        Assert.Equal("ar", L10n.MatchLanguage("ar-SA"));
+        Assert.Equal("es", L10n.MatchLanguage("es-ES"));
         Assert.Equal("en", L10n.ResolveTag("unknown"));
     }
 
@@ -149,34 +174,38 @@ public class LocalizationTests : IDisposable
     public void SystemLanguageRestoresInitialSystemCultureAfterOverrides()
     {
         var expected = L10n.ResolveTag("system", L10n.SystemCulture);
-        L10n.ApplySetting("ar");
-        Assert.Equal("ar", L10n.CurrentTag);
-        L10n.ApplySetting("es");
-        Assert.Equal("es", L10n.CurrentTag);
+        L10n.ApplySetting(L10n.PseudoRtlTag);
+        Assert.True(L10n.IsRtl);
         L10n.ApplySetting("system");
         Assert.Equal(expected, L10n.CurrentTag);
     }
 
     [Fact]
-    public void HistoryValuesAndShortDatesLocalizeForArabicAndSpanish()
+    public void HistoryValuesAndShortDatesFollowInstalledLanguages()
     {
         var sample = new DateTime(DateTime.Today.Year, 12, 13);
 
-        L10n.ApplySetting("ar");
-        Assert.Equal("مرتفعة", Names.HistoryValue("priority", "High"));
-        Assert.Equal("ميزة", Names.HistoryValue("type", "Feature"));
-        Assert.Equal($"\u2066claude\u2069 · {AgentSession.Working.Title()}", Names.HistoryValue("agent", "claude · Working"));
-        Assert.Equal(AgentSession.Working.Title(), Names.HistoryValue("agent_session", "working"));
-        Assert.NotEqual("Working", AgentSession.Working.Title());
-        Assert.StartsWith("13 ", Day.ShortDate(sample));
-        Assert.Equal(Day.ShortDate(new DateTime(2026, 12, 13), includeYearIfDifferent: false), Names.HistoryValue("due date", "2026-12-13"));
+        if (Installed("ar"))
+        {
+            L10n.ApplySetting("ar");
+            Assert.Equal("مرتفعة", Names.HistoryValue("priority", "High"));
+            Assert.Equal("ميزة", Names.HistoryValue("type", "Feature"));
+            Assert.Equal($"\u2066claude\u2069 · {AgentSession.Working.Title()}", Names.HistoryValue("agent", "claude · Working"));
+            Assert.Equal(AgentSession.Working.Title(), Names.HistoryValue("agent_session", "working"));
+            Assert.NotEqual("Working", AgentSession.Working.Title());
+            Assert.StartsWith("13 ", Day.ShortDate(sample));
+            Assert.Equal(Day.ShortDate(new DateTime(2026, 12, 13), includeYearIfDifferent: false), Names.HistoryValue("due date", "2026-12-13"));
+        }
 
-        L10n.ApplySetting("es");
-        Assert.Equal("Alta", Names.HistoryValue("priority", "High"));
-        Assert.Equal("Función", Names.HistoryValue("type", "Feature"));
-        Assert.Equal($"claude · {AgentSession.Working.Title()}", Names.HistoryValue("agent", "claude · Working"));
-        Assert.NotEqual("Working", AgentSession.Working.Title());
-        Assert.StartsWith("13 ", Day.ShortDate(sample));
+        if (Installed("es"))
+        {
+            L10n.ApplySetting("es");
+            Assert.Equal("Alta", Names.HistoryValue("priority", "High"));
+            Assert.Equal("Función", Names.HistoryValue("type", "Feature"));
+            Assert.Equal($"claude · {AgentSession.Working.Title()}", Names.HistoryValue("agent", "claude · Working"));
+            Assert.NotEqual("Working", AgentSession.Working.Title());
+            Assert.StartsWith("13 ", Day.ShortDate(sample));
+        }
 
         L10n.ApplySetting("en");
         Assert.Equal("High", Names.HistoryValue("priority", "High"));

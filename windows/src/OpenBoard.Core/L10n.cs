@@ -31,7 +31,9 @@ public static class L10n
         new AppLanguageOption("en", "English", false),
         new AppLanguageOption("ar", "العربية", true),
         new AppLanguageOption("es", "Español", false),
-    };
+        new AppLanguageOption("zh-Hans", "简体中文", false),
+    }.Where(option => option.Tag is SystemTag or "en" ||
+        Manager.GetResourceSet(CultureInfo.GetCultureInfo(option.Tag), true, false) is not null).ToArray();
 
     private static CultureInfo activeCulture = InitialSystemCulture;
     private static string activeSetting = SystemTag;
@@ -68,15 +70,16 @@ public static class L10n
         if (string.Equals(raw, PseudoRtlTag, StringComparison.OrdinalIgnoreCase)) return PseudoRtlTag;
         if (string.IsNullOrEmpty(raw) || string.Equals(raw, SystemTag, StringComparison.OrdinalIgnoreCase))
         {
-            var sys = (systemCulture ?? InitialSystemCulture).TwoLetterISOLanguageName;
-            return sys switch
-            {
-                "ar" => "ar",
-                "es" => "es",
-                _ => "en",
-            };
+            raw = (systemCulture ?? InitialSystemCulture).Name;
         }
+        var tag = MatchLanguage(raw);
+        return Supported.Any(option => option.Tag == tag) ? tag : "en";
+    }
+
+    internal static string MatchLanguage(string raw)
+    {
         var lower = raw.ToLowerInvariant();
+        if (lower is "zh-cn" or "zh-sg" or "zh-hans" || lower.StartsWith("zh-hans-", StringComparison.Ordinal)) return "zh-Hans";
         if (lower == "ar" || lower.StartsWith("ar-", StringComparison.Ordinal)) return "ar";
         if (lower == "es" || lower.StartsWith("es-", StringComparison.Ordinal)) return "es";
         return "en";
@@ -95,6 +98,7 @@ public static class L10n
         {
             PseudoLtrTag or PseudoRtlTag => EnglishCulture,
             "ar" => CultureInfo.GetCultureInfo("ar"),
+            "zh-Hans" => CultureInfo.GetCultureInfo("zh-Hans"),
             "es" => CultureInfo.GetCultureInfo("es"),
             _ => EnglishCulture,
         };
@@ -146,7 +150,7 @@ public static class L10n
         return string.Format(activeCulture, template, all);
     }
 
-    /// CLDR cardinal plural rules for supported languages (Arabic 6-form, English/Spanish 2-form).
+    /// CLDR cardinal plural rules for supported languages (Arabic 6-form, English/Spanish 2-form, Chinese other only).
     public static PluralCategory SelectPluralCategory(string twoLetterIso, long count)
     {
         var n = Math.Abs(count);
@@ -160,6 +164,7 @@ public static class L10n
             if (mod100 is >= 11 and <= 99) return PluralCategory.Many;
             return PluralCategory.Other;
         }
+        if (twoLetterIso == "zh") return PluralCategory.Other;
         return n == 1 ? PluralCategory.One : PluralCategory.Other;
     }
 
