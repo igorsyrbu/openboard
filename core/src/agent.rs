@@ -636,10 +636,7 @@ fn find_task(store: &ProjectStore, id: &str) -> Result<(Context, TaskItem), Core
         .ok_or_else(|| CoreError::invalid(format!("'{id}' is not a task id. Ids look like WEB-12.")))?;
     let context = Context::load(store, project_by_key(store, key)?)?;
     let task = store
-        .tasks(context.project.id.clone())?
-        .into_iter()
-        .chain(store.archived_tasks(context.project.id.clone())?)
-        .find(|task| task.number == number)
+        .task_by_number(&context.project.id, number)?
         .ok_or_else(|| CoreError::invalid(format!("No task {id}.")))?;
     Ok((context, task))
 }
@@ -2403,6 +2400,98 @@ mod tests {
         for tool in ["connect_task", "list_connections", "set_connection_state", "disconnect_task"] {
             assert!(!TOOLS.iter().any(|listed| listed.name == tool), "{tool} is for the command only");
         }
+    }
+
+    /// Sets one task's number, sort order, and archive time directly, as an import or sync can.
+    fn force_task(store: &Arc<ProjectStore>, id: &str, number: i64, sort: i64, archived: Option<i64>) {
+        store
+            .connection()
+            .execute(
+                "UPDATE task SET number = ?2, sort_order = ?3, archived_at = ?4 WHERE id = ?1",
+                rusqlite::params![id, number, sort, archived],
+            )
+            .unwrap();
+    }
+
+    fn task_uuid(store: &Arc<ProjectStore>, id: &str) -> String {
+        find_task(store, id).unwrap().1.id
+    }
+
+    #[test]
+    fn find_task_looks_up_one_number_active_first() {
+        let store = store();
+        for title in ["A", "B", "C", "D", "E"] {
+            run(&store, "create_task", json!({ "project": "WEB", "title": title })).unwrap();
+        }
+        // Active and archived ones are found.
+        assert_eq!(find_task(&store, "WEB-1").unwrap().1.title, "A");
+        run(&store, "archive_task", json!({ "id": "WEB-2" })).unwrap();
+        assert_eq!(find_task(&store, "WEB-2").unwrap().1.title, "B");
+        assert_eq!(find_task(&store, "WEB-99").err().unwrap().to_string(), "No task WEB-99.");
+
+        let ids: Vec<String> =
+            ["WEB-1", "WEB-2", "WEB-3", "WEB-4", "WEB-5"].iter().map(|id| task_uuid(&store, id)).collect();
+        // An active one wins over an archived one with the same number.
+        force_task(&store, &ids[0], 7, 50, Some(100));
+        force_task(&store, &ids[1], 7, 90, None);
+        assert_eq!(find_task(&store, "WEB-7").unwrap().1.title, "B");
+        // Two active ones: the lower sort order.
+        force_task(&store, &ids[2], 7, 10, None);
+        assert_eq!(find_task(&store, "web-7").unwrap().1.title, "C");
+        // Two archived ones: the newest archive, even with the higher sort order.
+        force_task(&store, &ids[1], 8, 1, Some(100));
+        force_task(&store, &ids[3], 8, 99, Some(200));
+        assert_eq!(find_task(&store, "Website-8").unwrap().1.title, "D");
+
+        // The same number in another project is that project's own task.
+        let other = store.create_project("Mobile".into()).unwrap();
+        store.update_project(Project { key: "APP".into(), ..other }).unwrap();
+        run(&store, "create_task", json!({ "project": "APP", "title": "Other" })).unwrap();
+        assert_eq!(find_task(&store, "APP-1").unwrap().1.title, "Other");
+        assert_eq!(find_task(&store, "app-1").unwrap().0.project.key, "APP");
+        assert_eq!(find_task(&store, "WEB-1").err().unwrap().to_string(), "No task WEB-1.");
+    }
+
+    /// Copies a task row under another id, so two rows tie on everything but their id.
+    fn copy_task(store: &Arc<ProjectStore>, from: &str, id: &str) {
+        store
+            .connection()
+            .execute_batch(&format!(
+                "CREATE TEMP TABLE copy AS SELECT * FROM task WHERE id = '{from}';
+                 UPDATE copy SET id = '{id}';
+                 INSERT INTO task SELECT * FROM copy;
+                 DROP TABLE copy;"
+            ))
+            .unwrap();
+    }
+
+    #[test]
+    fn find_task_breaks_full_ties_by_the_row_saved_first() {
+        let store = store();
+        run(&store, "create_task", json!({ "project": "WEB", "title": "A" })).unwrap();
+        let original = task_uuid(&store, "WEB-1");
+        // Ids sort the other way round from the order the rows were saved.
+        for (number, archived) in [(20, None), (21, Some(100))] {
+            force_task(&store, &original, number, 5, archived);
+            copy_task(&store, &original, &format!("zzzz-{number}"));
+            copy_task(&store, &original, &format!("aaaa-{number}"));
+            force_task(&store, &original, 1, 1, None);
+            assert_eq!(find_task(&store, &format!("WEB-{number}")).unwrap().1.id, format!("zzzz-{number}"));
+        }
+    }
+
+    #[test]
+    fn find_task_uses_the_number_index() {
+        let store = store();
+        let plan: Vec<String> = store
+            .connection()
+            .prepare(&format!("EXPLAIN QUERY PLAN SELECT t.id {}", crate::db::TASK_BY_NUMBER))
+            .unwrap()
+            .query_map(rusqlite::params!["p", 1], |row| row.get(3))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert!(plan.iter().any(|line| line.contains("USING INDEX task_by_number")), "{plan:?}");
     }
 
     fn argv(line: &str) -> Vec<String> {
