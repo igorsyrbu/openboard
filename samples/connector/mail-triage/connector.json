@@ -1,7 +1,7 @@
 {
   "id": "mail-triage",
   "name": "Mail Triage",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "author": "OpenBoard",
   "homepage": "https://github.com/igorsyrbu/openboard/blob/main/samples/connector/mail-triage/README.md",
   "run": { "macos": "bin/mail-triage", "linux": "bin/mail-triage", "windows": "bin/mail-triage.cmd" },
@@ -25,6 +25,8 @@
       "help": "One address per line." },
     { "key": "role", "label": "About your role", "type": "text",
       "help": "A few sentences: what you own, what you don't. The model reads this." },
+    { "key": "guide", "label": "Guide for the model", "type": "file",
+      "help": "A Markdown file of rules the model follows: what's yours, titles, priorities, details to keep. Empty: guide.md in OpenBoard's MailTriage folder (Edit Guide opens it)." },
     { "key": "skip", "label": "Skip senders", "type": "list",
       "default": ["noreply@*", "no-reply@*", "donotreply@*", "*@noreply.*", "notifications@*", "mailer-daemon@*"],
       "help": "Address patterns, one per line; * matches anything. Their mail is never read." },
@@ -36,6 +38,10 @@
     { "key": "notify", "label": "Notify me of new cards", "type": "toggle", "default": true },
     { "key": "keep_days", "label": "Keep finished mail for (days)", "type": "number", "default": 30, "min": 1 }
   ],
-  "actions": [{ "id": "retry", "label": "Retry Stuck Threads" }],
+  "actions": [
+    { "id": "retry", "label": "Retry Stuck Threads" },
+    { "id": "edit-guide", "label": "Edit Guide" },
+    { "id": "forget", "label": "Forget Learned Corrections" }
+  ],
   "contract": 1
 }

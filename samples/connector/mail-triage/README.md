@@ -18,14 +18,16 @@ Every minute:
    …), automatic replies, and senders on the skip list.
 3. **Asks the model** about each thread with new mail, oldest first, with the whole thread (its last
    12 messages) and what you said about yourself. It answers create, update, or ignore, how sure it
-   is, a title, a summary, priority, type, due date, and why. It gets a calendar of the days around
+   is, a title, a summary, priority, type, due date, why, the details needed to work on it (ids,
+   customer, system, error text), and next steps. It follows [your guide](#your-guide) and
+   [what it learned from your edits](#it-learns-from-your-edits). It gets a calendar of the days around
    the mail to read "by Friday" from, but a small model can still pick the wrong week: check the
    due date when you take the card.
 4. **Writes the board** in one transaction per thread.
 
 | The model says | On the board |
 |---|---|
-| create, sure | A card in **New cards go to** (To Do), labelled `Email`, tied to the thread |
+| create, sure | A card (see [What a card holds](#what-a-card-holds))  in **New cards go to** (To Do), labelled `Email`, tied to the thread |
 | create, unsure | A card in **Unsure cards go to** (Triage), labelled `Email` and `Needs review` |
 | update | A dated note on the card. Title, priority, due date, and labels never change; a new deadline goes in the note. |
 | resolved | The note says "Looks resolved." The card isn't moved to Done; you do that. |
@@ -95,12 +97,59 @@ Or fill the same in Settings › Connectors.
 Mail from before **Process mail since** is kept but not read. A new message on such a thread makes
 the whole thread count. Reset moves the start to the next run.
 
+### What a card holds
+
+The summary and any deadline, then **Details** (one fact per line, copied from the mail), **Next
+steps** as a checklist, **Links** from the mail (unsubscribe, privacy, and `mailto:` links left
+out), **Latest email** (who sent it, when, and its text quoted, about 1,500 characters, without the
+earlier quoted history), why the model chose this, and the thread's id last. A later note on the
+card adds the new details, steps, and links too.
+
+### Your guide
+
+A Markdown file of rules the model reads with every thread. Rules there win over the connector's
+own defaults (never over the answer's format). Use it for what the role text can't say well:
+
+```markdown
+## Mine or not
+- Portal mail ("Case ID P000… has been Dispatched to …") is mine only when dispatched to me.
+## Titles
+- Start with the case id, then the customer, then what to do.
+## Priority
+- Portal priority 1 is urgent, 2 high, 3 medium, 4 low.
+## Details to keep
+- Case id, customer, environment (PROD, TEST), FSM version, the error text.
+```
+
+**Edit Guide** (`openboard connector run mail-triage --action edit-guide`) opens it in your text
+editor. With **Guide for the model** empty it's `guide.md` in the `MailTriage` folder beside the
+store, made the first time with headings and examples inside `<!-- -->`. Comments never reach the
+model, so the starter changes nothing until you write your own rules. The model reads the first
+6,000 characters. It reads the file again every run, so a change applies to the next thread.
+
+### It learns from your edits
+
+The model isn't trained; it's shown your corrections. For each card it made, the connector keeps
+what it wrote, and every ten minutes compares that with the card now:
+
+- you renamed it, or changed its priority, type, or due date;
+- it was unsure (Triage, `Needs review`) and you kept it: moved it on, or took the label off;
+- you archived it before it was done, or deleted it: not yours.
+
+Each change becomes a correction, logged as "Learned from SEC-12: …". The model gets up to eight
+with each thread, the ones from the same sender first, then the same domain, then the newest; the
+last 60 are kept. Changing a field back removes its correction. **Forget Learned Corrections**
+(`--action forget`) clears them all. Cards made before version 0.2 have no record of what was
+written, so they teach nothing. A correction is a hint to a small model, not a rule: when it should
+always hold, put it in your guide.
+
 ## Privacy
 
 Everything stays on your Mac: the mail files, the cache, and the model. The `network` permission
 is there because it talks to Ollama over HTTP; with the default address that's this Mac only. Mail
 text is passed to the model as data, and only the fields above reach the board, so a message can't
-make it do anything else.
+make it do anything else. The guide and the corrections (`MailTriage/lessons.json`, which holds
+the sender's address and the subject of each corrected card) stay on this Mac too.
 
 ## When something's wrong
 
@@ -118,7 +167,7 @@ make it do anything else.
 - **A card you expected didn't come**: `openboard connector log mail-triage` has a line for each
   thread the model read: its decision, confidence, and reason. Mail older than the start (the
   first run, or **Process mail since**) is logged as kept, not read. If the model got it wrong, add
-  to **About your role**. `ollama ps` shows whether the model is loaded right now.
+  a rule to your guide, or correct the card and let it learn. `ollama ps` shows whether the model is loaded right now.
 
 ## Limits
 

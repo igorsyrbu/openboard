@@ -41,8 +41,9 @@ def check(condition, what):
 # --- A fake Ollama ------------------------------------------------------------------------------
 
 def answer(decision="create", confidence="high", title="Do the thing", summary="Asked to do the thing.",
-           priority="medium", due=None, resolved=False, committed=False, reason="Asked directly.", ask=False):
-    return {"decision": decision, "confidence": confidence, "title": title, "summary": summary,
+           priority="medium", due=None, resolved=False, committed=False, reason="Asked directly.", ask=False,
+           details=(), steps=()):
+    return {"details": list(details), "steps": list(steps), "decision": decision, "confidence": confidence, "title": title, "summary": summary,
             "priority": priority, "type": "task", "due": due, "resolved": resolved,
             "user_committed": committed, "new_ask": ask, "reason": reason}
 
@@ -52,6 +53,7 @@ class FakeOllama(http.server.BaseHTTPRequestHandler):
     mode = "ok"       # ok, 404, garbage
     calls = 0
     prompts = []
+    systems = []
     models = ["qwen3:14b"]
 
     def log_message(self, *args):
@@ -79,6 +81,7 @@ class FakeOllama(http.server.BaseHTTPRequestHandler):
             return self.reply(200, {"message": {"content": "sure! here you go"}})
         prompt = body["messages"][1]["content"]
         FakeOllama.prompts.append(prompt)
+        FakeOllama.systems.append(body["messages"][0]["content"])
         subject = prompt.rsplit("Subject: ", 1)[1].split("\n", 1)[0].removeprefix("RE: ")
         self.reply(200, {"message": {"role": "assistant",
                                      "content": json.dumps(FakeOllama.answers.get(subject, answer("ignore")))}})
@@ -619,6 +622,72 @@ def real_shape(url):
         shutil.rmtree(root)
 
 
+def guide_and_learning(url):
+    """Fuller cards, the user's guide in the prompt, and lessons from what the user changed on cards."""
+    root = tempfile.mkdtemp(prefix="mail-triage-learn-")
+    try:
+        w = World(root, url)
+        answers, systems = FakeOllama.answers, FakeOllama.systems
+        answers["Case P100 dispatched"] = answer(
+            title="Look at case P100", priority="medium",
+            details=["Case: P100", "Customer: ACME", "", 7], steps=["Open the case", "Call the site"])
+        body = ('<p>Case P100 is yours.</p><p><a href="https://portal.example/case/P100">Open case</a> '
+                '<a href="https://portal.example/unsubscribe">Unsubscribe</a> '
+                '<a href="mailto:x@corp.example">Mail us</a></p>')
+        w.mail_file("conv-p100", "Case P100 dispatched", sender=("Portal", "portal@corp.example"), body=body)
+        w.run()
+        guide = os.path.join(root, "MailTriage", "guide.md")
+        check(os.path.exists(guide), "a starter guide is made beside the store")
+        check("'s guide" not in systems[-1], "the starter guide is all comments, so the model gets none of it")
+        notes = w.card("conv-p100")["notes"]
+        check("**Details**\n- Case: P100\n- Customer: ACME\n- 7\n" in notes and "- [ ] Call the site" in notes,
+              "the card lists the details and next steps\n" + notes)
+        check("[Open case](https://portal.example/case/P100)" in notes and "unsubscribe" not in notes
+              and "mailto" not in notes, "the card links the mail's links, not unsubscribe or mailto")
+        check("**Latest email**" in notes and "> Case P100 is yours." in notes,
+              "the card quotes the newest email")
+
+        with open(guide, "w") as file:
+            file.write("# Rules\n<!-- secret example -->\n- Portal mail is mine only when dispatched to me.\n"
+                       "## Empty\n<!-- nothing -->\n")
+        answers["Case P200 dispatched"] = answer(title="Look at case P200", confidence="low")
+        w.mail_file("conv-p200", "Case P200 dispatched", sender=("Portal", "portal@corp.example"))
+        w.tick()
+        w.run()
+        check("Portal mail is mine only when dispatched to me." in systems[-1] and "secret example" not in
+              systems[-1] and "## Empty" not in systems[-1], "the guide goes to the model without its comments")
+
+        p100, p200 = w.card("conv-p100")["id"], w.card("conv-p200")["id"]
+        w.ob("edit", p100, "--title", "P100 · ACME · Check dispatch", "--priority", "urgent")
+        w.ob("archive", p200)
+        w.tick(11)
+        answers["Case P300 dispatched"] = answer(title="Look at case P300")
+        w.mail_file("conv-p300", "Case P300 dispatched", sender=("Portal", "portal@corp.example"))
+        w.run()
+        taught = systems[-1]
+        check("renamed it 'P100 · ACME · Check dispatch'" in taught and "priority medium was changed to urgent"
+              in taught, "a renamed, reprioritised card teaches the next prompt\n" + taught[-900:])
+        check("threw the card away" in taught, "an archived unfinished card teaches 'not mine'")
+        check("Learned from " + p100 in w.ob("connector", "log", "mail-triage").stdout, "the log names each lesson")
+
+        w.ob("edit", p100, "--title", "Look at case P100")
+        w.tick(11)
+        answers["Case P400 dispatched"] = answer(title="Look at case P400")
+        w.mail_file("conv-p400", "Case P400 dispatched", sender=("Portal", "portal@corp.example"))
+        w.run()
+        check("renamed it" not in systems[-1] and "changed to urgent" in systems[-1],
+              "changing a field back takes its lesson away")
+
+        check("Forgot 2 learned corrections" in w.run("--action", "forget")["status"], "Forget clears the lessons")
+        answers["Case P500 dispatched"] = answer(title="Look at case P500")
+        w.mail_file("conv-p500", "Case P500 dispatched", sender=("Portal", "portal@corp.example"))
+        w.tick()
+        w.run()
+        check("Corrections" not in systems[-1], "after Forget the model gets no corrections")
+    finally:
+        shutil.rmtree(root)
+
+
 def checks(url):
     root = tempfile.mkdtemp(prefix="mail-triage-check-")
     try:
@@ -651,6 +720,7 @@ def main():
         scenarios(World(root, url))
         backfill(url)
         real_shape(url)
+        guide_and_learning(url)
         checks(url)
     except AssertionError as error:
         print("FAIL " + str(error))
