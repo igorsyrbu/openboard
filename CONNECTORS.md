@@ -20,6 +20,11 @@ openboard connector run inbox
 S3-compatible bucket (Cloudflare R2, Backblaze B2, MinIO, AWS S3), encrypted on the device. It shows
 secrets, Validate, the change feed with a saved place, and `apply`.
 
+`samples/connector/mail-triage/` turns work email into cards: Power Automate saves each email as a
+file in OneDrive, and a model running locally in Ollama decides which threads are yours. It shows
+`connect` and `connect-state` (one card per thread, written once even after a crash), batches, and
+the `links` and `network` permissions.
+
 Contract version: **1**.
 
 ## The folder
