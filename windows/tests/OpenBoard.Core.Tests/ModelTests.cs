@@ -5,6 +5,17 @@ namespace OpenBoard.Core.Tests;
 
 public class ModelTests
 {
+    [Theory]
+    [InlineData("a", 1, 3)]
+    [InlineData("b", 0, 1)]
+    [InlineData("a", 0, 1)]
+    [InlineData("x", 1, 2)]
+    [InlineData("new", 2, 4)]
+    public void SwimlaneSlotsRespectOtherRows(string id, int slot, int expected)
+    {
+        Assert.Equal(expected, AppModel.SwimlaneIndex(["first", "a", "x", "b", "last"], ["a", "b"], id, slot));
+    }
+
     [Fact]
     public void OpensTheLastProjectOnLaunch()
     {
