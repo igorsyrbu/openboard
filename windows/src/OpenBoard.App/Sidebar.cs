@@ -141,7 +141,7 @@ public sealed class SidebarView
                 var kind = item.Task?.Kind.ToString() ?? "";
                 parts.Append("P").Append(item.Pin.Id).Append(':').Append(title).Append(':').Append(kind).Append(selected ? '*' : '.');
             }
-            foreach (var m in Model.ModulesFor(currentId)) parts.Append("M").Append(m.Id).Append(':').Append(m.Name).Append(';');
+            foreach (var m in Model.ModulesFor(currentId)) parts.Append("M").Append(m.Archived).Append(m.Id).Append(':').Append(m.Name).Append(';');
             foreach (var l in Model.LabelsFor(currentId)) parts.Append("L").Append(l.Id).Append(':').Append(l.Name).Append(':').Append(l.Color).Append(';');
         }
         return parts.ToString();
@@ -226,7 +226,7 @@ public sealed class SidebarView
         }
         if (shell.Settings.Bool(SettingKey.SidebarShowsPlanning))
         {
-            var modules = Model.ModulesFor(project.Id);
+            var modules = Model.ModulesFor(project.Id).Where(module => !module.Archived).ToList();
             if (modules.Count > 0)
             {
                 column.Children.Add(Section("modules", "Modules", modules.Select(module =>
