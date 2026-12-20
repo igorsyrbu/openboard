@@ -22,6 +22,35 @@ secrets, Validate, the change feed with a saved place, and `apply`.
 
 Contract version: **1**.
 
+## Finish tasks when GitHub pull requests merge
+
+[GitHub PR merges](samples/connector/github-merges/) checks a public GitHub repository every
+15 minutes while OpenBoard or `openboard connector serve` is running. It uses Python 3.8 or
+later with the standard library. On Windows, put `py` or `python` on PATH.
+
+From the repository root, replace `WEB`, `WEB-12`, `owner/repo` and the pull request number
+with your own. Review the preview before enabling the schedule.
+
+```bash
+openboard connector add samples/connector/github-merges --yes
+openboard connector set github-merges repository owner/repo --project WEB
+openboard connector enable github-merges --project WEB
+openboard link WEB-12 evidence https://github.com/owner/repo/pull/42
+openboard connector run github-merges --check
+openboard connector enable github-merges
+```
+
+Enabling a project opts in **all existing and future PR evidence links** there. Repeat the
+project settings for each additional project. When every linked GitHub PR has merged in
+the configured repository, the connector moves the task to Done and appends the links and
+merge times to its notes. Closing a PR without merging leaves the task open. A PR in a
+different repository also keeps it open. Use the main PR URL, without a subpage like
+`/files`. The connector skips archived, completed and actively claimed tasks.
+
+Requests use the public GitHub API without a token. Task text stays local. On a network or
+rate limit error, the connector reports the failure and retries on the next scheduled run.
+To stop automatic updates, run `openboard connector disable github-merges`.
+
 ## The folder
 
 ```
