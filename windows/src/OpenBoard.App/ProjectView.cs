@@ -969,10 +969,11 @@ public sealed class ProjectView
                 Ui.Button("New Module", () => Model.IsCreatingModule = true, accent: true)).Margin(0, 80, 0, 0);
         }
         var grid = new VariableSizedWrapGrid { Orientation = Orientation.Horizontal, ItemWidth = 300, ItemHeight = 220, Margin = new Thickness(24) };
-        foreach (var module in Model.Modules)
+        foreach (var module in Model.Modules.Where(module => !module.Archived))
         {
             var progress = Parts.Progress(Model.TasksInModule(module));
             var more = Ui.IconButton("", "More", () => { }, 14);
+            more.Id($"module-menu-{module.Name}");
             more.Flyout = Parts.ModuleMenu(shell, module);
             var view = Ui.Button("View on Board", () => Model.ShowWorkItems(module: module));
             view.HorizontalAlignment = HorizontalAlignment.Stretch;
@@ -989,7 +990,18 @@ public sealed class ProjectView
             card.ContextFlyout = Parts.ModuleMenu(shell, module);
             grid.Children.Add(card);
         }
-        return grid.Id("modules-page", "Project modules");
+        grid.Id("modules-page", "Project modules");
+        var archived = Model.Modules.Where(module => module.Archived).ToList();
+        if (archived.Count == 0) return grid;
+        var section = Ui.Column(8, Ui.Subtitle("Archived"));
+        section.Margin = new Thickness(24, 0, 24, 24);
+        foreach (var module in archived)
+        {
+            var restore = Ui.Button("Restore", () => Model.SetModuleArchived(module, false))
+                .Id($"module-restore-{module.Name}", $"Restore {module.Name}");
+            section.Children.Add(Ui.Card(Ui.Columns("*,auto", Ui.Text(module.Name, wrap: true), restore)));
+        }
+        return Ui.Column(0, grid.Children.Count > 0 ? grid : null, section);
     }
 
 

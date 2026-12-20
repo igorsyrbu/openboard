@@ -285,6 +285,7 @@ fn dispatch(store: &ProjectStore, method: &str, args: &Value) -> Result<Result<V
         "modules" => to_json(store.modules(a.get("project_id")?)),
         "create_module" => to_json(store.create_module(a.get("project_id")?, a.get("name")?, a.get("description")?)),
         "update_module" => to_json(store.update_module(a.get::<Module>("module")?)),
+        "set_module_archived" => to_json(store.set_module_archived(a.get("id")?, a.get("archived")?)),
         "delete_module" => to_json(store.delete_module(a.get("id")?)),
 
         "pins" => to_json(store.pins(a.get("project_id")?)),
@@ -466,6 +467,24 @@ mod tests {
         let fresh = self::store();
         let summary = ok(call(&fresh, "import_json", &json!({ "json": exported, "mode": "replace" })));
         assert_eq!(summary, json!({ "projects": 1, "tasks": 1 }));
+    }
+
+    #[test]
+    fn archives_and_restores_a_module() {
+        let store = store();
+        let project = ok(call(&store, "create_project", &json!({"name": "Mobile"})));
+        let module = ok(call(
+            &store,
+            "create_module",
+            &json!({"project_id": project["id"], "name": "Launch", "description": ""}),
+        ));
+        assert_eq!(module["archived"], false);
+        for archived in [true, false] {
+            let saved = ok(call(&store, "set_module_archived", &json!({"id": module["id"], "archived": archived})));
+            assert_eq!(saved["archived"], archived);
+            let modules = ok(call(&store, "modules", &json!({"project_id": project["id"]})));
+            assert_eq!(modules[0]["archived"], archived);
+        }
     }
 
     #[test]

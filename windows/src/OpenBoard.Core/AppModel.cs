@@ -446,7 +446,7 @@ public sealed class AppModel : INotifyPropertyChanged
         foreach (var pin in pins)
         {
             if (pin.Kind == PinKind.Task && tasks.FirstOrDefault(task => task.Id == pin.ItemId) is { } task) items.Add(new PinnedItem(pin, task, null));
-            if (pin.Kind == PinKind.Module && modules.FirstOrDefault(module => module.Id == pin.ItemId) is { } module) items.Add(new PinnedItem(pin, null, module));
+            if (pin.Kind == PinKind.Module && modules.FirstOrDefault(module => !module.Archived && module.Id == pin.ItemId) is { } module) items.Add(new PinnedItem(pin, null, module));
         }
         return items;
     }
@@ -1156,6 +1156,14 @@ public sealed class AppModel : INotifyPropertyChanged
             : Attempt(() => Store.UpdateModule(module)) is not null;
         ReloadTasks();
         return saved;
+    }
+
+    public void SetModuleArchived(Module module, bool archived)
+    {
+        if (Attempt(() => Store.SetModuleArchived(module.Id, archived)) is null) return;
+        if (archived && ModuleFilter == module.Id) ModuleFilter = null;
+        ReloadTasks();
+        ReloadPins();
     }
 
     public void DeleteModule(Module module)
