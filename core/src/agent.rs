@@ -267,6 +267,25 @@ pub const TOOLS: &[Tool] = &[
         },
     },
     Tool {
+        name: "start_timer",
+        description: "Start a timer on a work item. One already running on it stops first and keeps its time.",
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description": "Task id, like WEB-12" },
+                    "note": { "type": "string" }
+                },
+                "required": ["id"]
+            })
+        },
+    },
+    Tool {
+        name: "stop_timer",
+        description: "Stop the timer running on a work item and log its time. `entry` is null when none was running.",
+        schema: || json!({ "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] }),
+    },
+    Tool {
         name: "list_time",
         description: "List logged time entries and total seconds for a work item.",
         schema: || json!({ "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] }),
@@ -2776,6 +2795,8 @@ mod tests {
                 "release_task",
                 "archive_task",
                 "log_time",
+                "start_timer",
+                "stop_timer",
                 "list_time",
                 "restore_task",
                 "link_task",
