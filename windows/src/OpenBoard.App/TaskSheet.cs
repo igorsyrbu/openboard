@@ -145,14 +145,20 @@ public static class TaskSheet
             if (dialog is not null) dialog.IsPrimaryButtonEnabled = CanFinish();
         }
         UpdateSave();
+        var isTitleComposing = Ui.TrackComposition(title, () =>
+        {
+            draft.Title = title.Text;
+            UpdateSave();
+        });
         title.TextChanged += (_, _) =>
         {
+            if (isTitleComposing()) return;
             draft.Title = title.Text;
             UpdateSave();
         };
         title.KeyDown += (_, e) =>
         {
-            if (e.Key != VirtualKey.Enter) return;
+            if (isTitleComposing() || e.Key != VirtualKey.Enter) return;
             e.Handled = true;
             if (Finish()) close();
         };
