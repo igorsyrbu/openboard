@@ -24,8 +24,8 @@ const FORMAT: &str = "openboard";
 /// Older files still import:
 /// tasks land in lanes by status and get keys and numbers on the way in, and projects get the
 /// default theme.
-const VERSION: u32 = 15;
-const PARENT_VERSION: u32 = 15;
+const VERSION: u32 = 16;
+const PARENT_VERSION: u32 = 16;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 #[serde(rename_all = "lowercase")]
@@ -752,13 +752,15 @@ mod tests {
         let mut file: serde_json::Value = serde_json::from_str(&store.export_json().unwrap()).unwrap();
 
         // Made before parents: merging it keeps the ones the store has.
-        let mut old = file.clone();
-        old["version"] = 14.into();
-        old["tasks"].as_array_mut().unwrap().iter_mut().for_each(|task| {
-            task.as_object_mut().unwrap().remove("parent_id");
-        });
-        store.import_json(old.to_string(), ImportMode::Merge).unwrap();
-        assert_eq!(parents(&store), [None, Some(one.id.clone())]);
+        for version in [14, 15] {
+            let mut old = file.clone();
+            old["version"] = version.into();
+            old["tasks"].as_array_mut().unwrap().iter_mut().for_each(|task| {
+                task.as_object_mut().unwrap().remove("parent_id");
+            });
+            store.import_json(old.to_string(), ImportMode::Merge).unwrap();
+            assert_eq!(parents(&store), [None, Some(one.id.clone())], "version {version}");
+        }
 
         // A loop in the file loses one parent, and both items can still be edited.
         for task in file["tasks"].as_array_mut().unwrap() {
