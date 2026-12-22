@@ -65,7 +65,7 @@ Headline gaps:
 | Peek sidebar from the left edge when hidden | ✅ 6pt strip, 350ms grace | ✅ 6pt strip, 350ms grace | ❌ |
 | Page frame (rounded card inset around the page) | ✅ width/corner/full-screen options | ✅ same options, Ctrl+Alt+F | ◐ fixed card (12px corners, 8px inset, none on the left beside the sidebar), always on; no options or shortcut |
 | Window size/position persisted | ✅ frame autosaved by name | ✅ bounds incl. maximized, 800×560 min | ❌ no persistence in code |
-| Launch failure screen + error surfacing | ✅ "Can't Open Your Data" + error alert | ✅ failure window + closable InfoBar | ◐ no failure screen: a store that won't open prints to stderr and quits; AlertDialog on failed actions |
+| Launch failure screen + error surfacing | ✅ "Can't Open Your Data" + error alert | ✅ failure window with Retry and the data and backup folders + closable InfoBar | ◐ no failure screen: a store that won't open prints to stderr and quits; AlertDialog on failed actions |
 | One-open-at-a-time overlay rule | ✅ 15 presentation cases, mutually exclusive | ✅ Presentation enum, mutually exclusive | ◐ modal dialogs independent; no central arbitration |
 | Project dots + number-key project switching | ✅ ⌃1–9, ⌥⌘←/→, ⌘P list | ✅ Alt+1–9, Ctrl+Alt+←/→, Ctrl+P list | ◐ Alt+1–9 and dots (all shown, no 4-dot scroll window); no prev/next shortcut, no project list |
 | Swipe/wheel pager between projects | ✅ trackpad swipe over the sidebar, rubber-band + overscroll "+" page | ✅ horizontal wheel over the sidebar (Shift-wheel anywhere) + overscroll "+" page | ◐ sideways scroll over the sidebar steps one project; no slide, overscroll page, or theme blend |
