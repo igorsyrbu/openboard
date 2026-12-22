@@ -348,3 +348,15 @@ public class AppIconTests
             McpCommand.Wsl(@"C:\Program Files\OpenBoard\bin\openboard.exe"));
     }
 }
+
+public class IconSearchTests
+{
+    [Fact]
+    public void MatchesWordsBeforeCollapsingSharedGlyphs()
+    {
+        Assert.Contains("globe.americas.fill", ProjectIcons.Search("AMERICAS globe"));
+        Assert.Empty(ProjectIcons.Search("missing-symbol-name"));
+        var icons = ProjectIcons.Search(" ").ToList();
+        Assert.Equal(icons.Count, icons.Select(n => ProjectIcons.VectorPath(n) ?? ProjectIcons.Glyph(n)).Distinct().Count());
+    }
+}
