@@ -1696,9 +1696,15 @@ public sealed class BoardView
         drag = null;
         HighlightDropTarget(finished, null);
         Model.IsDragging = false;
-        if (finished.TargetSwimlane is { } targetRow && finished.TargetLane is { } targetLaneId)
+        if (finished.TargetSwimlane is { } targetRow && finished.TargetLane is { } targetLaneId
+            && Model.Lanes.FirstOrDefault(lane => lane.Id == targetLaneId) is { } targetLane)
         {
             var task = finished.Task;
+            var laneIds = Model.TasksIn(targetLane).Select(item => item.Id).ToList();
+            var cutoff = Settings.Choice(SettingKey.DoneWindow, DoneWindow.Month).CutoffMillis();
+            var cellIds = Model.VisibleTasks(targetLane, cutoff).Where(item => MatchesSwimlane(item, targetRow))
+                .Select(item => item.Id).ToList();
+            var index = AppModel.SwimlaneIndex(laneIds, cellIds, task.Id, finished.Slot);
             switch (targetRow.Mode)
             {
                 case SwimlaneGroup.Priority when targetRow.PriorityValue is { } p && task.Priority != p:
@@ -1711,13 +1717,7 @@ public sealed class BoardView
                     Model.MoveTaskToLabel(task, finished.SourceSwimlane?.ValueId, targetRow.ValueId);
                     break;
             }
-            if (Model.Lanes.FirstOrDefault(l => l.Id == targetLaneId) is { } targetLane)
-            {
-                if (targetLane.Id != task.LaneId)
-                {
-                    Model.MoveTask(task.Id, targetLane, finished.Slot);
-                }
-            }
+            if (index >= 0 && index != laneIds.IndexOf(task.Id)) Model.MoveTask(task.Id, targetLane, index);
         }
         else if (finished.TargetLane is { } laneId && laneViews.TryGetValue(laneId, out var view))
         {

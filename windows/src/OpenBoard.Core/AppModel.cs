@@ -63,7 +63,7 @@ public sealed record PinnedItem(Pin Pin, TaskItem? Task, Module? Module);
 public enum Presentation
 {
     Search, NewTask, ThemeEditor, IconEditor, ManageProjects, Archive, ProjectSettings,
-    ProjectDeletion, LaneRename, LaneDeletion, TaskDeletion, AddLink, ModuleEditor, NewModule, ProjectList,
+    ProjectDeletion, LaneRename, LaneDeletion, ModuleDeletion, TaskDeletion, AddLink, ModuleEditor, NewModule, ProjectList,
 }
 
 public interface IPager
@@ -421,7 +421,7 @@ public sealed class AppModel : INotifyPropertyChanged
         foreach (var pin in pins)
         {
             if (pin.Kind == PinKind.Task && tasks.FirstOrDefault(task => task.Id == pin.ItemId) is { } task) items.Add(new PinnedItem(pin, task, null));
-            if (pin.Kind == PinKind.Module && modules.FirstOrDefault(module => module.Id == pin.ItemId) is { } module) items.Add(new PinnedItem(pin, null, module));
+            if (pin.Kind == PinKind.Module && modules.FirstOrDefault(module => !module.Archived && module.Id == pin.ItemId) is { } module) items.Add(new PinnedItem(pin, null, module));
         }
         return items;
     }
@@ -736,6 +736,12 @@ public sealed class AppModel : INotifyPropertyChanged
         get => lanePendingDeletion;
         set { if (Set(ref lanePendingDeletion, value) && value is not null) Opened(Presentation.LaneDeletion); }
     }
+    private Module? modulePendingDeletion;
+    public Module? ModulePendingDeletion
+    {
+        get => modulePendingDeletion;
+        set { if (Set(ref modulePendingDeletion, value) && value is not null) Opened(Presentation.ModuleDeletion); }
+    }
 
     private TaskItem? taskPendingDeletion;
     public TaskItem? TaskPendingDeletion
@@ -779,6 +785,7 @@ public sealed class AppModel : INotifyPropertyChanged
         : ProjectPendingDeletion is not null ? Presentation.ProjectDeletion
         : LaneBeingRenamed is not null ? Presentation.LaneRename
         : LanePendingDeletion is not null ? Presentation.LaneDeletion
+        : ModulePendingDeletion is not null ? Presentation.ModuleDeletion
         : TaskPendingDeletion is not null ? Presentation.TaskDeletion
         : TaskAddingLink is not null ? Presentation.AddLink
         : ModuleBeingEdited is not null ? Presentation.ModuleEditor
@@ -804,6 +811,7 @@ public sealed class AppModel : INotifyPropertyChanged
             if (kept != Presentation.ProjectDeletion) ProjectPendingDeletion = null;
             if (kept != Presentation.LaneRename) LaneBeingRenamed = null;
             if (kept != Presentation.LaneDeletion) LanePendingDeletion = null;
+            if (kept != Presentation.ModuleDeletion) ModulePendingDeletion = null;
             if (kept != Presentation.TaskDeletion) TaskPendingDeletion = null;
             if (kept != Presentation.AddLink) TaskAddingLink = null;
             if (kept != Presentation.ModuleEditor) ModuleBeingEdited = null;
@@ -829,6 +837,7 @@ public sealed class AppModel : INotifyPropertyChanged
         ProjectPendingDeletion = null;
         LaneBeingRenamed = null;
         LanePendingDeletion = null;
+        ModulePendingDeletion = null;
         TaskPendingDeletion = null;
         TaskAddingLink = null;
         ModuleBeingEdited = null;
@@ -1173,6 +1182,14 @@ public sealed class AppModel : INotifyPropertyChanged
         return saved;
     }
 
+    public void SetModuleArchived(Module module, bool archived)
+    {
+        if (Attempt(() => Store.SetModuleArchived(module.Id, archived)) is null) return;
+        if (archived && ModuleFilter == module.Id) ModuleFilter = null;
+        ReloadTasks();
+        ReloadPins();
+    }
+
     public void DeleteModule(Module module)
     {
         Attempt(() => Store.DeleteModule(module.Id));
@@ -1314,6 +1331,18 @@ public sealed class AppModel : INotifyPropertyChanged
         if (lane.ProjectId == SelectedProject?.Id) InsertLocally(task, atTop);
         else ReloadTasks();
         return true;
+    }
+
+    // The store indexes the whole lane after removing the moving task. A swimlane
+    // slot counts only visible cards in one row, so anchor it to a neighboring card.
+    public static int SwimlaneIndex(List<string> lane, List<string> cell, string moving, int slot)
+    {
+        var original = lane.IndexOf(moving);
+        if (original >= 0 && (cell.Count == 0 || cell.IndexOf(moving) == slot)) return original;
+        var others = lane.Where(id => id != moving).ToList();
+        var visible = cell.Where(id => id != moving).ToList();
+        if (visible.Count == 0) return original >= 0 ? original : others.Count;
+        return slot >= visible.Count ? others.IndexOf(visible[^1]) + 1 : others.IndexOf(visible[slot]);
     }
 
     public void MoveTask(string taskId, Lane lane, int index)

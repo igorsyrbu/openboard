@@ -145,6 +145,8 @@ public sealed class TaskPanel
             var day = due.Date is { } date ? Day.String(date.DateTime) : null;
             if (day != task.DueDate) Model.Save(task with { DueDate = day }, task);
         };
+        var today = Ui.Button("Today", () => due.Date = new DateTimeOffset(Day.Now().Date))
+            .Id("panel-today", "Set due date to today").Margin(4, 0, 0, 0);
         clearDue = Ui.IconButton("", "No due date", () => due.Date = null, 10).Id("panel-clear-due");
         var copy = Ui.IconButton("", "Copy ID", () =>
         {
@@ -162,7 +164,7 @@ public sealed class TaskPanel
             Property("Type", "", kind),
             Property("Priority", "", priority),
             Property("Labels", "", labels),
-            Property("Due date", "", Ui.Columns("*,auto", due, clearDue)),
+            Property("Due date", "", Ui.Columns("*,auto,auto", due, today, clearDue)),
             Property("Module", "", module),
             agentRow = Property("Agent", "\uE945", agent));
         var notesGroup = Ui.Column(6,

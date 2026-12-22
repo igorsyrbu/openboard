@@ -241,7 +241,8 @@ public static class Parts
                 if (pinned) model.Unpin(PinKind.Module, module.Id); else model.PinItem(PinKind.Module, module.Id);
             }, pinned ? "" : ""),
             Ui.Separator(),
-            Ui.Item("Delete", () => model.DeleteModule(module), ""));
+            Ui.Item("Archive Module", () => model.SetModuleArchived(module, true), id: "module-archive"),
+            Ui.Item("Delete…", () => model.ModulePendingDeletion = module, ""));
     }
 
     public static (int Done, int Total, double Fraction, string Percent) Progress(IEnumerable<TaskItem> tasks)

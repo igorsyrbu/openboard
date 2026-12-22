@@ -93,6 +93,7 @@ public sealed record Cycle
 
 public sealed record Module
 {
+    public bool Archived { get; set; }
     public string Id { get; set; } = "";
     public string ProjectId { get; set; } = "";
     public string Name { get; set; } = "";

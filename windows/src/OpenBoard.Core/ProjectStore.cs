@@ -97,6 +97,7 @@ public sealed class ProjectStore : IDisposable
     public List<Module> Modules(string projectId) => Call<List<Module>>("modules", new { project_id = projectId });
     public Module CreateModule(string projectId, string name, string description) => Call<Module>("create_module", new { project_id = projectId, name, description });
     public Module UpdateModule(Module module) => Call<Module>("update_module", new { module });
+    public Module SetModuleArchived(string id, bool archived) => Call<Module>("set_module_archived", new { id, archived });
     public void DeleteModule(string id) => Run("delete_module", new { id });
 
 
