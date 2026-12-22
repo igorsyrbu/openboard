@@ -146,7 +146,7 @@ impl Connectors {
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
-            // CREATE_NO_WINDOW: scheduled console programs must not interrupt the desktop.
+            // CREATE_NO_WINDOW: scheduled and manual connector runs must not flash a console window.
             command.creation_flags(0x08000000);
         }
         let spawned = command
