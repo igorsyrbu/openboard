@@ -54,7 +54,9 @@ public sealed class MainWindow : Window
         VerticalAlignment = VerticalAlignment.Center,
     };
     private readonly Grid body = new();
-    private const double InspectorWidth = 356;
+    private readonly ResizeGrip inspectorGrip = new(trailing: true) { Visibility = Visibility.Collapsed };
+    private double preferredInspectorWidth;
+    private double InspectorWidth => Inspector.Width(preferredInspectorWidth, pageGrid.ActualWidth);
     private readonly ColumnDefinition sidebarColumn = new();
     private readonly Canvas sidebarHost = new() { HorizontalAlignment = HorizontalAlignment.Left };
     private readonly RectangleGeometry sidebarClip = new();
@@ -111,6 +113,7 @@ public sealed class MainWindow : Window
     {
         Model = model;
         Launch = launch;
+        preferredInspectorWidth = Settings.Double(SettingKey.InspectorWidth);
         Title = "OpenBoard";
         ExtendsContentIntoTitleBar = true;
         AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
@@ -261,12 +264,26 @@ public sealed class MainWindow : Window
         inspectorHost.Clip = inspectorClip;
         inspectorHost.SizeChanged += (_, e) =>
             inspectorClip.Rect = new Windows.Foundation.Rect(0, 0, e.NewSize.Width, e.NewSize.Height);
-        pageGrid.SizeChanged += (_, e) => taskPanel.Element.Height = e.NewSize.Height;
+        pageGrid.SizeChanged += (_, e) =>
+        {
+            taskPanel.Element.Height = e.NewSize.Height;
+            if (shownInspector && !inspectorMotion.IsRunning) SetInspectorWidth();
+        };
         taskPanel.Element.Width = InspectorWidth;
         taskPanel.Element.RenderTransform = inspectorPosition;
         inspectorHost.Children.Add(taskPanel.Element);
         Grid.SetColumn(inspectorHost, 1);
         pageGrid.Children.Add(inspectorHost);
+        inspectorGrip.HorizontalAlignment = HorizontalAlignment.Left;
+        inspectorGrip.CurrentWidth = () => InspectorWidth;
+        inspectorGrip.Resized += width =>
+        {
+            preferredInspectorWidth = Inspector.Width(width, pageGrid.ActualWidth);
+            SetInspectorWidth();
+        };
+        inspectorGrip.Finished += () => Settings.Set(SettingKey.InspectorWidth, preferredInspectorWidth);
+        Grid.SetColumn(inspectorGrip, 1);
+        pageGrid.Children.Add(inspectorGrip);
         pageCard.Child = pageGrid;
         pageCard.BorderThickness = new Thickness(1);
         Grid.SetColumn(pageCard, 1);
@@ -607,7 +624,7 @@ public sealed class MainWindow : Window
             {
                 shownInspector = true;
                 inspectorMotion.AnimateTo(InspectorWidth, SpringParameters.Panel,
-                    LayoutInspector, () => LayoutInspector(InspectorWidth));
+                    LayoutInspector, SetInspectorWidth);
             }
             else if (!inspectorMotion.IsRunning)
             {
@@ -635,8 +652,16 @@ public sealed class MainWindow : Window
         }
     }
 
+    private void SetInspectorWidth()
+    {
+        inspectorMotion.Snap(InspectorWidth);
+        LayoutInspector(InspectorWidth);
+    }
+
     private void LayoutInspector(double rawWidth)
     {
+        taskPanel.Element.Width = InspectorWidth;
+        inspectorGrip.Visibility = shownInspector && !inspectorMotion.IsRunning ? Visibility.Visible : Visibility.Collapsed;
         var visible = Math.Clamp(rawWidth, 0, InspectorWidth);
         inspectorColumn.Width = new GridLength(visible);
         inspectorHost.Width = visible;
@@ -782,7 +807,7 @@ public sealed class MainWindow : Window
             AppIcon.Apply(this, Settings);
             return;
         }
-        if (key is SettingKey.LastProjectId or SettingKey.LastBackupAt or SettingKey.WindowBounds or SettingKey.SidebarWidth) return;
+        if (key is SettingKey.LastProjectId or SettingKey.LastBackupAt or SettingKey.WindowBounds or SettingKey.SidebarWidth or SettingKey.InspectorWidth) return;
         Invalidate();
     }
 
@@ -990,12 +1015,12 @@ public sealed class ResizeGrip : Grid
     private double startWidth;
     private bool dragging;
 
-    public ResizeGrip()
+    public ResizeGrip(bool trailing = false)
     {
         Width = 8;
         Background = new SolidColorBrush(Colors.Transparent);
         ProtectedCursor = InputSystemCursor.Create(InputSystemCursorShape.SizeWestEast);
-        this.Id("sidebar-resize");
+        this.Id(trailing ? "inspector-resize" : "sidebar-resize");
         PointerPressed += (_, e) =>
         {
             dragging = CapturePointer(e.Pointer);
@@ -1006,13 +1031,18 @@ public sealed class ResizeGrip : Grid
         PointerMoved += (_, e) =>
         {
             if (!dragging) return;
-            Resized?.Invoke(startWidth + e.GetCurrentPoint(null).Position.X - startX);
+            var delta = e.GetCurrentPoint(null).Position.X - startX;
+            if (FlowDirection == FlowDirection.RightToLeft) delta = -delta;
+            Resized?.Invoke(startWidth + (trailing ? -delta : delta));
         };
         PointerReleased += (_, e) =>
         {
+            if (dragging) ReleasePointerCapture(e.Pointer);
+        };
+        PointerCaptureLost += (_, _) =>
+        {
             if (!dragging) return;
             dragging = false;
-            ReleasePointerCapture(e.Pointer);
             Finished?.Invoke();
         };
     }
