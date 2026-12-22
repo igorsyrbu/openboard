@@ -209,6 +209,19 @@ foreach ($theme in @('light', 'dark')) {
         Shot 'overview'
     }
 
+    Step 'sidebar toggle and shortcut' {
+        Invoke-Ui 'titlebar-sidebar-toggle'
+        Gone 'spacebar-project-WEB'
+        if ((Ui get-property 'titlebar-sidebar-toggle' --property Name) -notmatch 'Show sidebar') {
+            throw 'The collapsed sidebar should offer Show sidebar'
+        }
+        Keys 'ctrl+s'
+        Wait 'spacebar-project-WEB'
+        if ((Ui get-property 'titlebar-sidebar-toggle' --property Name) -notmatch 'Hide sidebar') {
+            throw 'The pinned sidebar should offer Hide sidebar'
+        }
+    }
+
     Step 'kanban board' {
         Keys 'ctrl+2'
         Wait 'board'
@@ -226,6 +239,30 @@ foreach ($theme in @('light', 'dark')) {
         Wait 'panel-history'
         Shot 'task-history'
         Invoke-Ui 'panel-tab-details'
+    }
+
+    Step 'edit an existing work item on a full page' {
+        Invoke-Ui 'card-WEB-7'
+        Wait 'panel-expand'
+        $original = (Agent show WEB-7).title
+        Invoke-Ui 'panel-expand'
+        Wait 'task-page'
+        Gone 'task-panel'
+        if ((Ui get-focused) -notmatch 'sheet-title|sheettitle') { throw 'Expected title focus on open' }
+        Set-UiValue 'sheet-title' 'Discard this edit'
+        Keys 'esc'
+        Gone 'task-page'
+        Wait 'panel-expand'
+        if ((Agent show WEB-7).title -ne $original) { throw 'Escape saved the draft' }
+        Keys 'ctrl+o'
+        Wait 'task-page'
+        Set-UiValue 'sheet-title' 'Saved from the full page'
+        Shot 'edit-task-page'
+        Keys 'ctrl+enter'
+        Gone 'task-page'
+        if ((Agent show WEB-7).title -ne 'Saved from the full page') { throw 'Ctrl+Enter did not save' }
+        Invoke-Ui 'panel-close'
+        Gone 'task-panel'
     }
 
     Step 'edit the title in the panel' {

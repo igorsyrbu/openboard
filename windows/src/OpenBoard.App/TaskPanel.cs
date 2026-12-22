@@ -74,7 +74,7 @@ public sealed class TaskPanel
             showsHistory = tabs.SelectedItem == historyTab;
             ShowTab();
         };
-        var expand = Ui.IconButton("", "Open in a larger window (Ctrl+O)", () =>
+        var expand = Ui.IconButton("", "Open full page (Ctrl+O)", () =>
         {
             if (Model.SelectedTask is { } task) Model.OpenInSheet(task);
         }, 12).Id("panel-expand");
@@ -88,10 +88,15 @@ public sealed class TaskPanel
 
         saveTitle = SaveButton(SaveText).Id("panel-save-title");
         saveNotes = SaveButton(SaveText).Id("panel-save-notes");
+        var isTitleComposing = Ui.TrackComposition(title, TextEdited);
         title.Id("panel-title");
-        title.TextChanged += (_, _) => TextEdited();
+        title.TextChanged += (_, _) =>
+        {
+            if (!isTitleComposing()) TextEdited();
+        };
         title.KeyDown += (_, e) =>
         {
+            if (isTitleComposing()) return;
             if (e.Key == VirtualKey.Enter)
             {
                 e.Handled = true;
