@@ -146,7 +146,7 @@ Headline gaps:
 |---|---|---|---|
 | Home reachable from sidebar | ◐ no Home button; ⌘0, palette, or launch setting | ✅ Home nav item | ✅ Home tab |
 | Home blocks: overdue, due this week, in progress, projects grid | ◐ blocks exist; task rows and project tiles have no context menus | ✅ rows and tiles have context menus | ◐ blocks exist; rows/tiles have no context menus |
-| Overview page | ✅ stat tiles (incl. Overdue), progress, due-soon and completed cards, clickable label/module cards, Edit Project… | ◐ no stat tiles (progress card with open/in-progress captions); labels card has no per-label progress | ◐ display-only: progress + lane counts, nothing clickable |
+| Overview page | ✅ stat tiles (incl. Overdue), progress, due-soon and completed cards, clickable label/module cards, Edit Project… | ◐ open, in-progress, overdue and done tiles; labels card has no per-label progress | ◐ display-only: progress + lane counts, nothing clickable |
 | Filters Type/Priority/Labels/Module | ✅ | ✅ | ✅ |
 | Filter state persistence | ◐ session only; cleared on project/Home change and when a task opens from Home, search, or Overview; kept across tabs | ◐ same as macOS | ◐ session only; also cleared on every tab switch and when opening a List/Home row |
 | Active module scope chip with clear | ✅ module chip (no label chip) | ✅ module scope chip | ✅ pill with ✕ clears it (Filters button also tinted) |

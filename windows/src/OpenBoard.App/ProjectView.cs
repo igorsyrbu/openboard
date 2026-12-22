@@ -574,7 +574,7 @@ public sealed class ProjectView
             Ui.Card(attention, 20, 12).Id("overview-due-soon", "Due dates"),
             Ui.Card(recent, 20, 12).Id("overview-recently-done", "Recently completed"));
         var summary = Ui.Column(16,
-            ProgressSummary(tasks, open.Count),
+            ProgressSummary(tasks),
             ModuleSummary(),
             LabelSummary());
 
@@ -605,23 +605,30 @@ public sealed class ProjectView
         };
         if (!string.IsNullOrWhiteSpace(project.Notes))
             content.Children.Add(Ui.Text(project.Notes, 15, null, Ui.TextSecondary, wrap: true));
+        var counts = Ui.Columns("*,*,*,*",
+            Stat("Open", open.Count), Stat("In progress", open.Count(t => t.Status == TaskStatus.Doing)),
+            Stat("Overdue", overdue.Count), Stat("Done", complete.Count));
+        counts.ColumnSpacing = 8;
+        content.Children.Add(counts);
         content.Children.Add(layout);
         return content;
     }
 
     private static double OverviewWidth(double viewport) => Math.Min(1260, Math.Max(viewport, 0));
 
-    private FrameworkElement ProgressSummary(IReadOnlyList<TaskItem> tasks, int openCount)
+    private static Border Stat(string label, int count)
+    {
+        var tint = label == "Overdue" && count > 0 ? Ui.Critical : Ui.TextPrimary;
+        return Ui.Card(Ui.Column(4, Ui.Text(label, 13, brush: Ui.TextSecondary, wrap: true),
+            Ui.Text(count.ToString(), 24, FontWeights.SemiBold, tint)), 12, 12);
+    }
+
+    private FrameworkElement ProgressSummary(IReadOnlyList<TaskItem> tasks)
     {
         var progress = Parts.Progress(tasks);
-        var working = tasks.Count(task => task.Status == TaskStatus.Doing);
-        var quickStats = new FlowPanel { Spacing = 12 };
-        quickStats.Children.Add(Ui.Caption($"{openCount} open", Ui.TextSecondary));
-        quickStats.Children.Add(Ui.Caption($"{working} in progress", Ui.TextSecondary));
         var body = Ui.Column(12, Ui.Subtitle("Progress"),
             Ui.Text($"{progress.Done} of {progress.Total} complete", 17, FontWeights.SemiBold, wrap: true),
             Parts.ProgressBar(progress.Fraction, Ui.Accent, 6),
-            quickStats,
             Ui.Button("Open board", () => Model.ProjectTab = ProjectTab.WorkItems).Id("overview-open-board"));
         return Ui.Card(body, 20, 12).Id("overview-stats", "Project progress");
     }
