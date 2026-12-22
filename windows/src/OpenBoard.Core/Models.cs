@@ -160,7 +160,7 @@ public sealed record TaskChange
     /// Whether the core can set this entry's value back. The rest (creation, claims, links, a new number) only tell what happened.
     [System.Text.Json.Serialization.JsonIgnore]
     public bool CanRestore => Seq > 0 && Field is "title" or "notes" or "type" or "priority" or "status" or "labels" or "due date"
-        or "module" or "cycle" or "commit ID" or "archived" or "restored" or "deleted";
+        or "module" or "cycle" or "parent" or "commit ID" or "archived" or "restored" or "deleted";
 
     public string TaskId { get; set; } = "";
     public long At { get; set; }
