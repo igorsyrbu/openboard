@@ -125,6 +125,19 @@ foreach ($theme in @('light', 'dark')) {
         Shot 'overview'
     }
 
+    Step 'sidebar toggle and shortcut' {
+        Invoke-Ui 'titlebar-sidebar-toggle'
+        Gone 'spacebar-project-WEB'
+        if ((Ui get-property 'titlebar-sidebar-toggle' --property Name) -notmatch 'Show sidebar') {
+            throw 'The collapsed sidebar should offer Show sidebar'
+        }
+        Keys 'ctrl+s'
+        Wait 'spacebar-project-WEB'
+        if ((Ui get-property 'titlebar-sidebar-toggle' --property Name) -notmatch 'Hide sidebar') {
+            throw 'The pinned sidebar should offer Hide sidebar'
+        }
+    }
+
     Step 'kanban board' {
         Keys 'ctrl+2'
         Wait 'board'
