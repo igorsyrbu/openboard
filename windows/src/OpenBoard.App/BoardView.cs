@@ -1699,7 +1699,7 @@ public sealed class BoardView
                     Model.SetPriority(p, task);
                     break;
                 case SwimlaneGroup.Module when task.ModuleId != targetRow.ValueId:
-                    Model.Save(task with { ModuleId = targetRow.ValueId });
+                    Model.Save(task with { ModuleId = targetRow.ValueId }, task);
                     break;
                 case SwimlaneGroup.Label when finished.SourceSwimlane?.ValueId != targetRow.ValueId:
                     Model.MoveTaskToLabel(task, finished.SourceSwimlane?.ValueId, targetRow.ValueId);
