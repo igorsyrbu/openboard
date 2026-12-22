@@ -40,6 +40,7 @@ public sealed record PaletteCommand(string Id, string Title, string Glyph, strin
             new(id, title, glyph, shortcut, keywords, run);
         var commands = new List<PaletteCommand>
         {
+            C("run-connectors", "Run All Connectors", "\uE895", null, "sync refresh integrations", m => m.RunAllConnectors()),
             C("new-task", "New Work Item…", "", "Ctrl+N", "create add task issue", m => m.BeginNewTask()),
             C("new-project", "New Project…", "", "Ctrl+Shift+N", "create add space", m => m.BeginNewProject()),
             C("home", "Go to Home", "", "Ctrl+0", "", m => m.Destination = Destination.Home),

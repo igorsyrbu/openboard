@@ -65,13 +65,18 @@ public sealed class SettingsWindow : Window
 
         searchBox.Id("settings-search", "Search settings");
         searchBox.Margin = new Thickness(12, 8, 12, 8);
+        var isSearchComposing = Ui.TrackComposition(searchBox, () =>
+        {
+            if (!suppressSearch) Render();
+        });
         searchBox.TextChanged += (_, _) =>
         {
-            if (suppressSearch) return;
+            if (suppressSearch || isSearchComposing()) return;
             Render();
         };
         searchBox.KeyDown += (_, e) =>
         {
+            if (isSearchComposing()) return;
             if (e.Key == VirtualKey.Enter)
             {
                 var first = SettingEntry.Matching(searchBox.Text).FirstOrDefault();
@@ -230,6 +235,7 @@ public sealed class SettingsWindow : Window
             SettingsTab.Sidebar => SidebarPage(),
             SettingsTab.Board => Board(),
             SettingsTab.Data => Data(),
+            SettingsTab.Connectors => new FrameworkElement[] { new ConnectorPanel(Model.Store, this) },
             _ => IconPage(),
         })
         {

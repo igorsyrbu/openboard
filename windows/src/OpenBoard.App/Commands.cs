@@ -97,6 +97,8 @@ public static class Commands
             C("import", "Import…", "", VirtualKey.I, CtrlShift, Always, () => _ = DataTransfer.Import(shell)),
             C("export", "Export…", "", VirtualKey.E, CtrlShift, Always, () => _ = DataTransfer.Export(shell)),
             null,
+            C("connectors", "Connectors…", "\uE71B", VirtualKey.None, None, Always, () => shell.OpenSettings(SettingsTab.Connectors)),
+            C("run-connectors", "Run All Connectors", "\uE895", VirtualKey.None, None, Always, model.RunAllConnectors),
             C("settings", "Settings", "", Comma, Ctrl, Always, () => shell.OpenSettings()),
             null,
             C("exit", "Exit", null, VirtualKey.None, None, Always, shell.Close),
@@ -162,6 +164,7 @@ public static class Commands
         var task = new List<AppCommand?>
         {
             C("open-task", "Open…", "", VirtualKey.O, Ctrl, HasTask, () => WithTask(model.OpenInSheet)),
+            C("add-subtask", "Add Subtask…", "\uE710", VirtualKey.J, CtrlShift, () => model.ShowsInspector, shell.FocusSubtask),
             C("add-link", "Add Link…", "", VirtualKey.L, Ctrl, HasTask, () => WithTask(t => model.TaskAddingLink = t)),
             C("rename-task", "Rename", "", VirtualKey.R, CtrlShift, HasTask, () => WithTask(t => model.RenamingTaskId = t.Id)),
             null,
@@ -260,6 +263,7 @@ public static class Commands
                 var accelerator = new KeyboardAccelerator { Key = key, Modifiers = modifiers };
                 accelerator.Invoked += (_, e) =>
                 {
+                    if (shell.IsEditingTask) return;
                     var current = All(shell).FirstOrDefault(item => item.Id == id);
                     if (current is null || !current.IsEnabled()) return;
                     e.Handled = true;

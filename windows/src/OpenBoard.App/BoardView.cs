@@ -127,7 +127,8 @@ public sealed class BoardView
         var expandedCount = columns.Count - collapsedCount;
         var room = root.ActualWidth - lanesPanel.Padding.Left - lanesPanel.Padding.Right
             - LaneSpacing * columns.Count - AddLaneWidth - collapsedCount * CollapsedLaneWidth;
-        return Math.Clamp(Math.Floor(room / Math.Max(1, expandedCount)), MinLaneWidth, MaxLaneWidth);
+        var minimum = Model.IsFirstBoard && expandedCount == 4 && collapsedCount == 0 ? 170 : MinLaneWidth;
+        return Math.Clamp(Math.Floor(room / Math.Max(1, expandedCount)), minimum, MaxLaneWidth);
     }
 
     private void FitLanes()
@@ -494,7 +495,8 @@ public sealed class BoardView
             items.Children.Add(loadMore);
         }
         if (adding && !onTop) items.Children.Add(NewTaskField(lane));
-        if (tasks.Count == 0 && !adding)
+        var firstTask = Model.ShowFirstTaskAction && lane == Model.Lanes.FirstOrDefault(item => item.Status == TaskStatus.Todo);
+        if (tasks.Count == 0 && !adding && !firstTask)
         {
             items.Children.Add(new Border
             {
@@ -520,6 +522,15 @@ public sealed class BoardView
                 Tag = "add",
             }.Id($"lane-new-task-{lane.Name}", $"New task in {lane.Name}").Tip(NewTaskTooltip);
             add.Click += (_, _) => ActivateLaneAdd(lane);
+            if (firstTask)
+            {
+                add.Content = Ui.Row(8, Ui.Icon("", 14, Ui.AccentText), Ui.Text("Add your first task", 13, FontWeights.SemiBold, Ui.AccentText));
+                add.MinHeight = 64;
+                add.HorizontalContentAlignment = HorizontalAlignment.Center;
+                add.BorderBrush = Ui.CardStroke;
+                add.Background = Ui.CardBackground;
+                add.Id("board-first-task", "Add your first task in To Do");
+            }
             items.Children.Add(add);
         }
         if (hidden > 0)
@@ -950,6 +961,11 @@ public sealed class BoardView
             Ui.Text(lane.Name, 14, FontWeights.SemiBold).Margin(0, 0, 8, 0),
             badge, null, add, more);
         header.Margin = new Thickness(12, 8, 6, 6);
+        if (Model.IsFirstBoard)
+        {
+            header.Margin = new Thickness(8, 8, 4, 6);
+            header.SizeChanged += (_, e) => badge.Visibility = e.NewSize.Width < 196 ? Visibility.Collapsed : Visibility.Visible;
+        }
         return header;
     }
 
@@ -1019,6 +1035,7 @@ public sealed class BoardView
         if (addingLane)
         {
             var box = new TextBox { PlaceholderText = "Lane name", Width = width }.Id("add-lane-name");
+            var isComposing = Ui.TrackComposition(box);
             var done = false;
             void Finish(bool save)
             {
@@ -1030,6 +1047,7 @@ public sealed class BoardView
             }
             box.KeyDown += (_, e) =>
             {
+                if (isComposing()) return;
                 if (e.Key == VirtualKey.Enter) { Finish(true); e.Handled = true; }
                 if (e.Key == VirtualKey.Escape) { Finish(false); e.Handled = true; }
             };
@@ -1085,10 +1103,12 @@ public sealed class BoardView
             AcceptsReturn = false,
             TextWrapping = TextWrapping.Wrap,
         }.Id($"new-task-field-{lane.Name}");
+        var isComposing = Ui.TrackComposition(box);
         var finished = false;
         inlineDraft = (lane, box, () => finished = true);
         box.KeyDown += (_, e) =>
         {
+            if (isComposing()) return;
             if (e.Key == VirtualKey.Enter)
             {
                 e.Handled = true;
@@ -1143,6 +1163,8 @@ public sealed class BoardView
         var showsLabels = Settings.Bool(SettingKey.ShowLabels) && labels.Count > 0;
         var showsModule = Settings.Bool(SettingKey.ShowModule) && module is not null;
         var isBlocked = Model.IsBlocked(task.Id);
+        var subtasks = Model.SubtasksOf(task);
+        var showsSubtasks = subtasks.Count > 0;
         var isDone = task.Status == TaskStatus.Done;
 
         var column = new StackPanel { Spacing = density.Spacing() };
@@ -1182,10 +1204,15 @@ public sealed class BoardView
             }
             column.Children.Add(title);
         }
-        if (isBlocked || showsDue || showsLabels || showsModule || task.AgentSession.Holds())
+        if (isBlocked || showsSubtasks || showsDue || showsLabels || showsModule || task.AgentSession.Holds())
         {
             var chips = new FlowPanel { Spacing = 4 };
             if (isBlocked) chips.Children.Add(Parts.BlockedChip());
+            if (showsSubtasks)
+            {
+                var doneCount = subtasks.Count(s => s.Status == TaskStatus.Done);
+                chips.Children.Add(Parts.Chip(Ui.Icon("\uE8FD", 11, Ui.TextSecondary), $"{doneCount}/{subtasks.Count}", tip: $"{doneCount} of {subtasks.Count} subtasks done"));
+            }
             if (showsLabels)
             {
                 if (labels.Count > 2)
@@ -1274,9 +1301,11 @@ public sealed class BoardView
     private FrameworkElement TitleField(TaskItem task)
     {
         var box = new TextBox { Text = task.Title, TextWrapping = TextWrapping.Wrap, FontWeight = FontWeights.Medium }.Id("card-rename");
+        var isComposing = Ui.TrackComposition(box);
         var done = false;
         box.KeyDown += (_, e) =>
         {
+            if (isComposing()) return;
             if (e.Key == VirtualKey.Enter)
             {
                 done = true;
@@ -1677,28 +1706,28 @@ public sealed class BoardView
         drag = null;
         HighlightDropTarget(finished, null);
         Model.IsDragging = false;
-        if (finished.TargetSwimlane is { } targetRow && finished.TargetLane is { } targetLaneId)
+        if (finished.TargetSwimlane is { } targetRow && finished.TargetLane is { } targetLaneId
+            && Model.Lanes.FirstOrDefault(lane => lane.Id == targetLaneId) is { } targetLane)
         {
             var task = finished.Task;
+            var laneIds = Model.TasksIn(targetLane).Select(item => item.Id).ToList();
+            var cutoff = Settings.Choice(SettingKey.DoneWindow, DoneWindow.Month).CutoffMillis();
+            var cellIds = Model.VisibleTasks(targetLane, cutoff).Where(item => MatchesSwimlane(item, targetRow))
+                .Select(item => item.Id).ToList();
+            var index = AppModel.SwimlaneIndex(laneIds, cellIds, task.Id, finished.Slot);
             switch (targetRow.Mode)
             {
                 case SwimlaneGroup.Priority when targetRow.PriorityValue is { } p && task.Priority != p:
                     Model.SetPriority(p, task);
                     break;
                 case SwimlaneGroup.Module when task.ModuleId != targetRow.ValueId:
-                    Model.Save(task with { ModuleId = targetRow.ValueId });
+                    Model.Save(task with { ModuleId = targetRow.ValueId }, task);
                     break;
                 case SwimlaneGroup.Label when finished.SourceSwimlane?.ValueId != targetRow.ValueId:
                     Model.MoveTaskToLabel(task, finished.SourceSwimlane?.ValueId, targetRow.ValueId);
                     break;
             }
-            if (Model.Lanes.FirstOrDefault(l => l.Id == targetLaneId) is { } targetLane)
-            {
-                if (targetLane.Id != task.LaneId)
-                {
-                    Model.MoveTask(task.Id, targetLane, finished.Slot);
-                }
-            }
+            if (index >= 0 && index != laneIds.IndexOf(task.Id)) Model.MoveTask(task.Id, targetLane, index);
         }
         else if (finished.TargetLane is { } laneId && laneViews.TryGetValue(laneId, out var view))
         {

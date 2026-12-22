@@ -2,14 +2,14 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use rusqlite::{Connection, TransactionBehavior};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 use serde_json::json;
 
 use crate::db;
 use crate::error::CoreError;
 use crate::model::{
     AgentSession, Cycle, ItemLink, Lane, LinkKind, Module, NewProject, OutsideLink, PROJECT_COLORS, Pin, PinKind,
-    Priority, Project, SwimlaneMove, TaskChange, TaskItem, TaskKind, TaskLabel, TaskStatus, normalize_agent,
+    Priority, Project, SwimlaneMove, TaskChange, TaskItem, TaskKind, TaskLabel, TaskStatus, TimeEntry, normalize_agent,
     normalize_claim_key, normalized_key, normalized_theme_colors, required_text, suggested_key, validate_cycle_dates,
     validate_date,
 };
@@ -373,6 +373,16 @@ impl ProjectStore {
 
     /// Adds a task to the top or the bottom of `lane_id` and gives it the project's next number.
     pub fn create_task(&self, lane_id: String, title: String, at_top: bool) -> Result<TaskItem, CoreError> {
+        self.create_task_with_parent(lane_id, title, at_top, None)
+    }
+
+    pub fn create_task_with_parent(
+        &self,
+        lane_id: String,
+        title: String,
+        at_top: bool,
+        parent_id: Option<String>,
+    ) -> Result<TaskItem, CoreError> {
         let title = required_text(&title, "Task title")?;
         let mut connection = self.connection();
         let transaction = db::write(&mut connection)?;
@@ -401,8 +411,12 @@ impl ProjectStore {
             agent: String::new(),
             agent_session: AgentSession::None,
             agent_claim: String::new(),
+            parent_id,
         }
         .with_status(lane.status);
+        if let Some(parent) = &task.parent_id {
+            validate_parent(&transaction, &task.id, &task.project_id, parent)?;
+        }
         if at_top {
             order.insert(0, task.id.clone());
         } else {
@@ -416,7 +430,7 @@ impl ProjectStore {
         Ok(created)
     }
 
-    /// Saves title, notes, type, priority, due date, commit metadata, cycle, and module. Lanes change through `move_task`,
+    /// Saves title, notes, type, priority, due date, commit metadata, cycle, module, and parent. Lanes change through `move_task`,
     /// labels through `set_task_labels`.
     pub fn update_task(&self, task: TaskItem) -> Result<TaskItem, CoreError> {
         self.update_task_fields(task, true)
@@ -446,6 +460,7 @@ impl ProjectStore {
             commit_date,
             cycle_id: if edited.cycle_id != base.cycle_id { edited.cycle_id } else { saved.cycle_id.clone() },
             module_id: if edited.module_id != base.module_id { edited.module_id } else { saved.module_id.clone() },
+            parent_id: if edited.parent_id != base.parent_id { edited.parent_id } else { saved.parent_id.clone() },
             ..saved.clone()
         };
         let written = write_task_edit(&transaction, &saved, patch, true, &self.current_actor())?;
@@ -652,10 +667,16 @@ impl ProjectStore {
     }
 
     pub fn delete_task(&self, id: String) -> Result<(), CoreError> {
-        let deleted = db::delete_row(&self.connection(), "task", &id)?;
-        if deleted == 0 {
+        let mut connection = self.connection();
+        let transaction = db::write(&mut connection)?;
+        // Its children stay, without a parent; written as an edit so other devices hear of it.
+        for child in db::children_of(&transaction, &id)? {
+            db::upsert_task(&transaction, &TaskItem { parent_id: None, ..child })?;
+        }
+        if db::delete_row(&transaction, "task", &id)? == 0 {
             return Err(CoreError::not_found(&id));
         }
+        transaction.commit()?;
         Ok(())
     }
 
@@ -1150,6 +1171,11 @@ impl ProjectStore {
         })
     }
 
+    /// Direct non-archived child tasks of `task_id`, in board order.
+    pub fn subtasks(&self, task_id: String) -> Result<Vec<TaskItem>, CoreError> {
+        db::subtasks_of(&self.connection(), &task_id)
+    }
+
     /// Changes whenever another connection (the `openboard` command, an agent) commits to the store,
     /// so the app knows to reload. Its own writes don't change it.
     pub fn data_version(&self) -> Result<i64, CoreError> {
@@ -1172,9 +1198,147 @@ impl ProjectStore {
     pub fn import_external(&self, project_id: String, content: String) -> Result<i64, CoreError> {
         crate::external_import::import_external(self, &project_id, &content)
     }
+
+    pub fn start_timer(&self, task_id: String, note: String) -> Result<TimeEntry, CoreError> {
+        let mut connection = self.connection();
+        let tx = connection.transaction()?;
+        let exists: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM task WHERE id = ?1)", [&task_id], |r| r.get(0))?;
+        if !exists {
+            return Err(CoreError::not_found("Task not found."));
+        }
+        let now = db::now_millis();
+        tx.execute(
+            "UPDATE task_time_entry SET ended_at = ?1, seconds = MAX(1, (?1 - started_at) / 1000) WHERE task_id = ?2 AND ended_at IS NULL",
+            rusqlite::params![now, &task_id],
+        )?;
+        let entry = TimeEntry {
+            id: db::new_id(),
+            task_id,
+            started_at: now,
+            ended_at: None,
+            seconds: 0,
+            note: note.trim().to_string(),
+        };
+        tx.execute(
+            "INSERT INTO task_time_entry (id, task_id, started_at, ended_at, seconds, note) VALUES (?1, ?2, ?3, NULL, 0, ?4)",
+            rusqlite::params![entry.id, entry.task_id, entry.started_at, entry.note],
+        )?;
+        tx.commit()?;
+        Ok(entry)
+    }
+
+    pub fn stop_timer(&self, task_id: String) -> Result<Option<TimeEntry>, CoreError> {
+        let mut connection = self.connection();
+        let tx = connection.transaction()?;
+        let running: Option<(String, i64, String)> = tx
+            .query_row(
+                "SELECT id, started_at, note FROM task_time_entry WHERE task_id = ?1 AND ended_at IS NULL ORDER BY started_at DESC LIMIT 1",
+                [&task_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()?;
+        let Some((id, started_at, note)) = running else {
+            return Ok(None);
+        };
+        let now = db::now_millis();
+        let seconds = (now.saturating_sub(started_at) / 1000).max(1);
+        tx.execute(
+            "UPDATE task_time_entry SET ended_at = ?1, seconds = ?2 WHERE id = ?3",
+            rusqlite::params![now, seconds, &id],
+        )?;
+        tx.commit()?;
+        Ok(Some(TimeEntry { id, task_id, started_at, ended_at: Some(now), seconds, note }))
+    }
+
+    pub fn log_time(&self, task_id: String, seconds: i64, note: String) -> Result<TimeEntry, CoreError> {
+        if seconds <= 0 {
+            return Err(CoreError::invalid("Logged duration must be greater than zero."));
+        }
+        let connection = self.connection();
+        let exists: bool =
+            connection.query_row("SELECT EXISTS(SELECT 1 FROM task WHERE id = ?1)", [&task_id], |r| r.get(0))?;
+        if !exists {
+            return Err(CoreError::not_found("Task not found."));
+        }
+        let now = db::now_millis();
+        let millis = seconds.checked_mul(1000).ok_or_else(|| CoreError::invalid("Duration is too large."))?;
+        let started_at = now.saturating_sub(millis);
+        let entry = TimeEntry {
+            id: db::new_id(),
+            task_id,
+            started_at,
+            ended_at: Some(now),
+            seconds,
+            note: note.trim().to_string(),
+        };
+        connection.execute(
+            "INSERT INTO task_time_entry (id, task_id, started_at, ended_at, seconds, note) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            rusqlite::params![entry.id, entry.task_id, entry.started_at, entry.ended_at, entry.seconds, entry.note],
+        )?;
+        Ok(entry)
+    }
+
+    pub fn time_entries(&self, task_id: String) -> Result<Vec<TimeEntry>, CoreError> {
+        let connection = self.connection();
+        let mut stmt = connection.prepare(
+            "SELECT id, task_id, started_at, ended_at, seconds, note FROM task_time_entry WHERE task_id = ?1 ORDER BY started_at DESC",
+        )?;
+        let rows = stmt
+            .query_map([&task_id], |row| {
+                Ok(TimeEntry {
+                    id: row.get(0)?,
+                    task_id: row.get(1)?,
+                    started_at: row.get(2)?,
+                    ended_at: row.get(3)?,
+                    seconds: row.get(4)?,
+                    note: row.get(5)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    pub fn delete_time_entry(&self, id: String) -> Result<(), CoreError> {
+        self.connection().execute("DELETE FROM task_time_entry WHERE id = ?1", [&id])?;
+        Ok(())
+    }
 }
 
 impl ProjectStore {
+    /// Apply only the label edits from the dialog. Leave the machine-local repository
+    /// and labels added by other clients alone.
+    pub(crate) fn save_project_labels(
+        &self,
+        project: Project,
+        edits: Vec<TaskLabel>,
+        deleted: Vec<String>,
+    ) -> Result<Project, CoreError> {
+        let mut connection = self.connection();
+        let tx = db::write(&mut connection)?;
+        let saved = updated_project(&tx, project)?;
+        for id in deleted {
+            if db::label(&tx, &id)?.project_id != saved.id {
+                return Err(CoreError::invalid("A label can only be deleted from its own project."));
+            }
+            db::delete_row(&tx, "label", &id)?;
+        }
+        for label in edits {
+            if label.project_id != saved.id {
+                return Err(CoreError::invalid("A label can only be saved with its own project."));
+            }
+            if label.id.is_empty() {
+                new_label(&tx, saved.id.clone(), &label.name, label.color)?;
+            } else {
+                if db::label(&tx, &label.id)?.project_id != saved.id {
+                    return Err(CoreError::invalid("A label can only be saved with its own project."));
+                }
+                updated_label(&tx, label)?;
+            }
+        }
+        tx.commit()?;
+        Ok(saved)
+    }
+
     /// The newest change feed number, 0 when there is none.
     pub(crate) fn latest_change(&self) -> Result<i64, CoreError> {
         Ok(self.connection().query_row("SELECT coalesce(max(seq), 0) FROM change_feed", [], |row| row.get(0))?)
@@ -1425,6 +1589,12 @@ fn write_task_edit(
     {
         return Err(CoreError::invalid("A task can only join a module of its own project."));
     }
+    // Checked only when it changes, so an old one never stands in the way of another edit.
+    if let Some(parent_id) = &task.parent_id
+        && task.parent_id != saved.parent_id
+    {
+        validate_parent(connection, &saved.id, &saved.project_id, parent_id)?;
+    }
     let edited = TaskItem {
         title,
         notes: task.notes,
@@ -1435,6 +1605,7 @@ fn write_task_edit(
         commit_date,
         cycle_id: task.cycle_id,
         module_id: task.module_id,
+        parent_id: task.parent_id,
         ..saved.clone()
     };
     db::upsert_task(connection, &edited)?;
@@ -1488,6 +1659,49 @@ fn record_edits(connection: &Connection, saved: &TaskItem, edited: &TaskItem, ac
         let (from, to) =
             ((&*name(&saved.cycle_id), json!(saved.cycle_id)), (&*name(&edited.cycle_id), json!(edited.cycle_id)));
         record_raw(connection, id, "cycle", from, to, actor)?;
+    }
+    if saved.parent_id != edited.parent_id {
+        let key = |pid: &Option<String>| {
+            pid.as_deref()
+                .and_then(|pid| db::task(connection, pid).ok())
+                .map(|t| {
+                    db::project(connection, &t.project_id).map(|p| format!("{}-{}", p.key, t.number)).unwrap_or(t.title)
+                })
+                .unwrap_or_default()
+        };
+        let (from, to) =
+            ((&*key(&saved.parent_id), json!(saved.parent_id)), (&*key(&edited.parent_id), json!(edited.parent_id)));
+        record_raw(connection, id, "parent", from, to, actor)?;
+    }
+    Ok(())
+}
+
+const MAX_PARENT_DEPTH: usize = 64;
+
+pub(crate) fn validate_parent(
+    connection: &Connection,
+    task_id: &str,
+    project_id: &str,
+    parent_id: &str,
+) -> Result<(), CoreError> {
+    if parent_id == task_id {
+        return Err(CoreError::invalid("A work item cannot be its own parent."));
+    }
+    let parent = db::task(connection, parent_id)?;
+    if parent.project_id != project_id {
+        return Err(CoreError::invalid("A parent work item must be in the same project."));
+    }
+    let mut depth = 1usize;
+    let mut current = parent.parent_id;
+    while let Some(ancestor_id) = current {
+        if ancestor_id == task_id {
+            return Err(CoreError::invalid("That parent would create a cycle."));
+        }
+        depth += 1;
+        if depth > MAX_PARENT_DEPTH {
+            return Err(CoreError::invalid(format!("Parent nesting cannot exceed {MAX_PARENT_DEPTH} levels.")));
+        }
+        current = db::task(connection, &ancestor_id)?.parent_id;
     }
     Ok(())
 }
@@ -3110,7 +3324,9 @@ mod tests {
             let conn = rusqlite::Connection::open(&path).unwrap();
             conn.execute_batch("ALTER TABLE task DROP COLUMN agent; ALTER TABLE task DROP COLUMN agent_session;")
                 .unwrap();
-            conn.pragma_update(None, "user_version", (db::MIGRATIONS.len() - 1) as i64).unwrap();
+            let same = |a: db::Migration, b: db::Migration| a as usize == b as usize;
+            let before_ensure = db::MIGRATIONS.iter().position(|m| same(*m, db::ensure_task_agent)).unwrap();
+            conn.pragma_update(None, "user_version", before_ensure as i64).unwrap();
         }
 
         let store = ProjectStore::open(path).unwrap();
@@ -3418,5 +3634,51 @@ mod tests {
         let history_fields: Vec<String> =
             store.task_history(a.id.clone()).unwrap().into_iter().map(|h| h.field).collect();
         assert!(history_fields.iter().any(|f| f == "links"));
+    }
+
+    #[test]
+    fn parent_child_tasks_validate_cycles_project_and_export() {
+        let store = store();
+        let web = store.create_project("Website".into()).unwrap();
+        let book = store.create_project("Book".into()).unwrap();
+        let todo = lane(&store, &web, TaskStatus::Todo);
+        let other_todo = lane(&store, &book, TaskStatus::Todo);
+
+        let parent = store.create_task(todo.id.clone(), "Parent".into(), false).unwrap();
+        let child = store.create_task(todo.id.clone(), "Child".into(), false).unwrap();
+        let foreign = store.create_task(other_todo.id.clone(), "Foreign".into(), false).unwrap();
+
+        // A refused parent must not leave a standalone task behind.
+        assert!(
+            store.create_task_with_parent(todo.id.clone(), "Rejected".into(), false, Some(foreign.id.clone())).is_err()
+        );
+        assert_eq!(store.tasks(web.id.clone()).unwrap().len(), 2);
+
+        // Self-parent and cross-project parent are refused.
+        assert!(matches!(
+            store.update_task(TaskItem { parent_id: Some(parent.id.clone()), ..parent.clone() }),
+            Err(CoreError::InvalidInput { .. })
+        ));
+        assert!(matches!(
+            store.update_task(TaskItem { parent_id: Some(foreign.id.clone()), ..child.clone() }),
+            Err(CoreError::InvalidInput { .. })
+        ));
+
+        // Setting valid parent works and shows in subtasks + history.
+        let child = store.update_task(TaskItem { parent_id: Some(parent.id.clone()), ..child }).unwrap();
+        assert_eq!(child.parent_id.as_deref(), Some(parent.id.as_str()));
+        assert_eq!(store.subtasks(parent.id.clone()).unwrap().len(), 1);
+        assert!(store.task_history(child.id.clone()).unwrap().iter().any(|h| h.field == "parent"));
+
+        // Creating a cycle (parent -> child) is refused.
+        assert!(matches!(
+            store.update_task(TaskItem { parent_id: Some(child.id.clone()), ..parent.clone() }),
+            Err(CoreError::InvalidInput { .. })
+        ));
+
+        // Parent/child survives export and import.
+        let copy = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        copy.import_json(store.export_json().unwrap(), ImportMode::Replace).unwrap();
+        assert_eq!(copy.subtasks(parent.id.clone()).unwrap().len(), 1);
     }
 }
