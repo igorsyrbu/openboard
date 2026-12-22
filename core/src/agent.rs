@@ -85,8 +85,12 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "get_task",
-        description: "Get one work item by id (WEB-12), with its notes and its change history.",
-        schema: || json!({ "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] }),
+        description: "Get one work item by id (WEB-12). Set brief to true for current state, links and the last 600 characters of notes without history.",
+        schema: || {
+            json!({ "type": "object", "properties": {
+            "id": { "type": "string" }, "brief": { "type": "boolean" }
+        }, "required": ["id"] })
+        },
     },
     Tool {
         name: "search_tasks",
@@ -912,7 +916,8 @@ fn list_tasks(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
 
 fn get_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     let (context, task) = find_task(store, &args.required("id")?)?;
-    let mut value = context.task_json(&task, true);
+    let brief = args.flag("brief");
+    let mut value = context.task_json(&task, !brief);
     let blocked_ids: HashSet<String> = store.blocked_task_ids(Some(context.project.id.clone()))?.into_iter().collect();
     if blocked_ids.contains(&task.id) {
         value["blocked"] = json!(true);
@@ -929,7 +934,24 @@ fn get_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
                 .collect::<Vec<_>>()
         );
     }
-    value["history"] = json!(task_history(store, &task, None)?);
+    if brief {
+        // Appended handoffs are at the end. Slice at a character boundary, even for non-ASCII notes.
+        let start = task.notes.char_indices().rev().nth(599).map_or(0, |(i, _)| i);
+        value["notes"] = json!(&task.notes[start..]);
+        if start > 0 {
+            value["notes_truncated"] = json!(true);
+        }
+        if let Some(fields) = value.as_object_mut() {
+            fields.retain(|key, v| key != "has_notes" && !v.is_null() && v.as_array().is_none_or(|a| !a.is_empty()));
+        }
+        if let Some(links) = value.get_mut("links").and_then(Value::as_array_mut) {
+            for link in links {
+                *link = json!({ "relation": link["relation"], "target": link["target"] });
+            }
+        }
+    } else {
+        value["history"] = json!(task_history(store, &task, None)?);
+    }
     Ok(value)
 }
 
@@ -1615,6 +1637,9 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
         if let Some(name) = arg.strip_prefix("--") {
             let key = name.replace('-', "_");
             match key.as_str() {
+                "brief" if command == "show" => {
+                    options.insert(key, json!(true));
+                }
                 "all" | "top" | "yes" | "archived" | "force" | "replace" | "follow" | "blocked" | "clear" => {
                     options.insert(key, json!(true));
                 }
@@ -1712,7 +1737,7 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
             "next_task"
         }
         "show" => {
-            exactly(1, "show <ID>")?;
+            exactly(1, "show <ID> [--brief]")?;
             options.insert("id".into(), json!(positional[0]));
             "get_task"
         }
@@ -2740,6 +2765,28 @@ mod tests {
         assert_eq!(shown["history"][0]["actor"], "codex");
         assert_eq!(shown["history"][1]["actor"], "claude-code");
         assert_eq!(shown["history"][2]["actor"], "");
+    }
+
+    #[test]
+    fn brief_task_keeps_dependencies_and_the_unicode_note_tail_without_history() {
+        let store = store();
+        let notes = format!("{}🦀", "ş".repeat(600));
+        run(&store, "create_task", json!({ "project": "WEB", "title": "First" })).unwrap();
+        run(&store, "create_task", json!({ "project": "WEB", "title": "Second", "notes": notes })).unwrap();
+        run(&store, "link_task", json!({ "id": "WEB-1", "kind": "blocks", "target": "WEB-2" })).unwrap();
+        let Command::Tool(tool, args) = parse_command(&argv("show|WEB-2|--brief")).unwrap() else { panic!() };
+        let short = run(&store, tool, args).unwrap();
+        assert_eq!(short["notes"], &notes["ş".len()..]);
+        assert_eq!(short["notes_truncated"], true);
+        assert_eq!(short["blocked"], true);
+        assert_eq!(short["links"], json!([{"relation":"blocked_by","target":"WEB-1"}]));
+        assert!(short.get("history").is_none());
+        let full = run(&store, "get_task", json!({ "id": "WEB-2" })).unwrap();
+        assert_eq!(full["notes"], notes);
+        assert!(full["history"].is_array());
+        let first = run(&store, "get_task", json!({ "id":"WEB-1", "brief":true })).unwrap();
+        assert_eq!(first["notes"], "");
+        assert!(first.get("notes_truncated").is_none());
     }
 
     #[test]

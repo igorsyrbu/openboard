@@ -27,6 +27,7 @@ openboard tasks WEB [--status doing] [--label Bug] [--module Launch] [--blocked]
                                                     open work items in board order (--blocked shows only blocked items,
                                                     --all adds done, --archived lists the archived ones instead)
 openboard next [WEB] [--label Bug] [--module Launch] top open To Do item by priority, due date, and position
+openboard show WEB-12 --brief                       current fields, direct links, last 600 characters of notes, no history
 openboard show WEB-12                               one item with notes and change history (each entry includes `actor`)
 openboard search "header bug" [--limit 20]          search every project
 openboard add WEB "Title" [--notes …] [--status todo] [--priority high] [--type bug]
@@ -135,7 +136,9 @@ Add it to Claude Code with `claude mcp add openboard -- openboard mcp`. Tools: `
 `add_labels`, `include_done`, `archived`, `agent_session`, `blocked`). There is no delete tool: archive instead, which
 the user can undo in the app. Export, import, connector links (`connect` and the rest), and creating or editing
 projects and lanes (and editing labels and modules) are on the command only;
-`get_task` shows an item's `outside_links`.
+`get_task` shows an item's `outside_links`. Use `brief: true` for a handoff without history.
+When `notes_truncated` is true, read the full item for earlier instructions. Brief links include
+only `relation` and `target`. Follow `blocked_by` links as needed and use the full item for link IDs.
 
 ## Claiming work
 
