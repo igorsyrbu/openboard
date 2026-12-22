@@ -49,8 +49,14 @@ public static class SettingKey
 
 public static class Inspector
 {
+    public const double DefaultWidth = 356;
+    /// Narrower, and the due date no longer fits beside its buttons.
+    public const double MinWidth = 344;
+    /// The board keeps at least this much.
+    private const double PageWidth = 400;
+
     public static double Width(double preferred, double available) =>
-        Math.Clamp(preferred, 300, Math.Max(300, available - 400));
+        Math.Clamp(preferred, MinWidth, Math.Max(MinWidth, available - PageWidth));
 }
 
 public static class Sidebar
@@ -118,7 +124,7 @@ public sealed class AppSettings
         [SettingKey.SwipeBetweenProjects] = true,
         [SettingKey.ThemeTint] = "window",
         [SettingKey.SidebarShowsPlanning] = true,
-        [SettingKey.InspectorWidth] = 356.0,
+        [SettingKey.InspectorWidth] = Inspector.DefaultWidth,
         [SettingKey.SidebarWidth] = Sidebar.DefaultWidth,
         [SettingKey.FoldedSidebarSections] = "",
         [SettingKey.SidebarAutoHides] = true,

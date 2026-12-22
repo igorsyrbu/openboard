@@ -96,9 +96,10 @@ public static class ProjectSettingsDialog
             RenderLabels();
         }
         add.Click += (_, _) => AddLabel();
+        var isNewNameComposing = Ui.TrackComposition(newName);
         newName.KeyDown += (_, e) =>
         {
-            if (e.Key != VirtualKey.Enter) return;
+            if (isNewNameComposing() || e.Key != VirtualKey.Enter) return;
             e.Handled = true;
             AddLabel();
         };

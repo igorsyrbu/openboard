@@ -46,7 +46,6 @@ public sealed class MarkdownEditor
 
     public FrameworkElement Element => root;
     public bool IsFocused => editing && box.FocusState != FocusState.Unfocused;
-    public bool IsComposing => composing;
 
     public string Placeholder
     {
@@ -120,7 +119,12 @@ public sealed class MarkdownEditor
         box.LostFocus += (_, _) =>
         {
             if (box.FocusState != FocusState.Unfocused) return;
-            composing = false;
+            // Leaving the field ends a composition, sometimes before the box says so: keep its text.
+            if (composing)
+            {
+                composing = false;
+                OnTextChanged();
+            }
             editing = false;
             ShowMode();
             FocusLost?.Invoke();

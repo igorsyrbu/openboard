@@ -82,8 +82,10 @@ public static class ProjectList
         }
 
         filter.TextChanged += (_, _) => Render();
+        var isComposing = Ui.TrackComposition(filter);
         filter.KeyDown += (_, e) =>
         {
+            if (isComposing()) return;
             switch (e.Key)
             {
                 case VirtualKey.Down: Move(1); e.Handled = true; break;

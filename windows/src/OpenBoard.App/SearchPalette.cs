@@ -296,7 +296,7 @@ public sealed class SearchPalette
                 ProjectBadge(Model.ProjectOf(task))),
             { Label: { } label } => Ui.Columns("auto,*,auto",
                 Ui.Dot(Ui.Token(label.Color), 9).Width(18).Margin(0, 0, 10, 0),
-                Ui.Text(label.Name), ProjectBadge(Model.ProjectWithId(label.ProjectId))),
+                Ui.Text(label.Name, 14), ProjectBadge(Model.ProjectWithId(label.ProjectId))),
             { Module: { } module } => Ui.Columns("auto,*,auto",
                 Ui.Icon("", 14, Ui.TextSecondary).Width(18).Margin(0, 0, 10, 0),
                 Ui.Text(module.Name, 14),
