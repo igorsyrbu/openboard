@@ -93,11 +93,11 @@ while it runs.
 
 | Permission | Allows |
 |---|---|
-| `read` | `projects`, `tasks`, `show`, `search`, `history`, `connections`, `changes`, `export` |
-| `write-tasks` | `add`, `edit`, `move`, `done`, `claim`, `release`, `archive`, `restore`, `link`, `unlink`, `restore-change` |
+| `read` | `projects`, `tasks`, `show`, `search`, `history`, `connections`, `changes`, `export`, `time` |
+| `write-tasks` | `add`, `edit`, `move`, `done`, `claim`, `release`, `archive`, `restore`, `link`, `unlink`, `restore-change`, `time-log`, `time-start`, `time-stop` |
 | `links` | `connect`, `connect-state`, `disconnect` |
 | `create` | adding and editing projects, lanes, labels, modules |
-| `delete` | `delete` |
+| `delete` | `delete`, `time-delete` |
 | `apply` | `apply`, `import`, `discard-changes` |
 | `network` | nothing; shown so people know it goes online |
 

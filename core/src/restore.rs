@@ -14,6 +14,7 @@ use crate::error::CoreError;
 use crate::feed::{self, Target};
 use crate::model::{
     Cycle, ItemLink, Lane, Module, OutsideLink, Pin, Priority, Project, TaskItem, TaskKind, TaskLabel, TaskStatus,
+    TimeEntry,
 };
 use crate::store::ProjectStore;
 
@@ -188,6 +189,7 @@ fn to_map_of(store: &ProjectStore, entity: &str, id: &str) -> serde_json::Map<St
         "task" => db::task(&connection, id).map(|row| to_map(&row)),
         "link" => db::item_link(&connection, id).map(|row| to_map(&row)),
         "outside" => db::outside_link(&connection, id).map(|row| to_map(&row)),
+        "time" => db::time_entry(&connection, id).map(|row| to_map(&row)),
         _ => db::pins(&connection, None)
             .map(|pins| pins.into_iter().find(|pin| pin.id == id).map(|pin| to_map(&pin)).unwrap_or_default()),
     }
@@ -231,7 +233,7 @@ fn set_field(store: &ProjectStore, entity: &str, id: &str, field: &str, value: &
     }
 }
 
-/// A lane, label, cycle, module, pin, or link deleted here, from the copy its History entry kept.
+/// A lane, label, cycle, module, pin, link, or time entry deleted here, from the copy its History entry kept.
 fn recreate(store: &ProjectStore, entity: &str, row: Value) -> Result<(), CoreError> {
     if row.is_null() {
         return Err(CoreError::invalid("This entry kept no copy to bring back."));
@@ -276,6 +278,7 @@ fn recreate(store: &ProjectStore, entity: &str, row: Value) -> Result<(), CoreEr
             drop(connection);
             store.reconnect(link)
         }
+        "time" => db::upsert_time_entry(&connection, &from_value::<TimeEntry>(row, "time entry")?),
         other => Err(CoreError::invalid(format!("A deleted {other} can't come back."))),
     }
 }
@@ -311,7 +314,7 @@ fn resend_task(connection: &rusqlite::Connection, task: &TaskItem) -> Result<(),
     feed::record_labels(connection, &target, Vec::new(), task.label_ids.clone())
 }
 
-/// Links of `task_ids` went with them there; they go out after the tasks, so both ends are there.
+/// Links and logged time of `task_ids` went with them there; they go out after the tasks, so both ends are there.
 fn resend_links(connection: &rusqlite::Connection, task_ids: &[&str]) -> Result<(), CoreError> {
     let mut sent = std::collections::HashSet::new();
     let links = task_ids.iter().map(|id| db::item_links(connection, Some(id))).collect::<Result<Vec<_>, _>>()?;
@@ -325,6 +328,11 @@ fn resend_links(connection: &rusqlite::Connection, task_ids: &[&str]) -> Result<
             let project_id = db::task(connection, id)?.project_id;
             let target = Target { entity: "outside", id: &link.id, project_id: &project_id };
             feed::record_row(connection, &target, None, &link, &[])?;
+        }
+        for entry in db::time_entries(connection, Some(id))?.iter().filter(|entry| entry.ended_at.is_some()) {
+            let project_id = db::task(connection, id)?.project_id;
+            let target = Target { entity: "time", id: &entry.id, project_id: &project_id };
+            feed::record_row(connection, &target, None, entry, &[])?;
         }
     }
     Ok(())

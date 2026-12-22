@@ -8,7 +8,7 @@ use crate::error::CoreError;
 use crate::feed::{self, Target};
 use crate::model::{
     AgentSession, Attachment, Cycle, DEFAULT_PROJECT_ICON, ItemLink, Lane, LinkKind, Module, OutsideLink,
-    PROJECT_COLORS, Pin, PinKind, Project, TaskChange, TaskItem, TaskLabel, TaskStatus, suggested_key,
+    PROJECT_COLORS, Pin, PinKind, Project, TaskChange, TaskItem, TaskLabel, TaskStatus, TimeEntry, suggested_key,
 };
 
 pub(crate) type Migration = fn(&Connection) -> Result<(), CoreError>;
@@ -294,6 +294,7 @@ fn add_task_commit_metadata(conn: &Connection) -> Result<(), CoreError> {
     add_column(conn, "task", "commit_date", "TEXT")
 }
 
+/// Time spent on tasks: logged entries, and the running timer (`ended_at` still null).
 fn add_task_time_entries(conn: &Connection) -> Result<(), CoreError> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS task_time_entry (
@@ -304,7 +305,9 @@ fn add_task_time_entries(conn: &Connection) -> Result<(), CoreError> {
             seconds    INTEGER NOT NULL DEFAULT 0,
             note       TEXT NOT NULL DEFAULT ''
         );
-        CREATE INDEX IF NOT EXISTS idx_time_entry_task ON task_time_entry(task_id, started_at DESC);",
+        CREATE INDEX IF NOT EXISTS time_entry_by_task ON task_time_entry (task_id, started_at);
+        -- One timer runs at a time.
+        CREATE UNIQUE INDEX IF NOT EXISTS running_time_entry ON task_time_entry ((1)) WHERE ended_at IS NULL;",
     )?;
     Ok(())
 }
@@ -972,25 +975,41 @@ pub(crate) fn delete_change(conn: &Connection, seq: i64) -> Result<(), CoreError
     Ok(())
 }
 
-/// Every logged time entry, oldest first, for export.
-pub(crate) fn all_time_entries(conn: &Connection) -> Result<Vec<TimeEntry>, CoreError> {
-    let mut statement = conn.prepare_cached(
-        "SELECT id, task_id, started_at, ended_at, seconds, note FROM task_time_entry ORDER BY started_at ASC, id ASC",
-    )?;
-    let rows = statement.query_map([], |row| {
-        Ok(TimeEntry {
-            id: row.get(0)?,
-            task_id: row.get(1)?,
-            started_at: row.get(2)?,
-            ended_at: row.get(3)?,
-            seconds: row.get(4)?,
-            note: row.get(5)?,
-        })
-    })?;
+const TIME_COLUMNS: &str = "id, task_id, started_at, ended_at, seconds, note";
+
+fn time_entry_from_row(row: &Row) -> rusqlite::Result<TimeEntry> {
+    Ok(TimeEntry {
+        id: row.get(0)?,
+        task_id: row.get(1)?,
+        started_at: row.get(2)?,
+        ended_at: row.get(3)?,
+        seconds: row.get(4)?,
+        note: row.get(5)?,
+    })
+}
+
+/// Time entries of one task or of all, newest first, the running timer among them.
+pub(crate) fn time_entries(conn: &Connection, task_id: Option<&str>) -> Result<Vec<TimeEntry>, CoreError> {
+    let mut statement = conn.prepare_cached(&format!(
+        "SELECT {TIME_COLUMNS} FROM task_time_entry WHERE ?1 IS NULL OR task_id = ?1 ORDER BY started_at DESC, id"
+    ))?;
+    let rows = statement.query_map([task_id], time_entry_from_row)?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
-pub(crate) fn upsert_time_entry(conn: &Connection, entry: &TimeEntry) -> Result<(), CoreError> {
+pub(crate) fn time_entry(conn: &Connection, id: &str) -> Result<TimeEntry, CoreError> {
+    conn.query_row(&format!("SELECT {TIME_COLUMNS} FROM task_time_entry WHERE id = ?1"), [id], time_entry_from_row)
+        .optional()?
+        .ok_or_else(|| CoreError::not_found(id))
+}
+
+/// The one timer that can be running.
+pub(crate) fn running_timer(conn: &Connection) -> Result<Option<TimeEntry>, CoreError> {
+    let sql = format!("SELECT {TIME_COLUMNS} FROM task_time_entry WHERE ended_at IS NULL");
+    Ok(conn.prepare_cached(&sql)?.query_row([], time_entry_from_row).optional()?)
+}
+
+pub(crate) fn write_time_entry(conn: &Connection, entry: &TimeEntry) -> Result<(), CoreError> {
     conn.prepare_cached(
         "INSERT INTO task_time_entry (id, task_id, started_at, ended_at, seconds, note)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)
@@ -1000,6 +1019,34 @@ pub(crate) fn upsert_time_entry(conn: &Connection, entry: &TimeEntry) -> Result<
     )?
     .execute(params![entry.id, entry.task_id, entry.started_at, entry.ended_at, entry.seconds, entry.note])?;
     Ok(())
+}
+
+/// Saves a time entry and records it in the change feed (as `time`, in its task's project). A running
+/// timer belongs to this device, like a claim: the feed first hears of it, whole, when it stops.
+pub(crate) fn upsert_time_entry(conn: &Connection, entry: &TimeEntry) -> Result<(), CoreError> {
+    in_write(conn, || {
+        let before = time_entry(conn, &entry.id).ok().filter(|saved| saved.ended_at.is_some());
+        write_time_entry(conn, entry)?;
+        if entry.ended_at.is_none() {
+            return Ok(());
+        }
+        let project_id = task(conn, &entry.task_id)?.project_id;
+        let target = Target { entity: "time", id: &entry.id, project_id: &project_id };
+        feed::record_row(conn, &target, before.as_ref(), entry, &[])
+    })
+}
+
+/// Stops the running timer, if it's on `task_id` (any task for `None`), and logs its time.
+pub(crate) fn stop_timer(conn: &Connection, task_id: Option<&str>) -> Result<Option<TimeEntry>, CoreError> {
+    let Some(running) = running_timer(conn)?.filter(|entry| task_id.is_none_or(|id| entry.task_id == id)) else {
+        return Ok(None);
+    };
+    // A clock set back meanwhile still logs a second.
+    let ended_at = now_millis().max(running.started_at);
+    let seconds = ((ended_at - running.started_at) / 1000).max(1);
+    let entry = TimeEntry { ended_at: Some(ended_at), seconds, ..running };
+    upsert_time_entry(conn, &entry)?;
+    Ok(Some(entry))
 }
 
 /// A task's changes, newest first; `None` gives every task's, oldest first, for export.
@@ -1849,6 +1896,11 @@ pub(crate) fn delete_row(conn: &Connection, entity: &str, id: &str) -> Result<us
             "SELECT task.project_id FROM outside_link JOIN task ON task.id = outside_link.task_id WHERE outside_link.id = ?1"
                 .to_string(),
         ),
+        "time" => (
+            "task_time_entry",
+            "SELECT task.project_id FROM task_time_entry JOIN task ON task.id = task_time_entry.task_id WHERE task_time_entry.id = ?1"
+                .to_string(),
+        ),
         // A link belongs to its source task's project.
         "link" => (
             "item_link",
@@ -1882,6 +1934,7 @@ fn keep_deleted(conn: &Connection, entity: &str, id: &str, project_id: &str) -> 
         "link" => item_link(conn, id).map(|row| (row.kind.as_str().to_string(), json(serde_json::to_value(row))))?,
         "outside" => outside_link(conn, id)
             .map(|row| (format!("{} {}", row.connector, row.outside_id), json(serde_json::to_value(row))))?,
+        "time" => time_entry(conn, id).map(|row| (format!("{}s", row.seconds), json(serde_json::to_value(row))))?,
         _ => (String::new(), json(serde_json::to_value(pin(conn, id)?))),
     };
     conn.prepare_cached(

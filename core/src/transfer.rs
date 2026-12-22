@@ -11,7 +11,7 @@ use crate::db;
 use crate::error::CoreError;
 use crate::model::{
     AgentSession, Attachment, Cycle, DEFAULT_PROJECT_ICON, ItemLink, Lane, LinkKind, MAX_ATTACHMENT_BYTES, Module,
-    OutsideLink, PROJECT_COLORS, Pin, Project, TaskChange, TaskItem, TaskLabel, TaskStatus, normalize_agent,
+    OutsideLink, PROJECT_COLORS, Pin, Project, TaskChange, TaskItem, TaskLabel, TaskStatus, TimeEntry, normalize_agent,
     normalized_key, normalized_theme_colors, required_text, suggested_key, validate_cycle_dates, validate_date,
 };
 
@@ -20,11 +20,11 @@ const FORMAT: &str = "openboard";
 /// version 4 task types, cycles, and modules, version 5 project themes, version 6 sidebar pins, version 7 task history, version 8 archived tasks,
 /// version 9 the agent that holds a task, version 10 commit metadata, version 11 history actor, version 12 work item links,
 /// version 13 History outcomes and outside links, version 14 archived modules,
-/// version 15 attachment metadata (files remain in `attachments/`).
+/// version 15 attachment metadata (files remain in `attachments/`), version 16 logged time.
 /// Older files still import:
 /// tasks land in lanes by status and get keys and numbers on the way in, and projects get the
 /// default theme.
-const VERSION: u32 = 15;
+const VERSION: u32 = 16;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 #[serde(rename_all = "lowercase")]
@@ -92,6 +92,7 @@ struct ExportFile {
     /// Version 15: local attachment metadata only; file bytes remain in `attachments/`.
     #[serde(default)]
     attachments: Vec<Attachment>,
+    /// Version 16: logged time. A running timer stays on its device, like a claim.
     #[serde(default)]
     time_entries: Vec<TimeEntry>,
 }
@@ -132,6 +133,10 @@ fn build_export_file(connection: &Connection, only: Option<&str>) -> Result<Expo
         .into_iter()
         .filter(|a| exported_task_ids.contains(a.task_id.as_str()))
         .collect();
+    let time_entries = db::time_entries(connection, None)?
+        .into_iter()
+        .filter(|entry| entry.ended_at.is_some() && exported_task_ids.contains(entry.task_id.as_str()))
+        .collect();
     Ok(ExportFile {
         format: FORMAT.into(),
         version: VERSION,
@@ -147,6 +152,7 @@ fn build_export_file(connection: &Connection, only: Option<&str>) -> Result<Expo
         links,
         outside_links,
         attachments,
+        time_entries,
     })
 }
 
@@ -347,9 +353,10 @@ fn record_replaced(connection: &Connection, file: &ExportFile) -> Result<(), Cor
         .chain(file.pins.iter().map(|item| item.id.as_str()))
         .chain(file.links.iter().map(|item| item.id.as_str()))
         .chain(file.outside_links.iter().map(|item| item.id.as_str()))
+        .chain(file.time_entries.iter().map(|item| item.id.as_str()))
         .collect();
     let kept_projects: HashSet<&str> = file.projects.iter().map(|project| project.id.as_str()).collect();
-    for entity in ["project", "outside_link", "link", "pin", "task", "label", "cycle", "module", "lane"] {
+    for entity in ["project", "outside_link", "time", "link", "pin", "task", "label", "cycle", "module", "lane"] {
         let sql = match entity {
             "project" => "SELECT id, id FROM project".to_string(),
             "link" => {
@@ -360,6 +367,9 @@ fn record_replaced(connection: &Connection, file: &ExportFile) -> Result<(), Cor
                 "SELECT outside_link.id, task.project_id FROM outside_link JOIN task ON task.id = outside_link.task_id"
                     .to_string()
             }
+            "time" => "SELECT entry.id, task.project_id FROM task_time_entry entry JOIN task ON task.id = entry.task_id
+                       WHERE entry.ended_at IS NOT NULL"
+                .to_string(),
             _ => format!("SELECT id, project_id FROM {entity}"),
         };
         let rows: Vec<(String, String)> =
@@ -384,7 +394,7 @@ pub(crate) fn import(connection: &mut Connection, json: &str, mode: ImportMode) 
     if mode == ImportMode::Replace {
         record_replaced(&transaction, &file)?;
         transaction.execute_batch(
-            "DELETE FROM attachment; DELETE FROM outside_link; DELETE FROM item_link; DELETE FROM task_change; DELETE FROM pin; DELETE FROM task; DELETE FROM label; \
+            "DELETE FROM task_time_entry; DELETE FROM attachment; DELETE FROM outside_link; DELETE FROM item_link; DELETE FROM task_change; DELETE FROM pin; DELETE FROM task; DELETE FROM label; \
              DELETE FROM cycle; DELETE FROM module; DELETE FROM lane; DELETE FROM project;",
         )?;
     }
@@ -468,9 +478,16 @@ pub(crate) fn import(connection: &mut Connection, json: &str, mode: ImportMode) 
          OR lane_id IN (SELECT id FROM lane WHERE status = 'done'))",
         [],
     )?;
-    // Time entries come in by id; one whose task is missing, or with a negative duration, is dropped.
+    // So does the timer running here, if the file finished its task.
+    if let Some(running) = db::running_timer(&transaction)? {
+        let task = db::task(&transaction, &running.task_id)?;
+        if task.archived_at.is_some() || db::lane(&transaction, &task.lane_id)?.status == TaskStatus::Done {
+            db::stop_timer(&transaction, None)?;
+        }
+    }
+    // Time entries come in by id; one whose task is missing, or that still runs or has no time, is dropped.
     for entry in &file.time_entries {
-        if entry.seconds >= 0 && db::task(&transaction, &entry.task_id).is_ok() {
+        if entry.ended_at.is_some() && entry.seconds > 0 && db::task(&transaction, &entry.task_id).is_ok() {
             db::upsert_time_entry(&transaction, entry)?;
         }
     }
@@ -792,8 +809,27 @@ mod tests {
         assert_eq!(after, before);
 
         // Importing the same file again in merge mode doesn't double the time.
-        target.import_json(json, ImportMode::Merge).unwrap();
-        assert_eq!(target.time_entries(task.id).unwrap().len(), 2);
+        target.import_json(json.clone(), ImportMode::Merge).unwrap();
+        assert_eq!(target.time_entries(task.id.clone()).unwrap().len(), 2);
+
+        // A running timer isn't exported, and a file can't start one or run a stopped one again.
+        source.start_timer(task.id.clone(), String::new()).unwrap();
+        let mut file: serde_json::Value = serde_json::from_str(&source.export_json().unwrap()).unwrap();
+        assert_eq!(file["time_entries"].as_array().unwrap().len(), 2);
+        for entry in file["time_entries"].as_array_mut().unwrap() {
+            entry["ended_at"] = serde_json::Value::Null;
+        }
+        target.import_json(file.to_string(), ImportMode::Merge).unwrap();
+        assert!(target.time_entries(task.id.clone()).unwrap().iter().all(|entry| entry.ended_at.is_some()));
+
+        // A file that finishes the task stops the timer running on it here.
+        target.start_timer(task.id.clone(), String::new()).unwrap();
+        let done = lane(&target, &task.project_id, TaskStatus::Done);
+        let entry = file["tasks"].as_array_mut().unwrap().iter_mut().find(|item| item["id"] == *task.id).unwrap();
+        (entry["lane_id"], entry["status"]) = (done.id.into(), "done".into());
+        target.import_json(file.to_string(), ImportMode::Merge).unwrap();
+        assert_eq!(target.time_entries(task.id.clone()).unwrap().len(), 3);
+        assert!(target.time_entries(task.id).unwrap().iter().all(|entry| entry.ended_at.is_some()));
     }
 
     #[test]

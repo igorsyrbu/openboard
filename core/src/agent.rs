@@ -267,6 +267,25 @@ pub const TOOLS: &[Tool] = &[
         },
     },
     Tool {
+        name: "start_timer",
+        description: "Start a timer on a work item. Only one runs at a time: one already running, on any item, stops first and keeps its time. Finishing or archiving the item stops it.",
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description": "Task id, like WEB-12" },
+                    "note": { "type": "string" }
+                },
+                "required": ["id"]
+            })
+        },
+    },
+    Tool {
+        name: "stop_timer",
+        description: "Stop the timer running on a work item and log its time. `entry` is null when none was running.",
+        schema: || json!({ "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] }),
+    },
+    Tool {
         name: "list_time",
         description: "List logged time entries and total seconds for a work item.",
         schema: || json!({ "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] }),
@@ -407,7 +426,8 @@ fn batch_call(
         .get("tool")
         .and_then(Value::as_str)
         .ok_or_else(|| CoreError::invalid("Each line is {\"tool\": …, \"args\": {…}}."))?;
-    if ["delete_task", "remove_attachment", "export_data", "import_data", "import_file"].contains(&tool) {
+    if ["delete_task", "delete_time", "remove_attachment", "export_data", "import_data", "import_file"].contains(&tool)
+    {
         return Err(CoreError::invalid(format!(
             "'{tool}' isn't batched: archive instead of deleting, and detach, export, or import on their own."
         )));
@@ -444,7 +464,7 @@ fn fill_references(value: &mut Value, answers: &[Value]) -> Result<(), CoreError
     }
 }
 
-/// Runs one tool. `delete_task` is here too, for the command; MCP clients don't see it.
+/// Runs one tool. `delete_task` and `delete_time` are here too, for the command; MCP clients don't see it.
 pub fn call(store: &Arc<ProjectStore>, tool: &str, args: &Value) -> Result<Value, CoreError> {
     let args = Args(args.as_object().cloned().unwrap_or_default());
     match tool {
@@ -515,6 +535,7 @@ pub fn call(store: &Arc<ProjectStore>, tool: &str, args: &Value) -> Result<Value
         "list_time" => list_time(store, &args),
         "start_timer" => start_timer(store, &args),
         "stop_timer" => stop_timer(store, &args),
+        "delete_time" => delete_time(store, &args),
         "delete_task" => delete_task(store, &args),
         "export_data" => export_data(store, &args),
         "import_data" => import_data(store, &args),
@@ -1634,6 +1655,17 @@ fn start_timer(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     Ok(json!({ "task": format!("{}-{}", context.project.key, task.number), "entry": entry }))
 }
 
+fn delete_time(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
+    let (context, task) = find_task(store, &args.required("id")?)?;
+    let name = format!("{}-{}", context.project.key, task.number);
+    let entry_id = args.required("entry_id")?;
+    if !store.time_entries(task.id)?.iter().any(|entry| entry.id == entry_id) {
+        return Err(CoreError::invalid(format!("{name} has no time entry '{entry_id}'. `time {name}` lists them.")));
+    }
+    store.delete_time_entry(entry_id.clone())?;
+    Ok(json!({ "task": name, "deleted": entry_id }))
+}
+
 fn stop_timer(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     let (context, task) = find_task(store, &args.required("id")?)?;
     let entry = store.stop_timer(task.id)?;
@@ -2016,6 +2048,12 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
             need(1, "time-stop <ID>")?;
             options.insert("id".into(), json!(positional[0]));
             "stop_timer"
+        }
+        "time-delete" => {
+            need(2, "time-delete <ID> <ENTRY-ID>")?;
+            options.insert("id".into(), json!(positional[0]));
+            options.insert("entry_id".into(), json!(positional[1]));
+            "delete_time"
         }
         "archive" | "restore" => {
             exactly(1, &format!("{command} <ID>"))?;
@@ -2900,6 +2938,8 @@ mod tests {
                 "release_task",
                 "archive_task",
                 "log_time",
+                "start_timer",
+                "stop_timer",
                 "list_time",
                 "restore_task",
                 "link_task",
@@ -3303,6 +3343,50 @@ mod tests {
         }
         assert_eq!(call(&store, "list_time", &json!({ "id": "WEB-1" })).unwrap()["entries"], json!([]));
         assert_eq!(parse_duration_seconds("30").unwrap(), 1800);
+    }
+
+    #[test]
+    fn mcp_clients_time_work_and_batches_can_too() {
+        let store = store();
+        for title in ["One", "Two"] {
+            run(&store, "create_task", json!({ "project": "WEB", "title": title })).unwrap();
+        }
+        let mcp = |name: &str, arguments: Value| {
+            let message = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                  "params": { "name": name, "arguments": arguments } });
+            let result = handle_mcp(&store, &message).unwrap()["result"].clone();
+            assert_eq!(result["isError"], false, "{result}");
+            serde_json::from_str::<Value>(result["content"][0]["text"].as_str().unwrap()).unwrap()
+        };
+        assert!(mcp("start_timer", json!({ "id": "WEB-1", "note": "Fix" }))["entry"]["ended_at"].is_null());
+        assert!(mcp("stop_timer", json!({ "id": "WEB-1" }))["entry"]["ended_at"].is_number());
+        assert!(mcp("stop_timer", json!({ "id": "WEB-1" }))["entry"].is_null());
+
+        // A batch is one transaction already; timers start and stop inside it, or not at all.
+        let calls = |last: &str| {
+            [
+                json!({ "tool": "start_timer", "args": { "id": "WEB-1" } }),
+                json!({ "tool": "start_timer", "args": { "id": "WEB-2" } }),
+                json!({ "tool": "stop_timer", "args": { "id": last } }),
+            ]
+        };
+        assert!(run_batch(&store, &calls("WEB-9")).is_err());
+        assert_eq!(mcp("list_time", json!({ "id": "WEB-2" }))["entries"], json!([]));
+        assert_eq!(run_batch(&store, &calls("WEB-2")).unwrap().len(), 3);
+        assert_eq!(mcp("list_time", json!({ "id": "WEB-1" }))["entries"].as_array().unwrap().len(), 2);
+
+        // Deleting is for the command: on the entry's own item, and only outside a batch.
+        let entry = mcp("list_time", json!({ "id": "WEB-2" }))["entries"][0]["id"].clone();
+        let Command::Tool(tool, args) =
+            parse_command(&["time-delete".into(), "WEB-2".into(), entry.as_str().unwrap().into()]).unwrap()
+        else {
+            panic!()
+        };
+        assert!(!TOOLS.iter().any(|listed| listed.name == tool));
+        assert!(run_batch(&store, &[json!({ "tool": tool, "args": args })]).is_err());
+        assert!(run(&store, tool, json!({ "id": "WEB-1", "entry_id": entry })).is_err());
+        run(&store, tool, args).unwrap();
+        assert_eq!(mcp("list_time", json!({ "id": "WEB-2" }))["total_seconds"], 0);
     }
 
     #[test]
