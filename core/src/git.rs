@@ -121,7 +121,7 @@ mod tests {
     }
 }
 
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone, uniffi::Record, serde::Serialize)]
 pub struct CommitDetails {
     pub id: String,
     pub repository: String,

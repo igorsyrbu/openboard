@@ -203,6 +203,19 @@ fn answer(result: Result<Result<Value, CoreError>, String>) -> Value {
 fn dispatch(store: &ProjectStore, method: &str, args: &Value) -> Result<Result<Value, CoreError>, String> {
     let a = Args(args);
     Ok(match method {
+        "project_repository" => to_json(store.project_repository(a.get("project_id")?).map(Option::unwrap_or_default)),
+        "set_project_repository" => to_json(store.set_project_repository(a.get("project_id")?, a.get("path")?)),
+        "commit_details" => to_json(store.commit_details(a.get("project_id")?, a.get("id")?)),
+        "update_task_preserving_commit" => to_json(store.update_task_fields(a.get("task")?, false)),
+        "set_task_commit" => {
+            let base: TaskItem = a.get("task")?;
+            let mut edited = base.clone();
+            edited.commit_id = a.get("commit_id")?;
+            if edited.commit_id != base.commit_id {
+                edited.commit_date = None;
+            }
+            to_json(store.update_task_from(base, edited))
+        }
         "projects" => to_json(store.projects(a.get("include_archived")?)),
         "create_project" => to_json(store.create_project(a.get("name")?)),
         "create_project_from" => to_json(store.create_project_from(a.get::<NewProject>("draft")?)),
@@ -394,6 +407,31 @@ mod tests {
     fn ok(answer: Value) -> Value {
         assert!(answer.get("error").is_none(), "unexpected error: {answer}");
         answer["ok"].clone()
+    }
+
+    #[test]
+    fn windows_commit_links_resolve_and_preserve_concurrent_edits() {
+        let store = ProjectStore::open(":memory:".into()).unwrap();
+        let project = store.create_project("Git".into()).unwrap();
+        let lane = store.lanes(project.id.clone()).unwrap().remove(0);
+        let (path, id) = crate::git::test_repository();
+        let repo = json!({"project_id":project.id, "path":path});
+        ok(call(&store, "set_project_repository", &repo));
+        assert_eq!(ok(call(&store, "project_repository", &repo)), crate::git::repository(&path).unwrap());
+        let task = store.create_task(lane.id, "Before".into(), false).unwrap();
+        store.update_task(TaskItem { title: "Changed".into(), ..task.clone() }).unwrap();
+        let saved = ok(call(&store, "set_task_commit", &json!({"task":task, "commit_id":&id[..7]})));
+        assert_eq!(saved["title"], "Changed");
+        assert_eq!(saved["commit_id"], id);
+        assert!(saved["commit_date"].is_string());
+        let unchanged = ok(call(&store, "set_task_commit", &json!({"task":saved, "commit_id":id})));
+        assert_eq!(unchanged["commit_date"], saved["commit_date"]);
+        let details = ok(call(&store, "commit_details", &json!({"project_id":project.id, "id":id})));
+        assert_eq!(details["id"], id);
+        assert!(details["text"].as_str().is_some_and(|text| !text.is_empty()));
+        let cleared = ok(call(&store, "set_task_commit", &json!({"task":saved, "commit_id":null})));
+        assert!(cleared["commit_date"].is_null());
+        std::fs::remove_dir_all(path).unwrap();
     }
 
     #[test]
