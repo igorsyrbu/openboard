@@ -61,7 +61,7 @@ public sealed record PinnedItem(Pin Pin, TaskItem? Task, Module? Module);
 public enum Presentation
 {
     Search, NewTask, ThemeEditor, IconEditor, ManageProjects, Archive, ProjectSettings,
-    ProjectDeletion, LaneRename, LaneDeletion, TaskDeletion, AddLink, ModuleEditor, NewModule, ProjectList,
+    ProjectDeletion, LaneRename, LaneDeletion, ModuleDeletion, TaskDeletion, AddLink, ModuleEditor, NewModule, ProjectList,
 }
 
 public interface IPager
@@ -696,6 +696,12 @@ public sealed class AppModel : INotifyPropertyChanged
         get => lanePendingDeletion;
         set { if (Set(ref lanePendingDeletion, value) && value is not null) Opened(Presentation.LaneDeletion); }
     }
+    private Module? modulePendingDeletion;
+    public Module? ModulePendingDeletion
+    {
+        get => modulePendingDeletion;
+        set { if (Set(ref modulePendingDeletion, value) && value is not null) Opened(Presentation.ModuleDeletion); }
+    }
 
     private TaskItem? taskPendingDeletion;
     public TaskItem? TaskPendingDeletion
@@ -739,6 +745,7 @@ public sealed class AppModel : INotifyPropertyChanged
         : ProjectPendingDeletion is not null ? Presentation.ProjectDeletion
         : LaneBeingRenamed is not null ? Presentation.LaneRename
         : LanePendingDeletion is not null ? Presentation.LaneDeletion
+        : ModulePendingDeletion is not null ? Presentation.ModuleDeletion
         : TaskPendingDeletion is not null ? Presentation.TaskDeletion
         : TaskAddingLink is not null ? Presentation.AddLink
         : ModuleBeingEdited is not null ? Presentation.ModuleEditor
@@ -764,6 +771,7 @@ public sealed class AppModel : INotifyPropertyChanged
             if (kept != Presentation.ProjectDeletion) ProjectPendingDeletion = null;
             if (kept != Presentation.LaneRename) LaneBeingRenamed = null;
             if (kept != Presentation.LaneDeletion) LanePendingDeletion = null;
+            if (kept != Presentation.ModuleDeletion) ModulePendingDeletion = null;
             if (kept != Presentation.TaskDeletion) TaskPendingDeletion = null;
             if (kept != Presentation.AddLink) TaskAddingLink = null;
             if (kept != Presentation.ModuleEditor) ModuleBeingEdited = null;
@@ -789,6 +797,7 @@ public sealed class AppModel : INotifyPropertyChanged
         ProjectPendingDeletion = null;
         LaneBeingRenamed = null;
         LanePendingDeletion = null;
+        ModulePendingDeletion = null;
         TaskPendingDeletion = null;
         TaskAddingLink = null;
         ModuleBeingEdited = null;
