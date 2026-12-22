@@ -65,6 +65,10 @@ fn restore_task_entry(store: &ProjectStore, seq: i64) -> Result<(), CoreError> {
             let cycle_id = named_id(store, &entry, &task.project_id, "cycle")?;
             edit(store, TaskItem { cycle_id, ..task })
         }
+        "parent" => {
+            let parent_id = parent_id(store, &entry, &task.project_id)?;
+            edit(store, TaskItem { parent_id, ..task })
+        }
         "status" => {
             let lane = named_id(store, &entry, &task.project_id, "lane")?
                 .ok_or_else(|| CoreError::invalid("That lane isn't here any more."))?;
@@ -136,6 +140,15 @@ fn named_id(store: &ProjectStore, entry: &Entry, project_id: &str, entity: &str)
     match here {
         Some(project) if project == project_id => Ok(Some(id)),
         _ => Err(CoreError::invalid(format!("That {entity} isn't here any more."))),
+    }
+}
+
+/// The parent an entry set, by its id. `None` for an entry that cleared it.
+fn parent_id(store: &ProjectStore, entry: &Entry, project_id: &str) -> Result<Option<String>, CoreError> {
+    let Value::String(id) = &entry.raw else { return Ok(None) };
+    match db::task(&store.connection(), id) {
+        Ok(parent) if parent.project_id == project_id => Ok(Some(id.clone())),
+        _ => Err(CoreError::invalid("That parent isn't here any more.")),
     }
 }
 
@@ -427,6 +440,26 @@ mod tests {
         }
         assert!(a.restore_change("t999999".into()).is_err());
         assert!(a.restore_change("x1".into()).is_err());
+    }
+
+    #[test]
+    fn a_parent_can_be_set_back_and_cleared_again() {
+        let a = store();
+        let project = a.create_project("Web".into()).unwrap();
+        let todo = lane(&a, &project, TaskStatus::Todo);
+        let parent = a.create_task(todo.id.clone(), "Parent".into(), false).unwrap();
+        let child = a.create_task(todo.id, "Child".into(), false).unwrap();
+        a.update_task(TaskItem { parent_id: Some(parent.id.clone()), ..task(&a, &child.id) }).unwrap();
+        a.update_task(TaskItem { parent_id: None, ..task(&a, &child.id) }).unwrap();
+
+        a.restore_change(entry(&a, &child.id, "parent", "WEB-1")).unwrap();
+        assert_eq!(task(&a, &child.id).parent_id.as_ref(), Some(&parent.id));
+        a.restore_change(entry(&a, &child.id, "parent", "")).unwrap();
+        assert_eq!(task(&a, &child.id).parent_id, None);
+
+        let set = entry(&a, &child.id, "parent", "WEB-1");
+        a.delete_task(parent.id).unwrap();
+        assert!(a.restore_change(set).unwrap_err().to_string().contains("parent isn't here"));
     }
 
     #[test]

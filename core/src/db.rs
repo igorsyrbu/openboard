@@ -611,6 +611,7 @@ fn add_task_parent(conn: &Connection) -> Result<(), CoreError> {
     conn.execute_batch("CREATE INDEX IF NOT EXISTS task_by_parent ON task (parent_id);")?;
     Ok(())
 }
+
 /// Each task keeps a list of its changes.
 fn add_task_history(conn: &Connection) -> Result<(), CoreError> {
     conn.execute_batch(
@@ -1396,6 +1397,13 @@ pub(crate) fn archived_tasks_in_project(conn: &Connection, project_id: &str) -> 
     );
     let mut statement = conn.prepare_cached(&sql)?;
     let rows = statement.query_map([project_id], task_from_row)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Every direct child of a task, archived ones too.
+pub(crate) fn children_of(conn: &Connection, parent_id: &str) -> Result<Vec<TaskItem>, CoreError> {
+    let mut statement = conn.prepare_cached(&format!("SELECT {TASK_COLUMNS} FROM task t WHERE t.parent_id = ?1"))?;
+    let rows = statement.query_map([parent_id], task_from_row)?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
 

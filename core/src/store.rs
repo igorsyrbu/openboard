@@ -667,10 +667,16 @@ impl ProjectStore {
     }
 
     pub fn delete_task(&self, id: String) -> Result<(), CoreError> {
-        let deleted = db::delete_row(&self.connection(), "task", &id)?;
-        if deleted == 0 {
+        let mut connection = self.connection();
+        let transaction = db::write(&mut connection)?;
+        // Its children stay, without a parent; written as an edit so other devices hear of it.
+        for child in db::children_of(&transaction, &id)? {
+            db::upsert_task(&transaction, &TaskItem { parent_id: None, ..child })?;
+        }
+        if db::delete_row(&transaction, "task", &id)? == 0 {
             return Err(CoreError::not_found(&id));
         }
+        transaction.commit()?;
         Ok(())
     }
 
@@ -1445,7 +1451,10 @@ fn write_task_edit(
     {
         return Err(CoreError::invalid("A task can only join a module of its own project."));
     }
-    if let Some(parent_id) = &task.parent_id {
+    // Checked only when it changes, so an old one never stands in the way of another edit.
+    if let Some(parent_id) = &task.parent_id
+        && task.parent_id != saved.parent_id
+    {
         validate_parent(connection, &saved.id, &saved.project_id, parent_id)?;
     }
     let edited = TaskItem {
@@ -1522,14 +1531,21 @@ fn record_edits(connection: &Connection, saved: &TaskItem, edited: &TaskItem, ac
                 })
                 .unwrap_or_default()
         };
-        record(connection, id, "parent", &key(&saved.parent_id), &key(&edited.parent_id), actor)?;
+        let (from, to) =
+            ((&*key(&saved.parent_id), json!(saved.parent_id)), (&*key(&edited.parent_id), json!(edited.parent_id)));
+        record_raw(connection, id, "parent", from, to, actor)?;
     }
     Ok(())
 }
 
 const MAX_PARENT_DEPTH: usize = 64;
 
-fn validate_parent(connection: &Connection, task_id: &str, project_id: &str, parent_id: &str) -> Result<(), CoreError> {
+pub(crate) fn validate_parent(
+    connection: &Connection,
+    task_id: &str,
+    project_id: &str,
+    parent_id: &str,
+) -> Result<(), CoreError> {
     if parent_id == task_id {
         return Err(CoreError::invalid("A work item cannot be its own parent."));
     }
