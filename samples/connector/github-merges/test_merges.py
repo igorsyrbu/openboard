@@ -3,6 +3,7 @@ import io
 import json
 import unittest
 from unittest.mock import patch
+from urllib.error import HTTPError
 
 import merges
 
@@ -17,11 +18,12 @@ def task(*urls, **fields):
                 links=[{"kind": "evidence", "target": url} for url in urls], **fields)
 
 
-def page(number, merged_at, more=False):
-    response = io.BytesIO(json.dumps([dict(number=number, merged_at=merged_at,
-                                           html_url=BASE + str(number))]).encode())
-    response.headers = {"Link": '<next>; rel="next"'} if more else {}
-    return response
+def pull(number, merged_at):
+    return dict(number=number, merged_at=merged_at, html_url=BASE + str(number))
+
+
+def answer(content):
+    return io.BytesIO(json.dumps(content).encode())
 
 
 class MergeTests(unittest.TestCase):
@@ -32,10 +34,24 @@ class MergeTests(unittest.TestCase):
         self.assertFalse(merges.linked(task("https://github.com/example/app/issues/1"), REPO))
 
     @patch("merges.urlopen")
-    def test_pagination_and_unmerged(self, fetch):
-        fetch.side_effect = [page(3, None, True), page(2, WHEN, True)]
-        self.assertEqual(merges.merged_pulls(REPO, {2, 3}), {2: WHEN})
-        self.assertIn("page=2", fetch.call_args.args[0].full_url)
+    def test_newest_page_then_older_pulls_by_number(self, fetch):
+        fetch.side_effect = [answer([pull(300, WHEN), pull(299, None)]), answer(pull(2, WHEN)),
+                             HTTPError("", 404, "Not Found", {}, None)]
+        self.assertEqual(merges.merged_pulls(REPO, {2, 7, 299, 300}), {2: WHEN, 300: WHEN})
+        urls = [call.args[0].full_url for call in fetch.call_args_list]
+        self.assertIn("per_page=100", urls[0])
+        self.assertEqual([url.rsplit("/", 1)[1] for url in urls[1:]], ["2", "7"])
+
+    @patch("merges.urlopen")
+    def test_rate_limit_stops_the_run(self, fetch):
+        fetch.side_effect = [answer([]), HTTPError("", 403, "rate limit exceeded", {}, None)]
+        with self.assertRaises(HTTPError):
+            merges.merged_pulls(REPO, {2})
+
+    @patch("merges.urlopen")
+    def test_no_links_means_no_request(self, fetch):
+        self.assertEqual(merges.merged_pulls(REPO, set()), {})
+        fetch.assert_not_called()
 
     @patch("merges.board")
     @patch("merges.open_tasks")

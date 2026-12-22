@@ -6,6 +6,7 @@ import re
 import subprocess
 import sys
 from datetime import datetime
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 
@@ -42,31 +43,42 @@ def linked(task, repo):
     return numbers
 
 
+def fetch(path):
+    # Only repository names and pull request numbers go to GitHub.
+    request = Request(f"https://api.github.com/repos/{path}", headers={"User-Agent": "OpenBoard-GitHub-merges"})
+    with urlopen(request, timeout=15) as response:
+        return json.load(response)
+
+
 def merged_pulls(repo, numbers):
-    # Page through open and closed PRs together so an open PR won't require scanning
-    # the entire closed history. Only repository names go to GitHub.
+    # One request covers the newest pull requests. Older ones are read by number, so a long
+    # history doesn't use up GitHub's hourly limit for requests without a token.
     remaining = set(numbers)
     merged = {}
-    page = 1
-    while remaining:
-        url = (f"https://api.github.com/repos/{repo}/pulls"
-               f"?state=all&sort=created&direction=desc&per_page=100&page={page}")
-        with urlopen(Request(url, headers={"User-Agent": "OpenBoard-GitHub-merges"}), timeout=15) as response:
-            pulls = json.load(response)
-            more = 'rel="next"' in response.headers.get("Link", "")
-        for pr in pulls:
-            number = pr["number"]
-            if number not in remaining:
-                continue
-            if pr["html_url"].lower() != f"https://github.com/{repo}/pull/{number}":
-                raise ValueError(f"Unexpected repository for {repo}#{number}")
-            remaining.remove(number)
-            if pr["merged_at"]:
-                datetime.strptime(pr["merged_at"], "%Y-%m-%dT%H:%M:%SZ")
-                merged[number] = pr["merged_at"]
-        if not more or not pulls:
-            break
-        page += 1
+    if not remaining:
+        return merged
+
+    def read(pr):
+        number = pr["number"]
+        if number not in remaining:
+            return
+        if pr["html_url"].lower() != f"https://github.com/{repo}/pull/{number}":
+            raise ValueError(f"Unexpected repository for {repo}#{number}")
+        remaining.remove(number)
+        if pr["merged_at"]:
+            datetime.strptime(pr["merged_at"], "%Y-%m-%dT%H:%M:%SZ")
+            merged[number] = pr["merged_at"]
+
+    for pr in fetch(f"{repo}/pulls?state=all&sort=created&direction=desc&per_page=100"):
+        read(pr)
+    for number in sorted(remaining):
+        try:
+            read(fetch(f"{repo}/pulls/{number}"))
+        except HTTPError as error:
+            # A mistyped number must not stop the other tasks. Its own task stays open.
+            if error.code != 404:
+                raise
+            error.close()
     return merged
 
 
