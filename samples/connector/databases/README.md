@@ -42,7 +42,7 @@ is requested. Disconnecting a link leaves the remote record in place.
 
 ## Map fields
 
-Titles always sync. Optional mappings use exact column names. Missing columns are
+Titles always sync, and a row without a title is skipped until it has one. Optional mappings use exact column names. Missing columns are
 skipped. Use a different column for each field.
 
 | Field | Database property |

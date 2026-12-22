@@ -93,6 +93,25 @@ class ImportTest(unittest.TestCase):
 
         self.check_import("max", max_api.Client(dict(endpoint="https://example.org/mcp", token="fake"), post))
 
+    def test_untitled_rows_are_skipped(self):
+        class Service:
+            schema = {"Status": "select"}
+
+            def __init__(self, *titles):
+                self.rows = [dict(id=f"row{i}", title=title, fields={}) for i, title in enumerate(titles)]
+
+            def pages(self, source):
+                yield self.rows
+
+        with patch.dict(os.environ, OPENBOARD_CONNECTOR=NAME, OPENBOARD_ACTOR=NAME):
+            done = importer.run(NAME, Service("First", "  ", "Third"), [self.project])
+            self.assertIn("Imported 2", done["status"])
+            self.assertIn("skipped 1 without a title", done["status"])
+            # A linked row that lost its title keeps the task, and a filled one comes in.
+            done = importer.run(NAME, Service("", "Second", "Third"), [self.project])
+            self.assertIn("Imported 1", done["status"])
+        self.assertEqual({t["title"] for t in importer.board("tasks", "EX")}, {"First", "Second", "Third"})
+
     def test_two_way(self):
         class Service:
             schema = {"ID": "text", "Status": "select", "Due": "date", "Notes": "text"}
