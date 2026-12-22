@@ -22,6 +22,7 @@ use std::sync::Arc;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
+use crate::connector::app::ConnectorHub;
 use crate::error::CoreError;
 use crate::model::{
     AgentSession, Cycle, LinkKind, Module, NewProject, PinKind, Project, TaskItem, TaskLabel, TaskStatus,
@@ -34,6 +35,7 @@ pub const ABI_VERSION: u32 = 1;
 
 /// An open store, as the caller holds it.
 pub struct StoreHandle {
+    hub: Arc<ConnectorHub>,
     store: Arc<ProjectStore>,
 }
 
@@ -53,10 +55,10 @@ pub unsafe extern "C" fn ob_store_open(path: *const c_char, error: *mut *mut c_c
     let opened = catch_unwind(|| {
         // SAFETY: the caller passes null or a NUL-terminated string.
         let path = unsafe { text(path) }.map_err(|message| CoreError::InvalidInput { message })?;
-        ProjectStore::open(path)
+        ProjectStore::open(path.clone()).map(|store| StoreHandle { hub: ConnectorHub::new(store.clone(), path), store })
     });
     let failure = match opened {
-        Ok(Ok(store)) => return Box::into_raw(Box::new(StoreHandle { store })),
+        Ok(Ok(store)) => return Box::into_raw(Box::new(store)),
         Ok(Err(error)) => error.to_string(),
         Err(_) => "The store panicked while opening.".to_string(),
     };
@@ -96,7 +98,7 @@ pub unsafe extern "C" fn ob_store_call(
             return bad_call("The store is not open.");
         }
         // SAFETY: a non-null handle is live, per the contract above.
-        let store = unsafe { &(*handle).store };
+        let handle = unsafe { &*handle };
         // SAFETY: the caller passes null or NUL-terminated strings.
         let (method, arguments) = match unsafe { (text(method), optional_text(arguments)) } {
             (Ok(method), Ok(arguments)) => (method, arguments),
@@ -106,7 +108,11 @@ pub unsafe extern "C" fn ob_store_call(
             Ok(value) => value.unwrap_or(Value::Null),
             Err(error) => return bad_call(&format!("The arguments are not JSON: {error}")),
         };
-        call(store, &method, &arguments)
+        if let Some(op) = method.strip_prefix("hub_") {
+            answer(hub_call(&handle.hub, op, &arguments))
+        } else {
+            call(&handle.store, &method, &arguments)
+        }
     }))
     .unwrap_or_else(|_| json!({ "error": { "kind": "panic", "message": "The store panicked." } }));
     owned(answer.to_string())
@@ -138,7 +144,46 @@ pub extern "C" fn ob_guide() -> *mut c_char {
 
 /// Runs `method` on `store`: the same answer [`ob_store_call`] returns, as a value.
 pub fn call(store: &Arc<ProjectStore>, method: &str, arguments: &Value) -> Value {
-    match dispatch(store, method, arguments) {
+    answer(dispatch(store, method, arguments))
+}
+
+fn hub_call(h: &ConnectorHub, op: &str, args: &Value) -> Result<Result<Value, CoreError>, String> {
+    let a = Args(args);
+    let id = || a.get("id");
+    Ok(match op {
+        "start" => Ok(json!(h.start())),
+        "stop" => {
+            h.stop();
+            Ok(json!(true))
+        }
+        "generation" => Ok(json!(h.generation())),
+        "list" => to_json(h.list()),
+        "get" => to_json(h.get(id()?)),
+        "project" => to_json(h.project(id()?, a.get("project_id")?)),
+        "inspect" => to_json(h.inspect(a.get("folder")?)),
+        "add" => to_json(h.add(a.get("folder")?)),
+        "reset" => to_json(h.reset(id()?)),
+        "remove" => to_json(h.remove(id()?)),
+        "set" => {
+            h.set_value(id()?, a.get("key")?, a.optional("value_json")?, a.optional("project_id")?).map(|_| json!(true))
+        }
+        "enable" => h.set_enabled(id()?, a.get("enabled")?, a.optional("project_id")?).map(|_| json!(true)),
+        "every" => h.set_every(id()?, a.optional("every")?).map(|_| json!(true)),
+        "run" => h.run_now(id()?).map(|_| json!(true)),
+        "cancel" => {
+            h.stop_run(id()?);
+            Ok(json!(true))
+        }
+        "check" => to_json(h.check(id()?)),
+        "options" => to_json(h.options(id()?, a.get("name")?)),
+        "action" => to_json(h.run_action(id()?, a.get("action")?, a.optional("input")?)),
+        "log" => to_json(h.log(id()?)),
+        _ => return Err(format!("Unknown connector operation '{op}'.")),
+    })
+}
+
+fn answer(result: Result<Result<Value, CoreError>, String>) -> Value {
+    match result {
         Ok(Ok(value)) => json!({ "ok": value }),
         Ok(Err(error)) => {
             let kind = match &error {
@@ -158,12 +203,28 @@ pub fn call(store: &Arc<ProjectStore>, method: &str, arguments: &Value) -> Value
 fn dispatch(store: &ProjectStore, method: &str, args: &Value) -> Result<Result<Value, CoreError>, String> {
     let a = Args(args);
     Ok(match method {
+        "project_repository" => to_json(store.project_repository(a.get("project_id")?).map(Option::unwrap_or_default)),
+        "set_project_repository" => to_json(store.set_project_repository(a.get("project_id")?, a.get("path")?)),
+        "commit_details" => to_json(store.commit_details(a.get("project_id")?, a.get("id")?)),
+        "update_task_preserving_commit" => to_json(store.update_task_fields(a.get("task")?, false)),
+        "set_task_commit" => {
+            let base: TaskItem = a.get("task")?;
+            let mut edited = base.clone();
+            edited.commit_id = a.get("commit_id")?;
+            if edited.commit_id != base.commit_id {
+                edited.commit_date = None;
+            }
+            to_json(store.update_task_from(base, edited))
+        }
         "projects" => to_json(store.projects(a.get("include_archived")?)),
         "create_project" => to_json(store.create_project(a.get("name")?)),
         "create_project_from" => to_json(store.create_project_from(a.get::<NewProject>("draft")?)),
         "suggest_project_key" => to_json(store.suggest_project_key(a.get("name")?)),
         "rename_project" => to_json(store.rename_project(a.get("id")?, a.get("name")?)),
         "update_project" => to_json(store.update_project(a.get::<Project>("project")?)),
+        "save_project_labels" => {
+            to_json(store.save_project_labels(a.get("project")?, a.get("edits")?, a.get("deleted")?))
+        }
         "save_project_settings" => to_json(store.save_project_settings(
             a.get::<Project>("project")?,
             a.get::<Vec<TaskLabel>>("labels")?,
@@ -191,7 +252,12 @@ fn dispatch(store: &ProjectStore, method: &str, args: &Value) -> Result<Result<V
         "delete_lane" => to_json(store.delete_lane(a.get("id")?, a.get("move_tasks_to")?)),
 
         "tasks" => to_json(store.tasks(a.get("project_id")?)),
-        "create_task" => to_json(store.create_task(a.get("lane_id")?, a.get("title")?, a.get("at_top")?)),
+        "create_task" => to_json(store.create_task_with_parent(
+            a.get("lane_id")?,
+            a.get("title")?,
+            a.get("at_top")?,
+            a.optional("parent_id")?,
+        )),
         "update_task" => {
             // Older clients (including the Windows UI) do not serialize commit fields.
             // Omission preserves the stored reference; explicit null still unlinks it.
@@ -220,6 +286,7 @@ fn dispatch(store: &ProjectStore, method: &str, args: &Value) -> Result<Result<V
         "archived_tasks" => to_json(store.archived_tasks(a.get("project_id")?)),
         "task_history" => to_json(store.task_history(a.get("task_id")?)),
         "restore_change" => to_json(store.restore_change(a.get("change")?)),
+        "subtasks" => to_json(store.subtasks(a.get("task_id")?)),
 
         "item_links" => to_json(store.item_links(a.get("task_id")?)),
         "create_item_link" => to_json(store.create_item_link(
@@ -263,6 +330,7 @@ fn dispatch(store: &ProjectStore, method: &str, args: &Value) -> Result<Result<V
         "modules" => to_json(store.modules(a.get("project_id")?)),
         "create_module" => to_json(store.create_module(a.get("project_id")?, a.get("name")?, a.get("description")?)),
         "update_module" => to_json(store.update_module(a.get::<Module>("module")?)),
+        "set_module_archived" => to_json(store.set_module_archived(a.get("id")?, a.get("archived")?)),
         "delete_module" => to_json(store.delete_module(a.get("id")?)),
 
         "pins" => to_json(store.pins(a.get("project_id")?)),
@@ -275,6 +343,11 @@ fn dispatch(store: &ProjectStore, method: &str, args: &Value) -> Result<Result<V
         "export_project_json" => to_json(store.export_project_json(a.get("project_id")?)),
         "import_json" => to_json(store.import_json(a.get("json")?, a.get::<ImportMode>("mode")?)),
         "import_external" => to_json(store.import_external(a.get("project_id")?, a.get("content")?)),
+        "start_timer" => to_json(store.start_timer(a.get("task_id")?, a.get("note")?)),
+        "stop_timer" => to_json(store.stop_timer(a.get("task_id")?)),
+        "log_time" => to_json(store.log_time(a.get("task_id")?, a.get("seconds")?, a.get("note")?)),
+        "time_entries" => to_json(store.time_entries(a.get("task_id")?)),
+        "delete_time_entry" => to_json(store.delete_time_entry(a.get("id")?)),
         _ => return Err(format!("Unknown store method '{method}'.")),
     })
 }
@@ -346,6 +419,31 @@ mod tests {
     fn ok(answer: Value) -> Value {
         assert!(answer.get("error").is_none(), "unexpected error: {answer}");
         answer["ok"].clone()
+    }
+
+    #[test]
+    fn windows_commit_links_resolve_and_preserve_concurrent_edits() {
+        let store = ProjectStore::open(":memory:".into()).unwrap();
+        let project = store.create_project("Git".into()).unwrap();
+        let lane = store.lanes(project.id.clone()).unwrap().remove(0);
+        let (path, id) = crate::git::test_repository();
+        let repo = json!({"project_id":project.id, "path":path});
+        ok(call(&store, "set_project_repository", &repo));
+        assert_eq!(ok(call(&store, "project_repository", &repo)), crate::git::repository(&path).unwrap());
+        let task = store.create_task(lane.id, "Before".into(), false).unwrap();
+        store.update_task(TaskItem { title: "Changed".into(), ..task.clone() }).unwrap();
+        let saved = ok(call(&store, "set_task_commit", &json!({"task":task, "commit_id":&id[..7]})));
+        assert_eq!(saved["title"], "Changed");
+        assert_eq!(saved["commit_id"], id);
+        assert!(saved["commit_date"].is_string());
+        let unchanged = ok(call(&store, "set_task_commit", &json!({"task":saved, "commit_id":id})));
+        assert_eq!(unchanged["commit_date"], saved["commit_date"]);
+        let details = ok(call(&store, "commit_details", &json!({"project_id":project.id, "id":id})));
+        assert_eq!(details["id"], id);
+        assert!(details["text"].as_str().is_some_and(|text| !text.is_empty()));
+        let cleared = ok(call(&store, "set_task_commit", &json!({"task":saved, "commit_id":null})));
+        assert!(cleared["commit_date"].is_null());
+        std::fs::remove_dir_all(path).unwrap();
     }
 
     #[test]
@@ -550,6 +648,26 @@ mod tests {
             ob_string_free(error);
             assert_eq!(ob_abi_version(), ABI_VERSION);
         }
+    }
+
+    #[test]
+    fn project_label_changes_roll_back_together() {
+        let store = ProjectStore::open(":memory:".into()).unwrap();
+        let mut project = store.create_project("Before".into()).unwrap();
+        let label = store.create_label(project.id.clone(), "Keep".into(), "blue".into()).unwrap();
+        project.name = "After".into();
+        let mut added = label.clone();
+        added.id.clear();
+        added.name.clear();
+        let mut args = json!({"project": project, "deleted": [label.id], "edits": [added]});
+        assert!(call(&store, "save_project_labels", &args).get("error").is_some());
+        assert_eq!(store.projects(false).unwrap()[0].name, "Before");
+        assert!(store.labels(project.id.clone()).unwrap().iter().any(|item| item.id == label.id));
+        args["edits"][0]["name"] = json!("Added");
+        ok(call(&store, "save_project_labels", &args));
+        let labels = store.labels(project.id).unwrap();
+        assert!(labels.iter().any(|item| item.name == "Added"));
+        assert!(!labels.iter().any(|item| item.id == label.id));
     }
 
     #[test]

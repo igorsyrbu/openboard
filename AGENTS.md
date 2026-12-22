@@ -22,16 +22,17 @@ Every command prints JSON. Errors go to stderr with exit code 1 and say what to 
 ```
 openboard projects                                  projects, keys, lanes, labels, modules
 openboard repository WEB /absolute/path/to/repo     link local working tree (empty path unlinks)
-openboard tasks WEB [--status doing] [--label Bug] [--module Launch] [--blocked] [--all] [--archived]
+openboard tasks WEB [--status doing] [--label Bug] [--module Launch] [--blocked] [--parent WEB-1] [--all] [--archived]
               [--agent claude] [--session working]
                                                     open work items in board order (--blocked shows only blocked items,
+                                                    --parent filters subtasks,
                                                     --all adds done, --archived lists the archived ones instead)
 openboard next [WEB] [--label Bug] [--module Launch] top open To Do item by priority, due date, and position
 openboard show WEB-12                               one item with notes and change history (each entry includes `actor`)
 openboard search "header bug" [--limit 20]          search every project
 openboard add WEB "Title" [--notes …] [--status todo] [--priority high] [--type bug]
               [--commit-id abc1234]
-              [--due 2026-12-01] [--label Bug] [--label Design] [--module Launch] [--top]
+              [--due 2026-12-01] [--label Bug] [--label Design] [--module Launch] [--parent WEB-1] [--top]
 openboard label-add WEB "Perf" [--color orange]     create a label in a project
 openboard module-add WEB "Checkout" [--description …] create a module in a project
 openboard label-edit WEB Bug [--name …] [--color …] rename or recolor a label
@@ -47,6 +48,7 @@ openboard edit WEB-12 [--title …] [--notes …] [--append-notes …] [--status
               [--priority …] [--type …] [--due 2026-12-01 | --no-due]
               [--commit-id abc1234 | --no-commit-id]
               [--label …]… [--add-label …] [--remove-label …] [--module … | --no-module]
+              [--parent WEB-1 | --no-parent]
               [--agent-session blocked | working --agent claude --claim KEY]
 openboard claim WEB-12 --agent claude [--force]     take it before you start: moves it to In Progress;
                                                     prints the claim KEY, yours alone
@@ -54,6 +56,10 @@ openboard release WEB-12 [--agent claude --claim KEY]
                                                     hand it back unfinished, for another agent
 openboard move WEB-12 "In Progress"                 same as edit --status
 openboard done WEB-12                               move to the Done lane
+openboard time WEB-12                               list logged time entries and total
+openboard time-log WEB-12 30m [--note …]            log time spent (30m, 1h30m, 90s)
+openboard time-start WEB-12 [--note …]              start a local timer on a work item
+openboard time-stop WEB-12                          stop the running timer on a work item
 openboard archive WEB-12                            hide it from the board; kept, with its history
 openboard restore WEB-12                            bring an archived item back to its lane
 openboard history WEB-12 [--actor codex]            the item's History; each entry has a `change` id
@@ -130,7 +136,7 @@ while MCP records the client's `clientInfo.name` and app edits record `""`.
 
 Add it to Claude Code with `claude mcp add openboard -- openboard mcp`. Tools: `set_project_repository`, `list_projects`,
 `list_tasks`, `next_task`, `get_task`, `search_tasks`, `create_task`, `create_tasks`, `create_label`, `create_module`,
-`update_task`, `claim_task`, `release_task`, `archive_task`, `restore_task`, `link_task`, `unlink_task`,
+`update_task`, `claim_task`, `release_task`, `log_time`, `start_timer`, `stop_timer`, `list_time`, `archive_task`, `restore_task`, `link_task`, `unlink_task`,
 `get_history`, `restore_change`. They take the same fields as the command, in snake_case (`append_notes`,
 `add_labels`, `include_done`, `archived`, `agent_session`, `blocked`). There is no delete tool: archive instead, which
 the user can undo in the app. Export, import, connector links (`connect` and the rest), and creating or editing

@@ -9,6 +9,11 @@ namespace OpenBoard.App;
 public sealed class HomeView
 {
     private readonly MainWindow shell;
+    private readonly TextBlock previewName = new() { FontSize = 18, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
+    private readonly TextBlock previewHint = new() { TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center };
+    private readonly TextBlock previewKey = new() { FontSize = 12 };
+    private readonly Border previewIcon = new();
+    private FrameworkElement? draftPreview;
     private readonly ScrollViewer scroll = new() { HorizontalScrollMode = ScrollMode.Disabled };
     private readonly ContentControl host = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch };
 
@@ -21,10 +26,87 @@ public sealed class HomeView
         host.Id("home");
     }
 
+    public void UpdateDraftPreview()
+    {
+        if (Model.Projects.Count != 0 || Model.ProjectDraft is not { } draft) return;
+        var name = draft.Name.Trim();
+        previewName.Text = name.Length == 0 ? "Your project" : name;
+        previewIcon.Child = Parts.ProjectIcon(draft, 20);
+        previewKey.Text = Model.DraftKeyError is not null || (name.Length == 0 && !Model.DraftKeyEdited)
+            ? "KEY-1" : $"{Model.DraftKey}-1";
+        previewHint.Text = name.Length == 0 ? "Enter a name in the sidebar to get started."
+            : Model.DraftKeyError is not null ? "Fix the key or clear it to use the suggested one."
+            : "Press Enter or choose Create to open your board.";
+    }
+
+    private FrameworkElement DraftPreview()
+    {
+        previewName.Foreground = Ui.TextPrimary;
+        previewHint.Foreground = previewKey.Foreground = Ui.TextSecondary;
+        previewName.Id("preview-project-name");
+        previewKey.Id("preview-task-id");
+        UpdateDraftPreview();
+
+        Border Lane(TaskStatus status)
+        {
+            var header = Ui.Row(6, Parts.StatusIcon(status), Ui.Text(status.Title(), 13, FontWeights.SemiBold));
+            var lane = Ui.Column(12, header);
+            if (status == TaskStatus.Todo)
+                lane.Children.Add(Ui.Card(Ui.Column(4, previewKey, Ui.Text("Your first task", 13, wrap: true)), 9, 6));
+            var card = Ui.Card(lane, 10);
+            card.MinHeight = 118;
+            return card;
+        }
+
+        var lanes = Ui.Columns("*,8,*,8,*,8,*", Lane(TaskStatus.Backlog), null, Lane(TaskStatus.Todo), null,
+            Lane(TaskStatus.Doing), null, Lane(TaskStatus.Done));
+        var header = Ui.Columns("auto,10,*,12,auto", previewIcon, null, previewName, null, Ui.Caption("Board preview"));
+        var board = Ui.Card(Ui.Column(18, header, lanes), 18, 12);
+        var title = Ui.Title("Create your first project").Center();
+        title.TextWrapping = TextWrapping.Wrap;
+        title.TextAlignment = TextAlignment.Center;
+        var body = Ui.Column(28, Ui.Column(8, title, previewHint), board);
+        body.MaxWidth = 680;
+        body.Padding = new Thickness(20);
+        body.VerticalAlignment = VerticalAlignment.Center;
+        body.SizeChanged += (_, e) =>
+        {
+            var compact = e.NewSize.Width < 604;
+            title.FontSize = compact ? 22 : 28;
+            if (compact == (lanes.RowDefinitions.Count > 0)) return;
+            lanes.RowDefinitions.Clear();
+            if (compact)
+            {
+                lanes.RowDefinitions.Add(new RowDefinition());
+                lanes.RowDefinitions.Add(new RowDefinition());
+            }
+            lanes.RowSpacing = 8;
+            for (var i = 0; i < lanes.Children.Count; i++)
+            {
+                var lane = (FrameworkElement)lanes.Children[i];
+                Grid.SetColumn(lane, compact ? i % 2 * 4 : i * 2);
+                Grid.SetColumnSpan(lane, compact ? 3 : 1);
+                Grid.SetRow(lane, compact ? i / 2 : 0);
+            }
+        };
+        var surface = new Grid();
+        surface.Children.Add(body);
+        var viewer = Ui.Scroll(surface);
+        viewer.SizeChanged += (_, e) => surface.Width = e.NewSize.Width;
+        viewer.VerticalContentAlignment = VerticalAlignment.Center;
+        return viewer.Id("home-creating-project");
+    }
+
     public void Render()
     {
         if (Model.Projects.Count == 0)
         {
+            if (Model.ProjectDraft is not null)
+            {
+                host.Content = draftPreview ??= DraftPreview();
+                UpdateDraftPreview();
+                return;
+            }
             host.Content = Ui.Unavailable("", L10n.Get("Home_NoProjectsTitle"), L10n.Get("Home_NoProjectsMessage"),
                 Ui.Button(L10n.Get("Home_NewProject"), Model.BeginNewProject, accent: true).Id("home-new-project"));
             return;

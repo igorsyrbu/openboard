@@ -72,13 +72,18 @@ public sealed class SettingsWindow : Window
 
         searchBox.Id("settings-search", L10n.Get("Settings_SearchPlaceholder"));
         searchBox.Margin = new Thickness(12, 8, 12, 8);
+        var isSearchComposing = Ui.TrackComposition(searchBox, () =>
+        {
+            if (!suppressSearch) Render();
+        });
         searchBox.TextChanged += (_, _) =>
         {
-            if (suppressSearch) return;
+            if (suppressSearch || isSearchComposing()) return;
             Render();
         };
         searchBox.KeyDown += (_, e) =>
         {
+            if (isSearchComposing()) return;
             if (e.Key == VirtualKey.Enter)
             {
                 var first = SettingEntry.Matching(searchBox.Text).FirstOrDefault();
@@ -275,6 +280,7 @@ public sealed class SettingsWindow : Window
             SettingsTab.Sidebar => SidebarPage(),
             SettingsTab.Board => Board(),
             SettingsTab.Data => Data(),
+            SettingsTab.Connectors => new FrameworkElement[] { new ConnectorPanel(Model.Store, this) },
             _ => IconPage(),
         })
         {
@@ -451,6 +457,8 @@ public sealed class SettingsWindow : Window
         yield return Card(SettingEntry.LaunchPage, null, Choice(SettingKey.LaunchPage, LaunchPage.LastProject, value => value.Title(), "setting-launch-page"), "");
         yield return Card(SettingEntry.NewTaskPosition, null, Choice(SettingKey.NewTaskPosition, NewTaskPosition.Bottom, value => value.Title(), "setting-new-task-position"), "");
         yield return Card(SettingEntry.ConfirmDeletes, null, Switch(SettingKey.ConfirmDeletes, "setting-confirm-deletes"), "");
+        yield return Card(SettingEntry.DismissDialogsOnOutsideClick, "Click the dimmed backdrop to dismiss dialogs and overlays.",
+            Switch(SettingKey.DismissDialogsOnOutsideClick, "setting-dismiss-dialogs-outside"), "\uE8BB");
         yield return Heading(SettingEntry.AgentsSection);
         var path = new ToggleSwitch { IsOn = CommandPath.IsInstalled(), OnContent = L10n.Get("Common_On"), OffContent = L10n.Get("Common_Off"), MinWidth = 0 }.Id("setting-command-path");
         path.Toggled += (_, _) =>

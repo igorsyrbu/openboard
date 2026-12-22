@@ -25,6 +25,7 @@ public sealed record SettingEntry(string Id, SettingsTab Pane, string Title, str
         SettingsTab.Appearance => "\uE790",
         SettingsTab.Sidebar => "\uE89F",
         SettingsTab.Board => "\uE8A1",
+        SettingsTab.Connectors => "\uE71B",
         SettingsTab.Data => "\uE8B7",
         _ => "\uE91B",
     };
@@ -54,6 +55,9 @@ public sealed record SettingEntry(string Id, SettingsTab Pane, string Title, str
     public static SettingEntry ConfirmDeletes => Make(
         SettingKey.ConfirmDeletes, SettingsTab.General, "Setting_ConfirmDeletes",
         keywords: "confirm delete warning alert");
+    public static SettingEntry DismissDialogsOnOutsideClick => new(
+        SettingKey.DismissDialogsOnOutsideClick, SettingsTab.General, "Close dialogs when clicking outside",
+        Keywords: "dismiss backdrop overlays");
     public static SettingEntry CommandPath => Make(
         "commandPath", SettingsTab.General, "Setting_CommandPath", "Settings_Section_Agents",
         keywords: "cli command terminal mcp agent path");
@@ -152,7 +156,7 @@ public sealed record SettingEntry(string Id, SettingsTab Pane, string Title, str
             Keywords: $"{pane} Settings preferences"))
         .Concat(new[]
         {
-            AppLanguage, LaunchPage, NewTaskPosition, ConfirmDeletes, CommandPath, CopyMcpCommand,
+            AppLanguage, LaunchPage, NewTaskPosition, ConfirmDeletes, DismissDialogsOnOutsideClick, CommandPath, CopyMcpCommand,
             Appearance, Accent, Density, TintedOverlays, PageFrame, PageFrameWidth, PageCornerRadius, PageFrameInFullScreen,
             SidebarAutoHides, ThemeTint, SwipeBetweenProjects, SidebarShowsPlanning,
             CardStyle, ShowTaskId, ShowPriority, ShowLabels, ShowDueDate, ShowModule, ShowBacklogColumn, DoneDisplay, DoneWindow,

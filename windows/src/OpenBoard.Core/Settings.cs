@@ -26,12 +26,14 @@ public static class SettingKey
     public const string LastProjectId = "lastProjectID";
     public const string NewTaskPosition = "newTaskPosition";
     public const string ConfirmDeletes = "confirmDeletes";
+    public const string DismissDialogsOnOutsideClick = "dismissDialogsOnOutsideClick";
     public const string AutomaticBackups = "automaticBackups";
     public const string LastBackupAt = "lastBackupAt";
     public const string SettingsTab = "settingsTab";
     public const string SwipeBetweenProjects = "swipeBetweenProjects";
     public const string ThemeTint = "themeTint";
     public const string SidebarShowsPlanning = "sidebarShowsPlanning";
+    public const string InspectorWidth = "inspectorWidth";
     public const string SidebarWidth = "sidebarWidth";
     public const string FoldedSidebarSections = "foldedSidebarSections";
     public const string SidebarAutoHides = "sidebarAutoHides";
@@ -42,6 +44,13 @@ public static class SettingKey
     public const string PageCornerRadius = "pageCornerRadius";
     public const string PageFrameInFullScreen = "pageFrameInFullScreen";
     public const string WindowBounds = "windowBounds";
+    public const string OnboardingVersion = "onboardingVersion";
+}
+
+public static class Inspector
+{
+    public static double Width(double preferred, double available) =>
+        Math.Clamp(preferred, 300, Math.Max(300, available - 400));
 }
 
 public static class Sidebar
@@ -104,10 +113,12 @@ public sealed class AppSettings
         [SettingKey.LaunchPage] = "lastProject",
         [SettingKey.NewTaskPosition] = "bottom",
         [SettingKey.ConfirmDeletes] = true,
+        [SettingKey.DismissDialogsOnOutsideClick] = true,
         [SettingKey.AutomaticBackups] = true,
         [SettingKey.SwipeBetweenProjects] = true,
         [SettingKey.ThemeTint] = "window",
         [SettingKey.SidebarShowsPlanning] = true,
+        [SettingKey.InspectorWidth] = 356.0,
         [SettingKey.SidebarWidth] = Sidebar.DefaultWidth,
         [SettingKey.FoldedSidebarSections] = "",
         [SettingKey.SidebarAutoHides] = true,
@@ -117,6 +128,7 @@ public sealed class AppSettings
         [SettingKey.PageCornerRadius] = PageFrame.DefaultCornerRadius,
         [SettingKey.PageFrameInFullScreen] = "keep",
         [SettingKey.SettingsTab] = "general",
+        [SettingKey.OnboardingVersion] = 0,
     };
 
     private readonly string? path;
@@ -323,7 +335,7 @@ public enum NewTaskPosition { Top, Bottom }
 
 public enum ThemeTint { Window, Sidebar, Off }
 
-public enum SettingsTab { General, Appearance, Sidebar, Board, Data, Icon }
+public enum SettingsTab { General, Appearance, Sidebar, Board, Data, Icon, Connectors }
 
 public enum AppIconStyle { Columns, Roadmap, Checkmark, Stack, Cycle, Forward, Modules, Progress, Checklist, Focus }
 
@@ -337,6 +349,7 @@ public static class SettingTitles
         SettingsTab.Appearance => L10n.Get("Settings_Tab_Appearance"),
         SettingsTab.Sidebar => L10n.Get("Settings_Tab_Sidebar"),
         SettingsTab.Board => L10n.Get("Settings_Tab_Board"),
+        SettingsTab.Connectors => "Connectors",
         SettingsTab.Data => L10n.Get("Settings_Tab_Data"),
         _ => L10n.Get("Settings_Tab_Icon"),
     };

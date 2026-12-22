@@ -204,6 +204,14 @@ public class LocalizationTests : IDisposable
     }
 
     [Fact]
+    public void EverySettingsPaneHasItsOwnTitle()
+    {
+        var titles = Enum.GetValues<SettingsTab>().Select(tab => tab.Title()).ToList();
+        Assert.Equal(titles.Count, titles.Distinct().Count());
+        Assert.Equal("Connectors", SettingsTab.Connectors.Title());
+    }
+
+    [Fact]
     public void HistoryValuesAndShortDatesFollowInstalledLanguages()
     {
         var sample = new DateTime(DateTime.Today.Year, 12, 13);

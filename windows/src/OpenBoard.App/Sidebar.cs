@@ -13,7 +13,11 @@ namespace OpenBoard.App;
 public sealed class SidebarView
 {
     private readonly MainWindow shell;
+    private readonly Grid host = new() { Background = Ui.Transparent };
     private readonly Grid root = new();
+    private static readonly Windows.UI.ViewManagement.AccessibilitySettings Accessibility = new();
+    private ThemeBackdrop? peekBackdrop;
+    private bool floating;
     private readonly Grid pages = new();
     private readonly Grid spaceBar = new() { Height = 52 };
     private readonly StackPanel homeArea = new() { Margin = new Thickness(8, 4, 8, 4) };
@@ -26,7 +30,7 @@ public sealed class SidebarView
     private string? lastSidebarKey;
 
     public SidebarPager Pager { get; }
-    public FrameworkElement Element => root;
+    public FrameworkElement Element => host;
     internal Brush PrimaryInk => primaryInk;
     internal Brush SecondaryInk => secondaryInk;
     private AppModel Model => shell.Model;
@@ -54,13 +58,70 @@ public sealed class SidebarView
         root.Children.Add(pages);
         Grid.SetRow(spaceBar, 2);
         root.Children.Add(spaceBar);
+        host.Children.Add(root);
         root.Id("sidebar");
     }
 
     public void ShowAdjacent(int step) => Pager.ShowAdjacent(step);
 
+    internal const double PeekGap = 8;
+
+    internal void SetFloating(bool show, double pageInset)
+    {
+        // The board starts inside the window frame on the left and ends above it.
+        if (show && (!floating || root.Margin.Bottom != PeekGap + pageInset))
+            root.Margin = new Thickness(pageInset + PeekGap, PeekGap, PeekGap, pageInset + PeekGap);
+        if (floating == show) return;
+        floating = show;
+        if (show)
+        {
+            root.CornerRadius = new CornerRadius(14);
+            root.BorderThickness = new Thickness(1);
+            root.Shadow = Accessibility.HighContrast ? null : new ThemeShadow();
+            root.Translation = new System.Numerics.Vector3(0, 0, 24);
+            UpdatePeekTheme();
+        }
+        else
+        {
+            if (peekBackdrop is not null) peekBackdrop.Element.Opacity = 0;
+            root.Margin = new Thickness(0);
+            root.CornerRadius = new CornerRadius(0);
+            root.BorderThickness = new Thickness(0);
+            root.Background = null;
+            root.Shadow = null;
+            root.Translation = System.Numerics.Vector3.Zero;
+        }
+    }
+
+    private void UpdatePeekTheme()
+    {
+        if (!floating) return;
+        if (Accessibility.HighContrast)
+        {
+            var colors = new Windows.UI.ViewManagement.UISettings();
+            root.Background = Ui.Solid(colors.GetColorValue(Windows.UI.ViewManagement.UIColorType.Background));
+            root.BorderBrush = Ui.Solid(colors.GetColorValue(Windows.UI.ViewManagement.UIColorType.Foreground));
+            if (peekBackdrop is not null) root.Children.Remove(peekBackdrop.Element);
+            peekBackdrop = null;
+            return;
+        }
+        if (peekBackdrop is null)
+        {
+            peekBackdrop = new ThemeBackdrop(shell);
+            Grid.SetRowSpan(peekBackdrop.Element, 3);
+            root.Children.Insert(0, peekBackdrop.Element);
+        }
+        var dark = shell.Backdrop.SidebarIsDark();
+        root.Background = Ui.HexBrush(dark ? "#202020" : "#F3F3F3");
+        root.BorderBrush = Ui.CardStroke;
+        peekBackdrop.Element.Opacity = 1;
+        peekBackdrop.Blend = shell.Backdrop.Blend;
+        peekBackdrop.Render();
+    }
+
     public void ApplyTheme()
     {
+        UpdatePeekTheme();
         var dark = shell.Backdrop.SidebarIsDark();
         root.RequestedTheme = dark ? ElementTheme.Dark : ElementTheme.Light;
         primaryInk.Color = dark ? Ui.Argb(0xFF, 0xFF, 0xFF, 0xFF) : Ui.Argb(0xE4, 0, 0, 0);
@@ -141,7 +202,7 @@ public sealed class SidebarView
                 var kind = item.Task?.Kind.ToString() ?? "";
                 parts.Append("P").Append(item.Pin.Id).Append(':').Append(title).Append(':').Append(kind).Append(selected ? '*' : '.');
             }
-            foreach (var m in Model.ModulesFor(currentId)) parts.Append("M").Append(m.Id).Append(':').Append(m.Name).Append(';');
+            foreach (var m in Model.ModulesFor(currentId)) parts.Append("M").Append(m.Archived).Append(m.Id).Append(':').Append(m.Name).Append(';');
             foreach (var l in Model.LabelsFor(currentId)) parts.Append("L").Append(l.Id).Append(':').Append(l.Name).Append(':').Append(l.Color).Append(';');
         }
         return parts.ToString();
@@ -226,7 +287,7 @@ public sealed class SidebarView
         }
         if (shell.Settings.Bool(SettingKey.SidebarShowsPlanning))
         {
-            var modules = Model.ModulesFor(project.Id);
+            var modules = Model.ModulesFor(project.Id).Where(module => !module.Archived).ToList();
             if (modules.Count > 0)
             {
                 column.Children.Add(Section("modules", L10n.Get("Sidebar_Modules"), modules.Select(module =>
@@ -278,6 +339,7 @@ public sealed class SidebarView
         if (Model.RenamingProjectId == project.Id)
         {
             var box = new TextBox { Text = project.Name, FontSize = 16, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center }.Id("sidebar-rename-project");
+            var isComposing = Ui.TrackComposition(box);
             var done = false;
             void Commit()
             {
@@ -289,6 +351,7 @@ public sealed class SidebarView
             }
             box.KeyDown += (_, e) =>
             {
+                if (isComposing()) return;
                 if (e.Key == VirtualKey.Enter) { Commit(); e.Handled = true; }
                 if (e.Key == VirtualKey.Escape) { done = true; Model.RenamingProjectId = null; e.Handled = true; }
             };
@@ -404,6 +467,72 @@ public sealed class SidebarView
     }
 
 
+    private ulong? connectorGeneration;
+    private bool needsAttention;
+
+    public void PollConnectors()
+    {
+        try
+        {
+            var current = Model.Store.Hub("generation").GetUInt64();
+            if (connectorGeneration == current) return;
+            connectorGeneration = current;
+            var attention = Model.Store.Hub("list").EnumerateArray().Any(info =>
+                !string.IsNullOrEmpty(info.GetProperty("attention").GetString()));
+            if (needsAttention == attention) return;
+            needsAttention = attention;
+            RenderSpaceBar();
+        }
+        catch (CoreException error) { Program.Log(error.Message); }
+    }
+
+    private void EnableProjectDrag(StackPanel dots, Button button, string projectId)
+    {
+        // Buttons capture the pointer for a click. Take over only after a horizontal drag.
+        uint? pressed = null;
+        double start = 0;
+        Button? target = null;
+        void Reset()
+        {
+            if (target is not null) target.BorderBrush = Ui.Transparent;
+            target = null;
+            pressed = null;
+        }
+        button.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, e) =>
+        {
+            var point = e.GetCurrentPoint(dots);
+            if (!point.Properties.IsLeftButtonPressed) return;
+            pressed = point.PointerId;
+            start = point.Position.X;
+        }), true);
+        button.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler((_, e) =>
+        {
+            if (pressed != e.Pointer.PointerId) return;
+            var point = e.GetCurrentPoint(dots);
+            if (!point.Properties.IsLeftButtonPressed) { Reset(); return; }
+            if (Math.Abs(point.Position.X - start) < 5 && target is null) return;
+            var next = dots.Children.OfType<Button>().FirstOrDefault(candidate =>
+            {
+                var p = e.GetCurrentPoint(candidate).Position;
+                return p.X >= -3 && p.X <= candidate.ActualWidth + 3 && p.Y >= 0 && p.Y <= candidate.ActualHeight;
+            });
+            if (target == next) return;
+            if (target is not null) target.BorderBrush = Ui.Transparent;
+            target = next;
+            if (target is not null && target != button) target.BorderBrush = primaryInk;
+        }), true);
+        button.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler((_, e) =>
+        {
+            if (pressed != e.Pointer.PointerId) return;
+            var drop = target;
+            Reset();
+            if (drop is null || drop == button) return;
+            var index = dots.Children.IndexOf(drop);
+            if (index >= 0) Model.MoveProject(projectId, index);
+        }), true);
+        button.PointerCanceled += (_, _) => Reset();
+    }
+
     private void RenderSpaceBar()
     {
         spaceBar.Children.Clear();
@@ -452,6 +581,7 @@ public sealed class SidebarView
                     button.Content = DotGraphic();
             }
             var id = project.Id;
+            EnableProjectDrag(dots, button, id);
             button.Click += (_, _) => Pager.Show(id, Model);
             button.ContextFlyout = Parts.ProjectMenu(shell, project);
             dots.Children.Add(button);
@@ -472,7 +602,15 @@ public sealed class SidebarView
         add.Foreground = secondaryInk;
         add.Margin = new Thickness(0, 0, 6, 0);
         add.VerticalAlignment = VerticalAlignment.Center;
-        Grid.SetColumn(add, 2);
+        if (needsAttention)
+        {
+            spaceBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var alert = Ui.IconButton("\uE7BA", "Connector needs attention",
+                () => shell.OpenSettings(SettingsTab.Connectors), 16).Id("connector-attention");
+            Grid.SetColumn(alert, 2);
+            spaceBar.Children.Add(alert);
+        }
+        Grid.SetColumn(add, needsAttention ? 3 : 2);
         spaceBar.Children.Add(add);
         var index = Model.Projects.ToList().FindIndex(project => project.Id == current);
         if (index > 3) scroller.Loaded += (_, _) => scroller.ChangeView((index - 3) * 38, null, null, true);

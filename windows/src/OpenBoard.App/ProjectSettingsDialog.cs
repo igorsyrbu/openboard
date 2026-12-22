@@ -53,24 +53,45 @@ public static class ProjectSettingsDialog
         }, compact: true);
 
         var labels = new StackPanel { Spacing = 6 };
-        var flushLabelEdits = new List<Action>();
+        var original = model.LabelsFor(project.Id).ToDictionary(label => label.Id);
+        var pending = original.Values.Select(label => label with { }).ToList();
+        var deleted = new List<string>();
         var newColor = "blue";
+
+        var newName = new TextBox { PlaceholderText = L10n.Get("ProjectSettings_NewLabelPlaceholder") }.Id("project-settings-new-label");
+        var error = Ui.Text("", wrap: true);
+        bool SaveSettings()
+        {
+            var edits = pending.Where(label => label.Id.Length == 0 || label != original[label.Id]).ToList();
+            if (!string.IsNullOrWhiteSpace(newName.Text))
+                edits.Add(new TaskLabel { ProjectId = project.Id, Name = newName.Text.Trim(), Color = newColor });
+            try
+            {
+                model.Store.SaveProjectLabels(draft, edits, deleted);
+                model.Reload();
+                return true;
+            }
+            catch (CoreException failure)
+            {
+                error.Text = failure.UserMessage;
+                error.StartBringIntoView();
+                return false;
+            }
+        }
 
         var theme = Ui.Button(L10n.Get("Cmd_EditTheme"), () =>
         {
-            foreach (var flush in flushLabelEdits.ToList()) flush();
-            if (!model.UpdateProject(draft)) return;
+            if (!SaveSettings()) return;
             dialog.Hide();
             model.ProjectBeingEdited = null;
             model.EditTheme(draft);
         }, glyph: "").Id("project-settings-theme");
-        var newName = new TextBox { PlaceholderText = L10n.Get("ProjectSettings_NewLabelPlaceholder") }.Id("project-settings-new-label");
         var newDot = ColorButton(() => newColor, color => newColor = color);
         Button add = new Button { Content = L10n.Get("Common_Add") }.Id("project-settings-add-label");
         void AddLabel()
         {
             if (newName.Text.Trim().Length == 0) return;
-            model.CreateLabel(newName.Text.Trim(), newColor, draft);
+            pending.Add(new TaskLabel { ProjectId = project.Id, Name = newName.Text.Trim(), Color = newColor });
             newName.Text = "";
             RenderLabels();
         }
@@ -85,28 +106,15 @@ public static class ProjectSettingsDialog
         void RenderLabels()
         {
             labels.Children.Clear();
-            flushLabelEdits.Clear();
-            foreach (var label in model.LabelsFor(draft.Id))
+            foreach (var label in pending)
             {
-                var current = label;
                 var field = new TextBox { Text = label.Name }.Id($"label-name-{label.Name}");
-                void Save(string? color = null)
-                {
-                    var edited = current with { Name = field.Text.Trim().Length == 0 ? current.Name : field.Text.Trim(), Color = color ?? current.Color };
-                    if (Json.Same(edited, current)) return;
-                    model.UpdateLabel(edited);
-                    current = edited;
-                }
-                flushLabelEdits.Add(() => Save());
-                field.LostFocus += (_, _) => Save();
-                field.KeyDown += (_, e) =>
-                {
-                    if (e.Key == VirtualKey.Enter) Save();
-                };
-                var dot = ColorButton(() => current.Color, color => Save(color));
+                field.TextChanged += (_, _) => label.Name = field.Text;
+                var dot = ColorButton(() => label.Color, color => label.Color = color);
                 var delete = Ui.IconButton("", L10n.Get("ProjectSettings_DeleteLabelTip"), () =>
                 {
-                    model.DeleteLabel(current);
+                    pending.RemoveAt(pending.FindIndex(item => ReferenceEquals(item, label)));
+                    if (label.Id.Length > 0) deleted.Add(label.Id);
                     RenderLabels();
                 }, 12).Id($"label-delete-{label.Name}");
                 labels.Children.Add(Ui.Columns("auto,*,auto", dot.Margin(0, 0, 8, 0), field, delete.Margin(6, 0, 0, 0)));
@@ -121,13 +129,14 @@ public static class ProjectSettingsDialog
             notes,
             Section(L10n.Get("ProjectSettings_SectionIcon"), icons),
             Section(L10n.Get("ProjectSettings_SectionTheme"), Ui.Column(6, theme, Ui.Caption(L10n.Get("ProjectSettings_ThemeHint")))),
-            Section(L10n.Get("ProjectSettings_SectionLabels"), labels));
+            Section(L10n.Get("ProjectSettings_SectionLabels"), labels),
+
+            Section("Connectors", new ConnectorPanel(model.Store, shell, project.Id)), error);
         content.Width = 520;
         dialog.Content = new ScrollViewer { Content = content, MaxHeight = 620, Padding = new Thickness(0, 0, 12, 0) };
         dialog.PrimaryButtonClick += (_, e) =>
         {
-            foreach (var flush in flushLabelEdits.ToList()) flush();
-            if (!model.UpdateProject(draft)) e.Cancel = true;
+            if (!SaveSettings()) e.Cancel = true;
         };
         return dialog;
     }

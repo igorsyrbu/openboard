@@ -19,6 +19,9 @@ public sealed class MarkdownEditor
 
     private readonly MainWindow shell;
     private readonly Grid root = new();
+    private readonly CheckBox live = new() { Content = "Live preview", MinHeight = 28 };
+    private readonly DispatcherTimer refresh = new() { Interval = TimeSpan.FromMilliseconds(180) };
+    private bool Split => live.IsChecked == true;
     private readonly RichEditBox box = new()
     {
         AcceptsReturn = true,
@@ -34,6 +37,7 @@ public sealed class MarkdownEditor
     private string text = "";
     private bool styling;
     private bool editing;
+    private bool composing;
     private int activeFrom = -1, activeTo = -1;
     private DateTime lastTyping;
 
@@ -42,6 +46,7 @@ public sealed class MarkdownEditor
 
     public FrameworkElement Element => root;
     public bool IsFocused => editing && box.FocusState != FocusState.Unfocused;
+    public bool IsComposing => composing;
 
     public string Placeholder
     {
@@ -49,35 +54,73 @@ public sealed class MarkdownEditor
         set => box.PlaceholderText = value;
     }
 
+    private double minEditorHeight;
+
     public double MinEditorHeight
     {
-        get => box.MinHeight;
+        get => minEditorHeight;
         set
         {
-            box.MinHeight = value;
-            preview.MinHeight = value;
+            minEditorHeight = value;
+            ApplyEditorHeights();
         }
+    }
+
+    private void ApplyEditorHeights()
+    {
+        box.MinHeight = Split ? Math.Min(minEditorHeight, 96) : minEditorHeight;
+        box.MaxHeight = Split ? 150 : double.PositiveInfinity;
+        preview.MinHeight = Split ? 44 : minEditorHeight;
     }
 
     public MarkdownEditor(MainWindow shell)
     {
         this.shell = shell;
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        live.Id("notes-live-preview");
+        Grid.SetRow(live, 1);
+        root.Children.Add(live);
+        live.Checked += (_, _) => ShowMode();
+        live.Unchecked += (_, _) => ShowMode();
+        refresh.Tick += (_, _) =>
+        {
+            refresh.Stop();
+            if (Split) RenderPreview();
+        };
+        Changed += () =>
+        {
+            if (!Split) return;
+            refresh.Stop();
+            preview.IsHitTestVisible = false;
+            refresh.Start();
+        };
+        root.Unloaded += (_, _) => refresh.Stop();
+        root.Loaded += (_, _) => { if (Split) ShowMode(); };
         root.Children.Add(preview);
         root.Children.Add(box);
         box.Document.UndoLimit = 0;
+        box.TextCompositionStarted += (_, _) => composing = true;
+        box.TextCompositionEnded += (_, _) =>
+        {
+            composing = false;
+            OnTextChanged();
+        };
         box.TextChanged += (_, _) => OnTextChanged();
         box.SelectionChanged += (_, _) =>
         {
-            if (!styling) RestyleIfCaretMoved();
+            if (!styling && !composing) RestyleIfCaretMoved();
         };
         box.GotFocus += (_, _) =>
         {
             editing = true;
-            Restyle(force: true);
+            ShowMode();
         };
         box.LostFocus += (_, _) =>
         {
             if (box.FocusState != FocusState.Unfocused) return;
+            composing = false;
             editing = false;
             ShowMode();
             FocusLost?.Invoke();
@@ -86,6 +129,7 @@ public sealed class MarkdownEditor
         box.PreviewKeyDown += OnKeyDown;
         preview.Tapped += (_, e) =>
         {
+            if (Split) return;
             if (e.OriginalSource is DependencyObject source && IsInteractive(source)) return;
             BeginEditing();
         };
@@ -101,6 +145,7 @@ public sealed class MarkdownEditor
         {
             var normalized = value ?? "";
             if (normalized == text && (editing || preview.Child is not null)) return;
+            composing = false;
             text = normalized;
             undo.Clear();
             redo.Clear();
@@ -112,19 +157,24 @@ public sealed class MarkdownEditor
 
     public void RefreshTheme()
     {
-        if (editing || text.Length == 0) Restyle(force: true);
-        else RenderPreview();
+        ShowMode();
     }
 
     private void ShowMode()
     {
-        var showsEditor = editing || text.Length == 0;
+        refresh.Stop();
+        Grid.SetRow(preview, Split ? 2 : 0);
+        ApplyEditorHeights();
+        preview.BorderBrush = Split ? Ui.Divider : null;
+        preview.BorderThickness = Split ? new Thickness(1) : new Thickness(0);
+        preview.Margin = Split ? new Thickness(0, 4, 0, 0) : new Thickness(0);
+        var showsEditor = Split || editing || text.Length == 0;
         box.Opacity = showsEditor ? 1 : 0;
         box.IsHitTestVisible = showsEditor;
         box.IsTabStop = true;
-        preview.Visibility = showsEditor ? Visibility.Collapsed : Visibility.Visible;
-        if (!showsEditor) RenderPreview();
-        else Restyle(force: true);
+        preview.Visibility = showsEditor && !Split ? Visibility.Collapsed : Visibility.Visible;
+        if (showsEditor) Restyle(force: true);
+        if (!showsEditor || Split) RenderPreview();
     }
 
     private void BeginEditing()
@@ -171,7 +221,7 @@ public sealed class MarkdownEditor
 
     private void OnTextChanged()
     {
-        if (styling) return;
+        if (styling || composing) return;
         var current = BoxText();
         if (current == text) return;
         var now = DateTime.UtcNow;
@@ -230,6 +280,7 @@ public sealed class MarkdownEditor
 
     private void OnKeyDown(object sender, KeyRoutedEventArgs e)
     {
+        if (composing) return;
         var ctrl = IsDown(VirtualKey.Control);
         var shift = IsDown(VirtualKey.Shift);
         if (!ctrl || IsDown(VirtualKey.Menu)) return;
@@ -295,7 +346,7 @@ public sealed class MarkdownEditor
 
     private void Restyle(bool force)
     {
-        if (!force) return;
+        if (!force || composing) return;
         var document = box.Document;
         styling = true;
         try
@@ -402,6 +453,7 @@ public sealed class MarkdownEditor
             }
             column.Children.Add(LineView(result, line));
         }
+        preview.IsHitTestVisible = true;
         preview.Tag = "preview";
         preview.Child = column;
         preview.Background = Ui.Transparent;

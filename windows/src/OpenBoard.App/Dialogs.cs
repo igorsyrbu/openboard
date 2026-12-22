@@ -190,6 +190,13 @@ public static class Dialogs
         return dialog;
     }
 
+    public static ContentDialog DeleteModule(MainWindow shell, Module module)
+    {
+        var dialog = Confirmation($"Delete “{module.Name}”?", "The tasks will stay in the project without this module. You can’t undo this.", "Delete Module", true);
+        dialog.PrimaryButtonClick += (_, _) => shell.Model.DeleteModule(module);
+        return dialog;
+    }
+
     public static ContentDialog DeleteLane(MainWindow shell, Lane lane)
     {
         var receiving = shell.Model.LaneReceivingTasks(lane)?.Name ?? "";

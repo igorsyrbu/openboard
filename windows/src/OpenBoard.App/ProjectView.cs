@@ -574,7 +574,7 @@ public sealed class ProjectView
             Ui.Card(attention, 20, 12).Id("overview-due-soon", L10n.Get("Project_DueDates")),
             Ui.Card(recent, 20, 12).Id("overview-recently-done", L10n.Get("Project_RecentlyCompleted")));
         var summary = Ui.Column(16,
-            ProgressSummary(tasks, open.Count),
+            ProgressSummary(tasks),
             ModuleSummary(),
             LabelSummary());
 
@@ -605,23 +605,30 @@ public sealed class ProjectView
         };
         if (!string.IsNullOrWhiteSpace(project.Notes))
             content.Children.Add(Ui.Text(project.Notes, 15, null, Ui.TextSecondary, wrap: true));
+        var counts = Ui.Columns("*,*,*,*",
+            Stat("Open", open.Count), Stat("In progress", open.Count(t => t.Status == TaskStatus.Doing)),
+            Stat("Overdue", overdue.Count), Stat("Done", complete.Count));
+        counts.ColumnSpacing = 8;
+        content.Children.Add(counts);
         content.Children.Add(layout);
         return content;
     }
 
     private static double OverviewWidth(double viewport) => Math.Min(1260, Math.Max(viewport, 0));
 
-    private FrameworkElement ProgressSummary(IReadOnlyList<TaskItem> tasks, int openCount)
+    private static Border Stat(string label, int count)
+    {
+        var tint = label == "Overdue" && count > 0 ? Ui.Critical : Ui.TextPrimary;
+        return Ui.Card(Ui.Column(4, Ui.Text(label, 13, brush: Ui.TextSecondary, wrap: true),
+            Ui.Text(count.ToString(), 24, FontWeights.SemiBold, tint)), 12, 12);
+    }
+
+    private FrameworkElement ProgressSummary(IReadOnlyList<TaskItem> tasks)
     {
         var progress = Parts.Progress(tasks);
-        var working = tasks.Count(task => task.Status == TaskStatus.Doing);
-        var quickStats = new FlowPanel { Spacing = 12 };
-        quickStats.Children.Add(Ui.Caption(L10n.Format("Home_OpenCount", L10n.Number(openCount)), Ui.TextSecondary));
-        quickStats.Children.Add(Ui.Caption(L10n.Format("Project_InProgressCount", L10n.Number(working)), Ui.TextSecondary));
         var body = Ui.Column(12, Ui.Subtitle(L10n.Get("Project_Progress")),
             Ui.Text(L10n.Format("Project_CompleteRatio", L10n.Number(progress.Done), L10n.Number(progress.Total)), 17, FontWeights.SemiBold, wrap: true),
             Parts.ProgressBar(progress.Fraction, Ui.Accent, 6),
-            quickStats,
             Ui.Button(L10n.Get("Project_OpenBoard"), () => Model.ProjectTab = ProjectTab.WorkItems).Id("overview-open-board"));
         return Ui.Card(body, 20, 12).Id("overview-stats", L10n.Get("Project_ProgressAccessible"));
     }
@@ -964,10 +971,11 @@ public sealed class ProjectView
                 Ui.Button(L10n.Get("Project_NewModule"), () => Model.IsCreatingModule = true, accent: true)).Margin(0, 80, 0, 0);
         }
         var grid = new VariableSizedWrapGrid { Orientation = Orientation.Horizontal, ItemWidth = 300, ItemHeight = 220, Margin = new Thickness(24) };
-        foreach (var module in Model.Modules)
+        foreach (var module in Model.Modules.Where(module => !module.Archived))
         {
             var progress = Parts.Progress(Model.TasksInModule(module));
             var more = Ui.IconButton("", L10n.Get("Common_More"), () => { }, 14);
+            more.Id($"module-menu-{module.Name}");
             more.Flyout = Parts.ModuleMenu(shell, module);
             var view = Ui.Button(L10n.Get("Project_ViewOnBoard"), () => Model.ShowWorkItems(module: module));
             view.HorizontalAlignment = HorizontalAlignment.Stretch;
@@ -984,7 +992,18 @@ public sealed class ProjectView
             card.ContextFlyout = Parts.ModuleMenu(shell, module);
             grid.Children.Add(card);
         }
-        return grid.Id("modules-page", L10n.Get("Project_ModulesAccessible"));
+        grid.Id("modules-page", L10n.Get("Project_ModulesAccessible"));
+        var archived = Model.Modules.Where(module => module.Archived).ToList();
+        if (archived.Count == 0) return grid;
+        var section = Ui.Column(8, Ui.Subtitle("Archived"));
+        section.Margin = new Thickness(24, 0, 24, 24);
+        foreach (var module in archived)
+        {
+            var restore = Ui.Button(L10n.Get("Common_Restore"), () => Model.SetModuleArchived(module, false))
+                .Id($"module-restore-{module.Name}", $"Restore {module.Name}");
+            section.Children.Add(Ui.Card(Ui.Columns("*,auto", Ui.Text(module.Name, wrap: true), restore)));
+        }
+        return Ui.Column(0, grid.Children.Count > 0 ? grid : null, section);
     }
 
 
