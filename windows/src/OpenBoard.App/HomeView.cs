@@ -40,7 +40,7 @@ public sealed class HomeView
         var column = Ui.Column(20,
             Ui.Column(4,
                 Ui.Title(Day.Greeting(now)).Id("home-greeting"),
-                Ui.Text(now.ToString("D", L10n.Culture), 14, null, Ui.TextSecondary)));
+                Ui.Text(now.ToString("D", L10n.FormatCulture), 14, null, Ui.TextSecondary)));
         var pair = new Grid { ColumnSpacing = 16 };
         pair.ColumnDefinitions.Add(new ColumnDefinition());
         pair.ColumnDefinitions.Add(new ColumnDefinition());

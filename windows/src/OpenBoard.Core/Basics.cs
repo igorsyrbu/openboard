@@ -26,7 +26,7 @@ public static class Day
 
     public static string ShortDate(DateTime date, bool includeYearIfDifferent = true)
     {
-        var culture = L10n.Culture;
+        var culture = L10n.FormatCulture;
         var dayFirst = culture.TwoLetterISOLanguageName is "ar" or "es";
         var withYear = !includeYearIfDifferent || date.Year != Now().Year;
         if (culture.TwoLetterISOLanguageName == "zh") return date.ToString(withYear ? "yyyy年M月d日" : "M月d日", culture);
@@ -49,7 +49,7 @@ public static class Day
     public static string Timestamp(long millis)
     {
         var date = FromMillis(millis);
-        var culture = L10n.Culture;
+        var culture = L10n.FormatCulture;
         return $"{ShortDate(date, includeYearIfDifferent: false)}, {date.ToString("t", culture)}";
     }
 

@@ -561,7 +561,7 @@ public sealed class SettingsWindow : Window
         yield return Heading(SettingEntry.BackupsSection);
         yield return Card(SettingEntry.AutomaticBackups, L10n.Format("Setting_AutomaticBackups_Desc", L10n.Number(Backups.Kept)),
             Switch(SettingKey.AutomaticBackups, "setting-backups"), "");
-        var last = Backups.LastBackup(Settings) is { } when ? when.ToString("g", L10n.Culture) : L10n.Get("Setting_Never");
+        var last = Backups.LastBackup(Settings) is { } when ? when.ToString("g", L10n.FormatCulture) : L10n.Get("Setting_Never");
         var show = Ui.Button(L10n.Get("Setting_ShowBackups"), () =>
         {
             var folder = Backups.Folder(Model.StorePath);

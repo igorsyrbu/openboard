@@ -21,9 +21,11 @@ public static class L10n
 
     private static readonly ResourceManager Manager = new("OpenBoard.Core.Resources.Strings", typeof(L10n).Assembly);
     private static readonly Regex PlaceholderPattern = new(@"\{(\d+)(?:[^}]*)\}", RegexOptions.Compiled);
+    private static readonly Regex DatePattern = new(@"d+|M+|y+|g+|['\u200e\u200f]", RegexOptions.Compiled);
     private static readonly ConcurrentDictionary<string, byte> MissingKeysMap = new(StringComparer.Ordinal);
     private static readonly CultureInfo EnglishCulture = CultureInfo.GetCultureInfo("en");
     private static readonly CultureInfo InitialSystemCulture = CultureInfo.CurrentUICulture;
+    private static readonly CultureInfo InitialRegion = CultureInfo.CurrentCulture;
 
     public static readonly IReadOnlyList<AppLanguageOption> Supported = new[]
     {
@@ -36,6 +38,7 @@ public static class L10n
         Manager.GetResourceSet(CultureInfo.GetCultureInfo(option.Tag), true, false) is not null).ToArray();
 
     private static CultureInfo activeCulture = InitialSystemCulture;
+    private static CultureInfo formatCulture = InitialRegion;
     private static string activeSetting = SystemTag;
     private static string resolvedTag = ResolveTag(SystemTag, InitialSystemCulture);
     private static bool pseudoLtr;
@@ -46,6 +49,8 @@ public static class L10n
     public static string SettingTag => activeSetting;
     public static string CurrentTag => resolvedTag;
     public static CultureInfo Culture => activeCulture;
+    /// For dates and times: words in the app's language, the clock and date order of the user's region.
+    public static CultureInfo FormatCulture => formatCulture;
     public static CultureInfo SystemCulture => InitialSystemCulture;
     public static bool IsRtl => pseudoRtl || activeCulture.TextInfo.IsRightToLeft;
     public static bool IsPseudo => pseudoLtr || pseudoRtl;
@@ -85,7 +90,34 @@ public static class L10n
         return "en";
     }
 
-    public static void ApplySetting(string? setting, CultureInfo? systemCulture = null)
+    /// The region itself when it speaks the language (en-GB for English), otherwise the language
+    /// with the region's patterns, so English on a German PC still shows 17:30 and 13.12.2026.
+    internal static CultureInfo ForRegion(CultureInfo language, CultureInfo region)
+    {
+        if (language.TwoLetterISOLanguageName == region.TwoLetterISOLanguageName) return region;
+        var mixed = (CultureInfo)language.Clone();
+        mixed.DateTimeFormat.ShortTimePattern = region.DateTimeFormat.ShortTimePattern;
+        mixed.DateTimeFormat.LongTimePattern = region.DateTimeFormat.LongTimePattern;
+        mixed.DateTimeFormat.ShortDatePattern = region.DateTimeFormat.ShortDatePattern;
+        return mixed;
+    }
+
+    /// The short date as a Windows date picker writes its format, like {day.integer(2)}.{month.integer(2)}.{year.full}.
+    public static string DatePickerFormat => DatePattern.Replace(
+        formatCulture.DateTimeFormat.ShortDatePattern, match => match.Value switch
+        {
+            "d" => "{day.integer}",
+            "dd" => "{day.integer(2)}",
+            "M" => "{month.integer}",
+            "MM" => "{month.integer(2)}",
+            "MMM" => "{month.abbreviated}",
+            "MMMM" => "{month.full}",
+            "y" or "yy" => "{year.abbreviated}",
+            _ when match.Value[0] == 'y' => "{year.full}",
+            _ => "",
+        }).Trim();
+
+    public static void ApplySetting(string? setting, CultureInfo? systemCulture = null, CultureInfo? region = null)
     {
         var normalized = string.IsNullOrWhiteSpace(setting) ? SystemTag : setting.Trim();
         var tag = ResolveTag(normalized, systemCulture);
@@ -103,10 +135,11 @@ public static class L10n
             _ => EnglishCulture,
         };
 
+        formatCulture = ForRegion(activeCulture, region ?? InitialRegion);
         CultureInfo.CurrentUICulture = activeCulture;
-        CultureInfo.CurrentCulture = activeCulture;
+        CultureInfo.CurrentCulture = formatCulture;
         CultureInfo.DefaultThreadCurrentUICulture = activeCulture;
-        CultureInfo.DefaultThreadCurrentCulture = activeCulture;
+        CultureInfo.DefaultThreadCurrentCulture = formatCulture;
         Changed?.Invoke();
     }
 

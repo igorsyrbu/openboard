@@ -254,11 +254,8 @@ public sealed class TaskPanel
 
     private void ApplyDueDateFormat()
     {
-        var lang = L10n.Culture.TwoLetterISOLanguageName;
-        due.Language = L10n.Culture.Name;
-        due.DateFormat = lang is "ar" or "es"
-            ? "{day.integer}/{month.integer}/{year.full}"
-            : "{month.integer}/{day.integer}/{year.full}";
+        due.Language = L10n.FormatCulture.Name;
+        due.DateFormat = L10n.DatePickerFormat;
     }
 
     private void ApplyTheme()

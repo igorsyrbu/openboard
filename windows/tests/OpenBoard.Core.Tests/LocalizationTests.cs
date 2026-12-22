@@ -180,6 +180,29 @@ public class LocalizationTests : IDisposable
         Assert.Equal(expected, L10n.CurrentTag);
     }
 
+    [Theory]
+    [InlineData("de-DE", "17:30", "13.12.2026", "{day.integer(2)}.{month.integer(2)}.{year.full}")]
+    [InlineData("fr-FR", "17:30", "13/12/2026", "{day.integer(2)}/{month.integer(2)}/{year.full}")]
+    [InlineData("en-GB", "17:30", "13/12/2026", "{day.integer(2)}/{month.integer(2)}/{year.full}")]
+    [InlineData("en-US", "5:30 PM", "12/13/2026", "{month.integer}/{day.integer}/{year.full}")]
+    public void DatesAndTimesKeepTheRegionsFormatInEveryLanguage(string region, string time, string date, string picker)
+    {
+        var culture = CultureInfo.GetCultureInfo(region);
+        var moment = new DateTime(2026, 12, 13, 17, 30, 0);
+        foreach (var setting in new[] { "system", "en" })
+        {
+            L10n.ApplySetting(setting, culture, culture);
+            Assert.Equal("en", L10n.CurrentTag);
+            // ICU may put a narrow no-break space before PM.
+            Assert.Equal(time, moment.ToString("t", L10n.FormatCulture).Replace('\u202f', ' '));
+            Assert.Equal(date, moment.ToString("d", L10n.FormatCulture));
+            Assert.Equal(picker, L10n.DatePickerFormat);
+            Assert.Contains("Dec", Day.ShortDate(moment, includeYearIfDifferent: false));
+            Assert.Equal(L10n.FormatCulture, CultureInfo.CurrentCulture);
+        }
+        L10n.ApplySetting("en");
+    }
+
     [Fact]
     public void HistoryValuesAndShortDatesFollowInstalledLanguages()
     {
