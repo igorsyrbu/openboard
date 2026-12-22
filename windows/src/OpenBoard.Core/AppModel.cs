@@ -1237,6 +1237,18 @@ public sealed class AppModel : INotifyPropertyChanged
         return true;
     }
 
+    // The store indexes the whole lane after removing the moving task. A swimlane
+    // slot counts only visible cards in one row, so anchor it to a neighboring card.
+    public static int SwimlaneIndex(List<string> lane, List<string> cell, string moving, int slot)
+    {
+        var original = lane.IndexOf(moving);
+        if (original >= 0 && (cell.Count == 0 || cell.IndexOf(moving) == slot)) return original;
+        var others = lane.Where(id => id != moving).ToList();
+        var visible = cell.Where(id => id != moving).ToList();
+        if (visible.Count == 0) return original >= 0 ? original : others.Count;
+        return slot >= visible.Count ? others.IndexOf(visible[^1]) + 1 : others.IndexOf(visible[slot]);
+    }
+
     public void MoveTask(string taskId, Lane lane, int index)
     {
         var targetIndex = Math.Max(index, 0);
