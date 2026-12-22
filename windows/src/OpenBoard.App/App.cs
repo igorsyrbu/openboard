@@ -32,34 +32,39 @@ public sealed class App : Application, IXamlMetadataProvider
     {
         Resources.MergedDictionaries.Add(new XamlControlsResources());
         var launch = Program.Launch;
+        var launchProfile = Onboarding.InspectBeforeOpen(launch.StorePath, launch.SettingsPath, launch.Seed);
         var settings = launch.LoadSettings();
         Accent.Apply(Resources, settings);
-        ProjectStore store;
+        OpenStore(launch, settings, launchProfile);
+    }
+
+    private void OpenStore(Launch launch, AppSettings settings, Onboarding.LaunchProfile launchProfile, RecoveryWindow? recovery = null)
+    {
+        ProjectStore? store = null;
         try
         {
             store = ProjectStore.Open(launch.StorePath);
             if (launch.Seed) SeedData.FillIfEmpty(store);
         }
-        catch (Exception error) when (error is CoreException or DllNotFoundException or InvalidOperationException)
+        catch (Exception error) when (error is CoreException or DllNotFoundException or InvalidOperationException or IOException or UnauthorizedAccessException)
         {
+            store?.Dispose();
             Program.Log($"store failed: {error}");
-            Ui.IsDark = Application.Current.RequestedTheme == ApplicationTheme.Dark;
-            var failed = new Window { Title = "OpenBoard" };
-            failed.Content = new Grid
+            Ui.IsDark = settings.Choice(SettingKey.Appearance, AppAppearance.System) switch
             {
-                Background = Ui.SolidBase,
-                RequestedTheme = Ui.IsDark ? ElementTheme.Dark : ElementTheme.Light,
-                Children =
-                {
-                    Ui.Unavailable("", "Your data could not be opened.", $"{error.Message}\n\n{launch.StorePath}"),
-                },
+                AppAppearance.Dark => true,
+                AppAppearance.Light => false,
+                _ => RequestedTheme == ApplicationTheme.Dark,
             };
+            var failed = recovery ?? new RecoveryWindow(settings);
+            failed.ShowFailure(launch.StorePath, error, () => OpenStore(launch, settings, launchProfile, failed), recovery is not null);
             failed.Activate();
             return;
         }
-        var model = new AppModel(store, launch.StorePath, settings);
+        var model = new AppModel(store, launch.StorePath, settings, launchProfile, ThemeBackdrop.SupportsDefaultGrain());
         window = new MainWindow(model, launch);
         window.Activate();
+        recovery?.Close();
         Program.Log("window shown");
     }
 }

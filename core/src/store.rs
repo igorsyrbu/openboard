@@ -373,6 +373,16 @@ impl ProjectStore {
 
     /// Adds a task to the top or the bottom of `lane_id` and gives it the project's next number.
     pub fn create_task(&self, lane_id: String, title: String, at_top: bool) -> Result<TaskItem, CoreError> {
+        self.create_task_with_parent(lane_id, title, at_top, None)
+    }
+
+    pub fn create_task_with_parent(
+        &self,
+        lane_id: String,
+        title: String,
+        at_top: bool,
+        parent_id: Option<String>,
+    ) -> Result<TaskItem, CoreError> {
         let title = required_text(&title, "Task title")?;
         let mut connection = self.connection();
         let transaction = db::write(&mut connection)?;
@@ -401,8 +411,12 @@ impl ProjectStore {
             agent: String::new(),
             agent_session: AgentSession::None,
             agent_claim: String::new(),
+            parent_id,
         }
         .with_status(lane.status);
+        if let Some(parent) = &task.parent_id {
+            validate_parent(&transaction, &task.id, &task.project_id, parent)?;
+        }
         if at_top {
             order.insert(0, task.id.clone());
         } else {
@@ -416,7 +430,7 @@ impl ProjectStore {
         Ok(created)
     }
 
-    /// Saves title, notes, type, priority, due date, commit metadata, cycle, and module. Lanes change through `move_task`,
+    /// Saves title, notes, type, priority, due date, commit metadata, cycle, module, and parent. Lanes change through `move_task`,
     /// labels through `set_task_labels`.
     pub fn update_task(&self, task: TaskItem) -> Result<TaskItem, CoreError> {
         self.update_task_fields(task, true)
@@ -446,6 +460,7 @@ impl ProjectStore {
             commit_date,
             cycle_id: if edited.cycle_id != base.cycle_id { edited.cycle_id } else { saved.cycle_id.clone() },
             module_id: if edited.module_id != base.module_id { edited.module_id } else { saved.module_id.clone() },
+            parent_id: if edited.parent_id != base.parent_id { edited.parent_id } else { saved.parent_id.clone() },
             ..saved.clone()
         };
         let written = write_task_edit(&transaction, &saved, patch, true, &self.current_actor())?;
@@ -652,10 +667,16 @@ impl ProjectStore {
     }
 
     pub fn delete_task(&self, id: String) -> Result<(), CoreError> {
-        let deleted = db::delete_row(&self.connection(), "task", &id)?;
-        if deleted == 0 {
+        let mut connection = self.connection();
+        let transaction = db::write(&mut connection)?;
+        // Its children stay, without a parent; written as an edit so other devices hear of it.
+        for child in db::children_of(&transaction, &id)? {
+            db::upsert_task(&transaction, &TaskItem { parent_id: None, ..child })?;
+        }
+        if db::delete_row(&transaction, "task", &id)? == 0 {
             return Err(CoreError::not_found(&id));
         }
+        transaction.commit()?;
         Ok(())
     }
 
@@ -1150,6 +1171,11 @@ impl ProjectStore {
         })
     }
 
+    /// Direct non-archived child tasks of `task_id`, in board order.
+    pub fn subtasks(&self, task_id: String) -> Result<Vec<TaskItem>, CoreError> {
+        db::subtasks_of(&self.connection(), &task_id)
+    }
+
     /// Changes whenever another connection (the `openboard` command, an agent) commits to the store,
     /// so the app knows to reload. Its own writes don't change it.
     pub fn data_version(&self) -> Result<i64, CoreError> {
@@ -1279,6 +1305,40 @@ impl ProjectStore {
 }
 
 impl ProjectStore {
+    /// Apply only the label edits from the dialog. Leave the machine-local repository
+    /// and labels added by other clients alone.
+    pub(crate) fn save_project_labels(
+        &self,
+        project: Project,
+        edits: Vec<TaskLabel>,
+        deleted: Vec<String>,
+    ) -> Result<Project, CoreError> {
+        let mut connection = self.connection();
+        let tx = db::write(&mut connection)?;
+        let saved = updated_project(&tx, project)?;
+        for id in deleted {
+            if db::label(&tx, &id)?.project_id != saved.id {
+                return Err(CoreError::invalid("A label can only be deleted from its own project."));
+            }
+            db::delete_row(&tx, "label", &id)?;
+        }
+        for label in edits {
+            if label.project_id != saved.id {
+                return Err(CoreError::invalid("A label can only be saved with its own project."));
+            }
+            if label.id.is_empty() {
+                new_label(&tx, saved.id.clone(), &label.name, label.color)?;
+            } else {
+                if db::label(&tx, &label.id)?.project_id != saved.id {
+                    return Err(CoreError::invalid("A label can only be saved with its own project."));
+                }
+                updated_label(&tx, label)?;
+            }
+        }
+        tx.commit()?;
+        Ok(saved)
+    }
+
     /// The newest change feed number, 0 when there is none.
     pub(crate) fn latest_change(&self) -> Result<i64, CoreError> {
         Ok(self.connection().query_row("SELECT coalesce(max(seq), 0) FROM change_feed", [], |row| row.get(0))?)
@@ -1529,6 +1589,12 @@ fn write_task_edit(
     {
         return Err(CoreError::invalid("A task can only join a module of its own project."));
     }
+    // Checked only when it changes, so an old one never stands in the way of another edit.
+    if let Some(parent_id) = &task.parent_id
+        && task.parent_id != saved.parent_id
+    {
+        validate_parent(connection, &saved.id, &saved.project_id, parent_id)?;
+    }
     let edited = TaskItem {
         title,
         notes: task.notes,
@@ -1539,6 +1605,7 @@ fn write_task_edit(
         commit_date,
         cycle_id: task.cycle_id,
         module_id: task.module_id,
+        parent_id: task.parent_id,
         ..saved.clone()
     };
     db::upsert_task(connection, &edited)?;
@@ -1592,6 +1659,49 @@ fn record_edits(connection: &Connection, saved: &TaskItem, edited: &TaskItem, ac
         let (from, to) =
             ((&*name(&saved.cycle_id), json!(saved.cycle_id)), (&*name(&edited.cycle_id), json!(edited.cycle_id)));
         record_raw(connection, id, "cycle", from, to, actor)?;
+    }
+    if saved.parent_id != edited.parent_id {
+        let key = |pid: &Option<String>| {
+            pid.as_deref()
+                .and_then(|pid| db::task(connection, pid).ok())
+                .map(|t| {
+                    db::project(connection, &t.project_id).map(|p| format!("{}-{}", p.key, t.number)).unwrap_or(t.title)
+                })
+                .unwrap_or_default()
+        };
+        let (from, to) =
+            ((&*key(&saved.parent_id), json!(saved.parent_id)), (&*key(&edited.parent_id), json!(edited.parent_id)));
+        record_raw(connection, id, "parent", from, to, actor)?;
+    }
+    Ok(())
+}
+
+const MAX_PARENT_DEPTH: usize = 64;
+
+pub(crate) fn validate_parent(
+    connection: &Connection,
+    task_id: &str,
+    project_id: &str,
+    parent_id: &str,
+) -> Result<(), CoreError> {
+    if parent_id == task_id {
+        return Err(CoreError::invalid("A work item cannot be its own parent."));
+    }
+    let parent = db::task(connection, parent_id)?;
+    if parent.project_id != project_id {
+        return Err(CoreError::invalid("A parent work item must be in the same project."));
+    }
+    let mut depth = 1usize;
+    let mut current = parent.parent_id;
+    while let Some(ancestor_id) = current {
+        if ancestor_id == task_id {
+            return Err(CoreError::invalid("That parent would create a cycle."));
+        }
+        depth += 1;
+        if depth > MAX_PARENT_DEPTH {
+            return Err(CoreError::invalid(format!("Parent nesting cannot exceed {MAX_PARENT_DEPTH} levels.")));
+        }
+        current = db::task(connection, &ancestor_id)?.parent_id;
     }
     Ok(())
 }
@@ -3524,5 +3634,51 @@ mod tests {
         let history_fields: Vec<String> =
             store.task_history(a.id.clone()).unwrap().into_iter().map(|h| h.field).collect();
         assert!(history_fields.iter().any(|f| f == "links"));
+    }
+
+    #[test]
+    fn parent_child_tasks_validate_cycles_project_and_export() {
+        let store = store();
+        let web = store.create_project("Website".into()).unwrap();
+        let book = store.create_project("Book".into()).unwrap();
+        let todo = lane(&store, &web, TaskStatus::Todo);
+        let other_todo = lane(&store, &book, TaskStatus::Todo);
+
+        let parent = store.create_task(todo.id.clone(), "Parent".into(), false).unwrap();
+        let child = store.create_task(todo.id.clone(), "Child".into(), false).unwrap();
+        let foreign = store.create_task(other_todo.id.clone(), "Foreign".into(), false).unwrap();
+
+        // A refused parent must not leave a standalone task behind.
+        assert!(
+            store.create_task_with_parent(todo.id.clone(), "Rejected".into(), false, Some(foreign.id.clone())).is_err()
+        );
+        assert_eq!(store.tasks(web.id.clone()).unwrap().len(), 2);
+
+        // Self-parent and cross-project parent are refused.
+        assert!(matches!(
+            store.update_task(TaskItem { parent_id: Some(parent.id.clone()), ..parent.clone() }),
+            Err(CoreError::InvalidInput { .. })
+        ));
+        assert!(matches!(
+            store.update_task(TaskItem { parent_id: Some(foreign.id.clone()), ..child.clone() }),
+            Err(CoreError::InvalidInput { .. })
+        ));
+
+        // Setting valid parent works and shows in subtasks + history.
+        let child = store.update_task(TaskItem { parent_id: Some(parent.id.clone()), ..child }).unwrap();
+        assert_eq!(child.parent_id.as_deref(), Some(parent.id.as_str()));
+        assert_eq!(store.subtasks(parent.id.clone()).unwrap().len(), 1);
+        assert!(store.task_history(child.id.clone()).unwrap().iter().any(|h| h.field == "parent"));
+
+        // Creating a cycle (parent -> child) is refused.
+        assert!(matches!(
+            store.update_task(TaskItem { parent_id: Some(child.id.clone()), ..parent.clone() }),
+            Err(CoreError::InvalidInput { .. })
+        ));
+
+        // Parent/child survives export and import.
+        let copy = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        copy.import_json(store.export_json().unwrap(), ImportMode::Replace).unwrap();
+        assert_eq!(copy.subtasks(parent.id.clone()).unwrap().len(), 1);
     }
 }

@@ -11,6 +11,24 @@ public static class TaskSheet
 {
     public static ContentDialog Build(MainWindow shell, TaskDraft source)
     {
+        var dialog = new ContentDialog
+        {
+            PrimaryButtonText = "Create",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary,
+        }.Id("task-sheet");
+        dialog.Resources["ContentDialogMaxWidth"] = 900.0;
+        dialog.Resources["ContentDialogMinWidth"] = 820.0;
+        dialog.Resources["ContentDialogMaxHeight"] = 1000.0;
+        dialog.Content = Form(shell, source, dialog, dialog.Hide);
+        return dialog;
+    }
+
+    public static FrameworkElement EditPage(MainWindow shell, TaskDraft source, Action close) =>
+        Form(shell, source, null, close);
+
+    private static FrameworkElement Form(MainWindow shell, TaskDraft source, ContentDialog? dialog, Action close)
+    {
         var model = shell.Model;
         var draft = source with { LabelIds = new HashSet<string>(source.LabelIds) };
         var isEditing = draft.EditingTaskId is not null;
@@ -22,46 +40,18 @@ public static class TaskSheet
             ? model.Identifier(editing)
             : "New work item";
 
-        var dialog = new ContentDialog
-        {
-            PrimaryButtonText = isEditing ? "Save" : "Create",
-            CloseButtonText = "Cancel",
-            DefaultButton = ContentDialogButton.Primary,
-        }.Id("task-sheet");
-        dialog.Resources["ContentDialogMaxWidth"] = 900.0;
-        dialog.Resources["ContentDialogMinWidth"] = 820.0;
-        dialog.Resources["ContentDialogMaxHeight"] = 1000.0;
-
         var title = new TextBox
         {
             PlaceholderText = "Title",
             Text = draft.Title,
-            FontSize = 20,
+            FontSize = isEditing ? 28 : 20,
             FontWeight = FontWeights.SemiBold,
             TextWrapping = TextWrapping.Wrap,
             MaxHeight = 110,
         }.Id("sheet-title");
-        var notes = new MarkdownEditor(shell) { Placeholder = "Add a description…", MinEditorHeight = 180 };
+        var notes = new MarkdownEditor(shell) { Placeholder = "Add a description…", MinEditorHeight = isEditing ? 320 : 180 };
         notes.Text = draft.Notes;
         notes.Element.Id("sheet-notes");
-        var notesScroll = new ScrollViewer
-        {
-            Content = notes.Element,
-            MaxHeight = 360,
-            HorizontalScrollMode = ScrollMode.Disabled,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            VerticalScrollMode = ScrollMode.Auto,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-        };
-        var notesFrame = new Border
-        {
-            Child = notesScroll,
-            MaxHeight = 360,
-            CornerRadius = new CornerRadius(6),
-            Clip = new Microsoft.UI.Xaml.Media.RectangleGeometry { Rect = new Windows.Foundation.Rect(0, 0, 772, 360) },
-        };
-        notesFrame.SizeChanged += (_, e) =>
-            notesFrame.Clip = new Microsoft.UI.Xaml.Media.RectangleGeometry { Rect = new Windows.Foundation.Rect(0, 0, e.NewSize.Width, e.NewSize.Height) };
         var properties = new FlowPanel { Spacing = 6 };
         var createsMore = new ToggleSwitch { OnContent = "Create more", OffContent = "Create more", IsOn = false }.Id("sheet-create-more");
 
@@ -148,35 +138,43 @@ public static class TaskSheet
             return false;
         }
 
-        title.TextChanged += (_, _) =>
+        var saveButton = isEditing ? Ui.Button("Save", () => { if (Finish()) close(); }, accent: true).Id("task-save") : null;
+        void UpdateSave()
+        {
+            if (saveButton is not null) saveButton.IsEnabled = CanFinish();
+            if (dialog is not null) dialog.IsPrimaryButtonEnabled = CanFinish();
+        }
+        UpdateSave();
+        var isTitleComposing = Ui.TrackComposition(title, () =>
         {
             draft.Title = title.Text;
-            dialog.IsPrimaryButtonEnabled = CanFinish();
+            UpdateSave();
+        });
+        title.TextChanged += (_, _) =>
+        {
+            if (isTitleComposing()) return;
+            draft.Title = title.Text;
+            UpdateSave();
         };
         title.KeyDown += (_, e) =>
         {
-            if (e.Key != VirtualKey.Enter) return;
+            if (isTitleComposing() || e.Key != VirtualKey.Enter) return;
             e.Handled = true;
-            if (Finish()) dialog.Hide();
+            if (Finish()) close();
         };
-        dialog.Opened += (_, _) =>
+        void FocusTitle()
         {
             title.Focus(FocusState.Programmatic);
-            dialog.DispatcherQueue.TryEnqueue(() =>
+            title.DispatcherQueue.TryEnqueue(() =>
             {
                 if (title.IsLoaded) title.Focus(FocusState.Programmatic);
             });
-        };
-        dialog.IsPrimaryButtonEnabled = CanFinish();
-        dialog.PrimaryButtonClick += (_, e) =>
-        {
-            if (!Finish()) e.Cancel = true;
-        };
+        }
         var save = new KeyboardAccelerator { Key = VirtualKey.Enter, Modifiers = VirtualKeyModifiers.Control };
         save.Invoked += (_, e) =>
         {
             e.Handled = true;
-            if (Finish()) dialog.Hide();
+            if (Finish()) close();
         };
 
         var header = Ui.Row(6,
@@ -185,20 +183,76 @@ public static class TaskSheet
             project is null ? null : Ui.Icon("", 9, Ui.TextTertiary),
             Ui.Text(heading, 14, FontWeights.SemiBold));
         RenderProperties();
+        if (dialog is null)
+        {
+            var page = new Grid { Background = Ui.SolidLayer, Padding = new Thickness(32, 16, 32, 24) }
+                .Id("task-page", $"Edit {heading}");
+            page.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            page.RowDefinitions.Add(new RowDefinition());
+            var bar = new Grid { Margin = new Thickness(0, 0, 0, 20) };
+            bar.ColumnDefinitions.Add(new ColumnDefinition());
+            bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            header.VerticalAlignment = VerticalAlignment.Center;
+            bar.Children.Add(header);
+            var actions = Ui.Row(8, Ui.Button("Cancel", close).Id("task-cancel"), saveButton);
+            Grid.SetColumn(actions, 1);
+            bar.Children.Add(actions);
+            page.Children.Add(bar);
+
+            title.Id("sheet-title", "Title");
+            notes.Element.Id("sheet-notes", "Description");
+            var fields = Ui.Column(20, title, properties, new Border { Height = 1, Background = Ui.Divider }, notes.Element);
+            fields.MaxWidth = 960;
+            var scroll = new ScrollViewer { Content = fields, HorizontalContentAlignment = HorizontalAlignment.Stretch };
+            Grid.SetRow(scroll, 1);
+            page.Children.Add(scroll);
+            page.KeyboardAccelerators.Add(save);
+            page.Loaded += (_, _) => FocusTitle();
+            page.PreviewKeyDown += (_, e) =>
+            {
+                if (e.Key != VirtualKey.Escape || Microsoft.UI.Xaml.Media.VisualTreeHelper.GetOpenPopupsForXamlRoot(page.XamlRoot).Count > 0) return;
+                e.Handled = true;
+                close();
+            };
+            return page;
+        }
+
+        var notesScroll = new ScrollViewer
+        {
+            Content = notes.Element,
+            MaxHeight = 360,
+            HorizontalScrollMode = ScrollMode.Disabled,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollMode = ScrollMode.Auto,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+        };
+        var notesFrame = new Border
+        {
+            Child = notesScroll,
+            MaxHeight = 360,
+            CornerRadius = new CornerRadius(6),
+            Clip = new Microsoft.UI.Xaml.Media.RectangleGeometry { Rect = new Windows.Foundation.Rect(0, 0, 772, 360) },
+        };
+        notesFrame.SizeChanged += (_, e) =>
+            notesFrame.Clip = new Microsoft.UI.Xaml.Media.RectangleGeometry { Rect = new Windows.Foundation.Rect(0, 0, e.NewSize.Width, e.NewSize.Height) };
+        dialog.Opened += (_, _) => FocusTitle();
+        dialog.PrimaryButtonClick += (_, e) =>
+        {
+            if (!Finish()) e.Cancel = true;
+        };
         var content = Ui.Column(14,
             header,
             title,
             notesFrame,
             properties,
             new Border { Height = 1, Background = Ui.Divider },
-            isEditing ? null : createsMore);
+            createsMore);
         content.Width = 772;
         content.KeyboardAccelerators.Add(save);
         dialog.Tag = new Func<bool>(() =>
             string.Equals(title.Text.Trim(), source.Title.Trim(), StringComparison.Ordinal) &&
             string.Equals(notes.Text.Trim(), source.Notes.Trim(), StringComparison.Ordinal));
-        dialog.Content = content;
-        return dialog;
+        return content;
     }
 
     private static DropDownButton Property(string glyph, string title, MenuFlyout menu, string id) =>

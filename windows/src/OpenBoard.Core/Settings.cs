@@ -31,6 +31,7 @@ public static class SettingKey
     public const string SwipeBetweenProjects = "swipeBetweenProjects";
     public const string ThemeTint = "themeTint";
     public const string SidebarShowsPlanning = "sidebarShowsPlanning";
+    public const string InspectorWidth = "inspectorWidth";
     public const string SidebarWidth = "sidebarWidth";
     public const string FoldedSidebarSections = "foldedSidebarSections";
     public const string SidebarAutoHides = "sidebarAutoHides";
@@ -41,6 +42,13 @@ public static class SettingKey
     public const string PageCornerRadius = "pageCornerRadius";
     public const string PageFrameInFullScreen = "pageFrameInFullScreen";
     public const string WindowBounds = "windowBounds";
+    public const string OnboardingVersion = "onboardingVersion";
+}
+
+public static class Inspector
+{
+    public static double Width(double preferred, double available) =>
+        Math.Clamp(preferred, 300, Math.Max(300, available - 400));
 }
 
 public static class Sidebar
@@ -106,6 +114,7 @@ public sealed class AppSettings
         [SettingKey.SwipeBetweenProjects] = true,
         [SettingKey.ThemeTint] = "window",
         [SettingKey.SidebarShowsPlanning] = true,
+        [SettingKey.InspectorWidth] = 356.0,
         [SettingKey.SidebarWidth] = Sidebar.DefaultWidth,
         [SettingKey.FoldedSidebarSections] = "",
         [SettingKey.SidebarAutoHides] = true,
@@ -115,6 +124,7 @@ public sealed class AppSettings
         [SettingKey.PageCornerRadius] = PageFrame.DefaultCornerRadius,
         [SettingKey.PageFrameInFullScreen] = "keep",
         [SettingKey.SettingsTab] = "general",
+        [SettingKey.OnboardingVersion] = 0,
     };
 
     private readonly string? path;
@@ -321,7 +331,7 @@ public enum NewTaskPosition { Top, Bottom }
 
 public enum ThemeTint { Window, Sidebar, Off }
 
-public enum SettingsTab { General, Appearance, Sidebar, Board, Data, Icon }
+public enum SettingsTab { General, Appearance, Sidebar, Board, Data, Icon, Connectors }
 
 public enum AppIconStyle { Columns, Roadmap, Checkmark, Stack, Cycle, Forward, Modules, Progress, Checklist, Focus }
 

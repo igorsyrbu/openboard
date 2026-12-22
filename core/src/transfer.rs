@@ -15,11 +15,13 @@ const FORMAT: &str = "openboard";
 /// Version 2 added lanes, version 3 project keys, task numbers, labels, and five priorities,
 /// version 4 task types, cycles, and modules, version 5 project themes, version 6 sidebar pins, version 7 task history, version 8 archived tasks,
 /// version 9 the agent that holds a task, version 10 commit metadata, version 11 history actor, version 12 work item links,
-/// version 13 History outcomes and outside links, version 14 archived modules, version 15 logged time.
+/// version 13 History outcomes and outside links, version 14 archived modules, version 15 parent/child tasks,
+/// version 16 logged time.
 /// Older files still import:
 /// tasks land in lanes by status and get keys and numbers on the way in, and projects get the
 /// default theme.
-const VERSION: u32 = 15;
+const VERSION: u32 = 16;
+const PARENT_VERSION: u32 = 15;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 #[serde(rename_all = "lowercase")]
@@ -60,6 +62,7 @@ struct ExportFile {
     /// Version 13: tasks' links to items outside OpenBoard, made by connectors.
     #[serde(default)]
     outside_links: Vec<OutsideLink>,
+    /// Version 16: time logged on tasks.
     #[serde(default)]
     time_entries: Vec<TimeEntry>,
 }
@@ -261,6 +264,27 @@ pub(crate) fn import(connection: &mut Connection, json: &str, mode: ImportMode) 
             db::upsert_time_entry(&transaction, entry)?;
         }
     }
+    // Second pass for parent_id so child tasks can appear before their parent in the file. Files
+    // before parents know nothing of them: a task already in the store keeps its own.
+    if file.version >= PARENT_VERSION {
+        let mut wanted = Vec::new();
+        for task in &file.tasks {
+            let saved = db::task(&transaction, &task.id)?;
+            if saved.parent_id != task.parent_id {
+                if saved.parent_id.is_some() {
+                    db::upsert_task(&transaction, &TaskItem { parent_id: None, ..saved })?;
+                }
+                wanted.extend(task.parent_id.as_ref().map(|parent_id| (task, parent_id)));
+            }
+        }
+        for (task, parent_id) in wanted {
+            // A parent of another project, or one that would close a loop, is left out.
+            if crate::store::validate_parent(&transaction, &task.id, &task.project_id, parent_id).is_ok() {
+                let saved = db::task(&transaction, &task.id)?;
+                db::upsert_task(&transaction, &TaskItem { parent_id: Some(parent_id.clone()), ..saved })?;
+            }
+        }
+    }
     // History of tasks in the file replaces what the store had for them.
     let with_history: HashSet<&str> = file.history.iter().map(|change| change.task_id.as_str()).collect();
     for task_id in &with_history {
@@ -334,9 +358,12 @@ fn place_task(connection: &Connection, task: &TaskItem, number: i64, version: u3
         task.cycle_id.clone().filter(|id| db::cycle(connection, id).is_ok_and(|c| in_project(&c.project_id)));
     let module_id =
         task.module_id.clone().filter(|id| db::module(connection, id).is_ok_and(|m| in_project(&m.project_id)));
+    let existing = db::task(connection, &task.id).ok();
+    // The file's own parent comes in once every task is here.
+    let parent_id =
+        existing.as_ref().filter(|saved| saved.project_id == task.project_id).and_then(|saved| saved.parent_id.clone());
     let mut placed =
-        TaskItem { lane_id: lane.id, number, cycle_id, module_id, ..task.clone() }.with_status(lane.status);
-    let existing = db::task(connection, &placed.id).ok();
+        TaskItem { lane_id: lane.id, number, cycle_id, module_id, parent_id, ..task.clone() }.with_status(lane.status);
     let live_claim = existing.as_ref().is_some_and(|saved| saved.agent_session.holds());
     // An older export cannot express an intentional unlink.
     if version < 10
@@ -463,6 +490,50 @@ mod tests {
 
     fn lane(store: &ProjectStore, project_id: &str, status: TaskStatus) -> Lane {
         store.lanes(project_id.into()).unwrap().into_iter().find(|lane| lane.status == status).unwrap()
+    }
+
+    #[test]
+    fn a_file_with_a_parent_loop_or_without_parents_imports_cleanly() {
+        let store = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        let project = store.create_project("Website".into()).unwrap();
+        let todo = lane(&store, &project.id, TaskStatus::Todo);
+        let one = store.create_task(todo.id.clone(), "One".into(), false).unwrap();
+        let two = store.create_task_with_parent(todo.id, "Two".into(), false, Some(one.id.clone())).unwrap();
+        let parents = |store: &ProjectStore| {
+            let mut tasks = store.tasks(project.id.clone()).unwrap();
+            tasks.sort_by(|x, y| x.title.cmp(&y.title));
+            tasks.into_iter().map(|task| task.parent_id).collect::<Vec<_>>()
+        };
+        let mut file: serde_json::Value = serde_json::from_str(&store.export_json().unwrap()).unwrap();
+
+        // Made before parents: merging it keeps the ones the store has.
+        let mut old = file.clone();
+        old["version"] = 14.into();
+        old["tasks"].as_array_mut().unwrap().iter_mut().for_each(|task| {
+            task.as_object_mut().unwrap().remove("parent_id");
+        });
+        store.import_json(old.to_string(), ImportMode::Merge).unwrap();
+        assert_eq!(parents(&store), [None, Some(one.id.clone())]);
+
+        // A loop in the file loses one parent, and both items can still be edited.
+        for task in file["tasks"].as_array_mut().unwrap() {
+            let other = if task["id"] == one.id.as_str() { &two.id } else { &one.id };
+            task["parent_id"] = other.as_str().into();
+        }
+        for mode in [ImportMode::Merge, ImportMode::Replace] {
+            store.import_json(file.to_string(), mode).unwrap();
+            assert_eq!(parents(&store).iter().flatten().count(), 1);
+            for task in store.tasks(project.id.clone()).unwrap() {
+                store.update_task(TaskItem { notes: "Fine".into(), ..task }).unwrap();
+            }
+        }
+
+        // A file that cleared a parent clears it here.
+        for task in file["tasks"].as_array_mut().unwrap() {
+            task["parent_id"] = serde_json::Value::Null;
+        }
+        store.import_json(file.to_string(), ImportMode::Merge).unwrap();
+        assert_eq!(parents(&store), [None, None]);
     }
 
     fn seeded_store() -> std::sync::Arc<ProjectStore> {

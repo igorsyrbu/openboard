@@ -61,6 +61,7 @@ pub const TOOLS: &[Tool] = &[
                     "module": { "type": "string" },
                     "agent": { "type": "string", "description": "Only items this agent holds or held last, like claude" },
                     "session": { "type": "string", "enum": ["working", "blocked", "idle"], "description": "Only items in this agent session (agent_session works too)" },
+                    "parent": { "type": "string", "description": "Filter by parent task id, like WEB-12" },
                     "include_done": { "type": "boolean" },
                     "archived": { "type": "boolean", "description": "List the archived work items instead" },
                     "blocked": { "type": "boolean", "description": "List only open items blocked by an unfinished item" }
@@ -116,6 +117,7 @@ pub const TOOLS: &[Tool] = &[
                     "commit_id": { "type": "string", "description": "Abbreviated/full hexadecimal Git object ID; empty clears" },
                     "labels": { "type": "array", "items": { "type": "string" } },
                     "module": { "type": "string" },
+                    "parent": { "type": "string", "description": "Parent task id, like WEB-12" },
                     "top": { "type": "boolean", "description": "Put it at the top of the lane" }
                 },
                 "required": ["project", "title"]
@@ -207,6 +209,7 @@ pub const TOOLS: &[Tool] = &[
                     "add_labels": { "type": "array", "items": { "type": "string" } },
                     "remove_labels": { "type": "array", "items": { "type": "string" } },
                     "module": { "type": "string", "description": "Module name, or empty to clear" },
+                    "parent": { "type": "string", "description": "Parent task id, like WEB-12, or empty to clear" },
                     "agent_session": { "type": "string", "enum": ["working", "blocked"], "description": "For an item you hold: blocked when you're stuck, working when you go on. Needs agent" },
                     "agent": { "type": "string", "description": "Your agent name, with agent_session" },
                     "claim": { "type": "string", "description": "The claim key claim_task gave you, with agent_session: refused for another agent's claim or another session's" }
@@ -919,6 +922,11 @@ fn list_tasks(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
         agent.as_ref().is_none_or(|agent| &task.agent == agent)
             && session.is_none_or(|session| task.agent_session == session)
     };
+    let parent = args
+        .text("parent")
+        .filter(|s| !s.trim().is_empty())
+        .map(|id| find_task(store, &id).map(|(_, t)| t.id))
+        .transpose()?;
     let include_done = args.flag("include_done")
         || lanes.as_ref().is_some_and(|ids| {
             context.lanes.iter().any(|lane| ids.contains(&lane.id) && lane.status == TaskStatus::Done)
@@ -942,10 +950,16 @@ fn list_tasks(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
         .filter(|task| label.as_ref().is_none_or(|ids| ids.iter().all(|id| task.label_ids.contains(id))))
         .filter(|task| module.as_ref().is_none_or(|id| task.module_id.as_ref() == Some(id)))
         .filter(held)
+        .filter(|task| parent.as_ref().is_none_or(|id| task.parent_id.as_ref() == Some(id)))
         .map(|task| {
             let mut item = context.task_json(task, false);
             if blocked_ids.contains(&task.id) {
                 item["blocked"] = json!(true);
+            }
+            if let Some(pid) = &task.parent_id
+                && let Some(p) = tasks.iter().find(|t| &t.id == pid)
+            {
+                item["parent"] = json!(format!("{}-{}", context.project.key, p.number));
             }
             item
         })
@@ -972,6 +986,17 @@ fn get_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
                 .collect::<Vec<_>>()
         );
     }
+    if let Some(pid) = &task.parent_id {
+        let all = store
+            .tasks(context.project.id.clone())?
+            .into_iter()
+            .chain(store.archived_tasks(context.project.id.clone())?);
+        if let Some(p) = all.into_iter().find(|t| &t.id == pid) {
+            value["parent"] = json!(format!("{}-{}", context.project.key, p.number));
+        }
+    }
+    value["subtasks"] =
+        json!(store.subtasks(task.id.clone())?.iter().map(|child| context.task_json(child, false)).collect::<Vec<_>>());
     value["history"] = json!(task_history(store, &task, None)?);
     Ok(value)
 }
@@ -1041,6 +1066,7 @@ struct PreparedTask {
     commit_id: Option<String>,
     commit_date: Option<String>,
     module_id: Option<String>,
+    parent_id: Option<String>,
     labels: Option<Vec<String>>,
     top: bool,
 }
@@ -1054,6 +1080,17 @@ fn prepare_task(store: &ProjectStore, context: &Context, args: &Args) -> Result<
     // Check everything before creating, so a bad label leaves no half-made task behind.
     let labels = args.list("labels").map(|names| context.label_ids(&names)).transpose()?;
     let module_id = args.text("module").map(|name| context.module_id(&name)).transpose()?.flatten();
+    let parent_id = args
+        .text("parent")
+        .filter(|p| !p.trim().is_empty())
+        .map(|id| {
+            let (_, p) = find_task(store, &id)?;
+            if p.project_id != context.project.id {
+                return Err(CoreError::invalid("A parent work item must be in the same project."));
+            }
+            Ok(p.id)
+        })
+        .transpose()?;
     let priority = args.text("priority").map(|p| parse_priority(&p)).transpose()?;
     let kind = args.text("type").map(|k| parse_kind(&k)).transpose()?;
     let due_date = args.text("due").filter(|d| !d.trim().is_empty());
@@ -1078,13 +1115,14 @@ fn prepare_task(store: &ProjectStore, context: &Context, args: &Args) -> Result<
         commit_id,
         commit_date,
         module_id,
+        parent_id,
         labels,
         top: args.flag("top"),
     })
 }
 
 fn execute_prepared_task(store: &ProjectStore, context: &Context, prepared: PreparedTask) -> Result<Value, CoreError> {
-    let created = store.create_task(prepared.lane_id, prepared.title, prepared.top)?;
+    let created = store.create_task_with_parent(prepared.lane_id, prepared.title, prepared.top, prepared.parent_id)?;
     let task = TaskItem {
         notes: prepared.notes,
         priority: prepared.priority.unwrap_or(created.priority),
@@ -1137,6 +1175,14 @@ fn update_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     }
     if let Some(module) = args.text("module") {
         task.module_id = context.module_id(&module)?;
+    }
+    if let Some(parent) = args.text("parent") {
+        task.parent_id = if parent.trim().is_empty() {
+            None
+        } else {
+            let (_, p) = find_task(store, &parent)?;
+            Some(p.id)
+        };
     }
     let mut labels = task.label_ids.clone();
     if let Some(names) = args.list("labels") {
@@ -1736,6 +1782,9 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
                 }
                 "no_module" => {
                     options.insert("module".into(), json!(""));
+                }
+                "no_parent" => {
+                    options.insert("parent".into(), json!(""));
                 }
                 _ => {
                     let value = rest
@@ -3047,5 +3096,24 @@ mod tests {
         let listed = call(&store, "list_time", &json!({ "id": "WEB-1" })).unwrap();
         assert_eq!(listed["entries"].as_array().unwrap().len(), 2);
         assert!(listed["total_seconds"].as_i64().unwrap() >= 5401);
+    }
+
+    #[test]
+    fn agents_manage_parent_child_tasks() {
+        let store = store();
+        run(&store, "create_task", json!({ "project": "WEB", "title": "Epic" })).unwrap();
+        run(&store, "create_task", json!({ "project": "WEB", "title": "Subtask", "parent": "WEB-1" })).unwrap();
+
+        let shown = run(&store, "get_task", json!({ "id": "WEB-1" })).unwrap();
+        assert_eq!(shown["subtasks"].as_array().unwrap().len(), 1);
+        assert_eq!(shown["subtasks"][0]["id"], "WEB-2");
+
+        let children = run(&store, "list_tasks", json!({ "project": "WEB", "parent": "WEB-1" })).unwrap();
+        assert_eq!(children.as_array().unwrap().len(), 1);
+        assert_eq!(children[0]["parent"], "WEB-1");
+
+        run(&store, "update_task", json!({ "id": "WEB-2", "parent": "" })).unwrap();
+        let after = run(&store, "get_task", json!({ "id": "WEB-1" })).unwrap();
+        assert!(after["subtasks"].as_array().unwrap().is_empty());
     }
 }

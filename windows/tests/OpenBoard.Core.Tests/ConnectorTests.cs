@@ -1,0 +1,52 @@
+﻿using OpenBoard.Core;
+using Xunit;
+
+namespace OpenBoard.Core.Tests;
+
+public class ConnectorTests
+{
+    [Fact]
+    public void RunsOneSchedulerAndKeepsProjectSettingsSeparate()
+    {
+        using var temp = new TempStore(seeded: true);
+        using var other = ProjectStore.Open(temp.Path);
+        var store = temp.Store;
+        var folder = Directory.CreateDirectory(Path.Combine(temp.Folder, "fixture")).FullName;
+        File.WriteAllText(Path.Combine(folder, "connector.json"), """
+            {"id":"fixture","name":"Fixture","version":"1.0.0","contract":1,
+             "run":{"windows":"fixture.cmd","linux":"fixture.cmd","macos":"fixture.cmd"},
+             "mode":"manual","permissions":["read"],
+             "project_settings":[{"key":"source","label":"Source","type":"text","required":true}]}
+            """);
+        File.WriteAllText(Path.Combine(folder, "fixture.cmd"), "@echo off\r\necho {\"status\":\"Imported\"}\r\n");
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(Path.Combine(folder, "fixture.cmd"), UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        var id = "fixture";
+        var projects = store.Projects(false);
+        var projectId = projects[0].Id;
+        Assert.True(store.Hub("start").GetBoolean());
+        try
+        {
+            Assert.False(other.Hub("start").GetBoolean());
+            Assert.Equal(id, store.Hub("inspect", new { folder }).GetProperty("id").GetString());
+            store.Hub("add", new { folder });
+            Assert.Throws<CoreException>(() => store.Hub("enable", new { id, projectId, enabled = true }));
+            store.Hub("set", new { id, projectId, key = "source", valueJson = "\"demo\"" });
+            store.Hub("enable", new { id, projectId, enabled = true });
+            Assert.True(store.Hub("project", new { id, projectId }).GetProperty("enabled").GetBoolean());
+            Assert.False(store.Hub("project", new { id, projectId = projects[1].Id }).GetProperty("enabled").GetBoolean());
+            Assert.Single(store.Hub("list").EnumerateArray());
+            if (OperatingSystem.IsWindows())
+            {
+                store.Hub("run", new { id });
+                Assert.True(SpinWait.SpinUntil(() =>
+                {
+                    var last = store.Hub("get", new { id }).GetProperty("last_run");
+                    return last.ValueKind == System.Text.Json.JsonValueKind.Object
+                        && last.GetProperty("status").GetString() == "Imported";
+                }, TimeSpan.FromSeconds(10)));
+            }
+        }
+        finally { store.Hub("stop"); }
+    }
+}

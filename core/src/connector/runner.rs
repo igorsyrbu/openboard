@@ -142,7 +142,14 @@ impl Connectors {
         log.line(&format!("--- {} {} ({}) ---", format_time(crate::db::now_millis()), call.name(), manifest.version));
 
         let started_at = crate::db::now_millis();
-        let spawned = Command::new(&program)
+        let mut command = Command::new(&program);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            // CREATE_NO_WINDOW: scheduled and manual connector runs must not flash a console window.
+            command.creation_flags(0x08000000);
+        }
+        let spawned = command
             .args(call.words())
             .current_dir(&installed.folder)
             .env("OPENBOARD", &setting.helper)
@@ -359,6 +366,13 @@ pub fn helper_path() -> PathBuf {
     let name = if cfg!(windows) { "openboard.exe" } else { "openboard" };
     if exe.file_name().is_some_and(|file| file == name) {
         return exe;
+    }
+    #[cfg(windows)]
+    if let Some(dir) = exe.parent() {
+        let helper = dir.join("bin").join(name);
+        if helper.is_file() {
+            return helper;
+        }
     }
     let beside_app = exe.parent().and_then(Path::parent).map(|contents| contents.join("Helpers").join(name));
     beside_app.filter(|path| path.exists()).unwrap_or(exe)
