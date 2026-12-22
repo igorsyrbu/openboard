@@ -209,6 +209,9 @@ fn dispatch(store: &ProjectStore, method: &str, args: &Value) -> Result<Result<V
         "suggest_project_key" => to_json(store.suggest_project_key(a.get("name")?)),
         "rename_project" => to_json(store.rename_project(a.get("id")?, a.get("name")?)),
         "update_project" => to_json(store.update_project(a.get::<Project>("project")?)),
+        "save_project_labels" => {
+            to_json(store.save_project_labels(a.get("project")?, a.get("edits")?, a.get("deleted")?))
+        }
         "save_project_settings" => to_json(store.save_project_settings(
             a.get::<Project>("project")?,
             a.get::<Vec<TaskLabel>>("labels")?,
@@ -595,6 +598,26 @@ mod tests {
             ob_string_free(error);
             assert_eq!(ob_abi_version(), ABI_VERSION);
         }
+    }
+
+    #[test]
+    fn project_label_changes_roll_back_together() {
+        let store = ProjectStore::open(":memory:".into()).unwrap();
+        let mut project = store.create_project("Before".into()).unwrap();
+        let label = store.create_label(project.id.clone(), "Keep".into(), "blue".into()).unwrap();
+        project.name = "After".into();
+        let mut added = label.clone();
+        added.id.clear();
+        added.name.clear();
+        let mut args = json!({"project": project, "deleted": [label.id], "edits": [added]});
+        assert!(call(&store, "save_project_labels", &args).get("error").is_some());
+        assert_eq!(store.projects(false).unwrap()[0].name, "Before");
+        assert!(store.labels(project.id.clone()).unwrap().iter().any(|item| item.id == label.id));
+        args["edits"][0]["name"] = json!("Added");
+        ok(call(&store, "save_project_labels", &args));
+        let labels = store.labels(project.id).unwrap();
+        assert!(labels.iter().any(|item| item.name == "Added"));
+        assert!(!labels.iter().any(|item| item.id == label.id));
     }
 
     #[test]

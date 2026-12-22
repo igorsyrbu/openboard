@@ -38,6 +38,8 @@ public sealed class ProjectStore : IDisposable
     public string SuggestProjectKey(string name) => Call<string>("suggest_project_key", new { name });
     public Project RenameProject(string id, string name) => Call<Project>("rename_project", new { id, name });
     public Project UpdateProject(Project project) => Call<Project>("update_project", new { project });
+    public Project SaveProjectLabels(Project project, IEnumerable<TaskLabel> edits, IEnumerable<string> deleted) =>
+        Call<Project>("save_project_labels", new { project, edits, deleted });
     public List<Project> MoveProject(string id, int index) => Call<List<Project>>("move_project", new { id, index = Index(index) });
     public Project SetProjectArchived(string id, bool archived) => Call<Project>("set_project_archived", new { id, archived });
     public void DeleteProject(string id) => Run("delete_project", new { id });
