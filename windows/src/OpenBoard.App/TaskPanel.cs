@@ -165,8 +165,9 @@ public sealed class TaskPanel
             var day = due.Date is { } date ? Day.String(date.DateTime) : null;
             if (day != task.DueDate) Model.Save(task with { DueDate = day }, task);
         };
-        var today = Ui.Button("Today", () => due.Date = new DateTimeOffset(Day.Now().Date))
-            .Id("panel-today", "Set due date to today").Margin(4, 0, 0, 0);
+        // An icon, like the clear button beside it: the date keeps its room in a narrow panel.
+        var today = Ui.IconButton("\uE8D1", "Due today", () => due.Date = new DateTimeOffset(Day.Now().Date), 14)
+            .Id("panel-today", "Set due date to today");
         clearDue = Ui.IconButton("", "No due date", () => due.Date = null, 10).Id("panel-clear-due");
         var copy = Ui.IconButton("", "Copy ID", () =>
         {

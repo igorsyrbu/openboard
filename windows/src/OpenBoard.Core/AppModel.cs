@@ -606,6 +606,19 @@ public sealed class AppModel : INotifyPropertyChanged
     }
 
 
+    public IEnumerable<TaskLabel> SearchLabels(string query)
+    {
+        var words = PaletteCommand.Words(query);
+        if (words.Length == 0) return Array.Empty<TaskLabel>();
+        return Projects.SelectMany(project => LabelsFor(project.Id).Where(label =>
+            words.Any(word => label.Name.Contains(word, StringComparison.OrdinalIgnoreCase)) &&
+            words.All(word => label.Name.Contains(word, StringComparison.OrdinalIgnoreCase) ||
+                project.Name.Contains(word, StringComparison.OrdinalIgnoreCase) ||
+                project.Key.Contains(word, StringComparison.OrdinalIgnoreCase))))
+            .OrderByDescending(label => label.Name.Equals(query.Trim(), StringComparison.OrdinalIgnoreCase))
+            .Take(10);
+    }
+
     public SearchResults SearchAll(string query) => Attempt(() => Store.Search(query, 40)) ?? new SearchResults();
 
 

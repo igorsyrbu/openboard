@@ -184,7 +184,12 @@ public static class Ui
             composing = false;
             onCompleted?.Invoke();
         };
-        box.LostFocus += (_, _) => composing = false;
+        box.LostFocus += (_, _) =>
+        {
+            if (!composing) return;
+            composing = false;
+            onCompleted?.Invoke();
+        };
         return () => composing;
     }
 
