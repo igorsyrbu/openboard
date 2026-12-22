@@ -386,6 +386,8 @@ public sealed class SettingsWindow : Window
         yield return Card(SettingEntry.LaunchPage, null, Choice(SettingKey.LaunchPage, LaunchPage.LastProject, value => value.Title(), "setting-launch-page"), "");
         yield return Card(SettingEntry.NewTaskPosition, null, Choice(SettingKey.NewTaskPosition, NewTaskPosition.Bottom, value => value.Title(), "setting-new-task-position"), "");
         yield return Card(SettingEntry.ConfirmDeletes, null, Switch(SettingKey.ConfirmDeletes, "setting-confirm-deletes"), "");
+        yield return Card(SettingEntry.DismissDialogsOnOutsideClick, "Click the dimmed backdrop to dismiss dialogs and overlays.",
+            Switch(SettingKey.DismissDialogsOnOutsideClick, "setting-dismiss-dialogs-outside"), "\uE8BB");
         yield return Heading("Agents");
         var path = new ToggleSwitch { IsOn = CommandPath.IsInstalled(), OnContent = "On", OffContent = "Off", MinWidth = 0 }.Id("setting-command-path");
         path.Toggled += (_, _) =>

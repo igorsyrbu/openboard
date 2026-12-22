@@ -102,7 +102,10 @@ public sealed class SearchPalette
         panel.Translation = new System.Numerics.Vector3(0, 0, 48);
         panel.Id("search-palette", "Search and commands");
 
-        scrim.Tapped += (_, _) => Close();
+        scrim.Tapped += (_, _) =>
+        {
+            if (shell.Settings.Bool(SettingKey.DismissDialogsOnOutsideClick)) Close();
+        };
         layer.Children.Add(scrim);
         layer.Children.Add(panel);
     }
