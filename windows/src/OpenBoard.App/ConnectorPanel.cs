@@ -379,6 +379,10 @@ internal sealed class ConnectorPanel : UserControl
         var prompt = new ContentDialog { XamlRoot = XamlRoot, Title = label + "?",
             Content = label is "Reset" or "Remove" ? "This clears saved settings and secrets." : "Run this connector action?",
             PrimaryButtonText = label, CloseButtonText = "Cancel" };
-        if (await prompt.ShowAsync() == ContentDialogResult.Primary) action();
+        try
+        {
+            if (await prompt.ShowAsync() == ContentDialogResult.Primary) action();
+        }
+        catch (Exception error) { message.Text = error.Message; }
     });
 }
