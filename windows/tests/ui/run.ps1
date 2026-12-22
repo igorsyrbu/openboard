@@ -241,6 +241,10 @@ foreach ($theme in @('light', 'dark')) {
         Invoke-Ui 'Swimlanes' --type MenuItem
         Invoke-Ui 'Label' --type MenuItem
         Start-Sleep -Milliseconds 400
+        Click 'lane-add-In Progress'
+        Wait 'new-task-field-In Progress'
+        Keys 'esc'
+        Gone 'new-task-field-In Progress'
         ShiftClick 'lane-add-In Progress' -HoverFirst
         Wait 'task-sheet'
         $statusVal = Ui get-property 'sheet-status' --property Name

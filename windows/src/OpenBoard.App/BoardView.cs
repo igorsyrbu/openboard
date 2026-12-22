@@ -726,6 +726,7 @@ public sealed class BoardView
             }
             else
             {
+                var header = LaneHeader(lane, tasksByLane[lane.Id].Count);
                 var expandedHeader = new Border
                 {
                     Width = width,
@@ -733,7 +734,9 @@ public sealed class BoardView
                     Background = Ui.SubtleSecondary,
                     BorderBrush = Ui.CardStroke,
                     BorderThickness = new Thickness(1),
-                    Child = LaneHeader(lane, tasksByLane[lane.Id].Count),
+                    Child = Model.AddingTaskInLaneId == lane.Id
+                        ? Ui.Column(4, header, NewTaskField(lane).Margin(6, 0, 6, 6))
+                        : header,
                 }.Id($"lane-{lane.Name}", lane.Name);
                 expandedHeader.ContextFlyout = LaneMenu(lane);
                 headerCard = expandedHeader;
