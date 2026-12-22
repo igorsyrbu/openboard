@@ -531,6 +531,8 @@ public sealed class SidebarView
             if (index >= 0) Model.MoveProject(projectId, index);
         }), true);
         button.PointerCanceled += (_, _) => Reset();
+        // A release ends the capture too, so its own handler goes first.
+        button.PointerCaptureLost += (_, _) => dots.DispatcherQueue.TryEnqueue(Reset);
     }
 
     private void RenderSpaceBar()
