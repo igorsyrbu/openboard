@@ -29,7 +29,7 @@ symbol decides it, so "❌ GUI · ✅ CLI" counts as ❌).
 | Platform | ✅ Full | ◐ Partial | ❌ Missing in GUI | Rows |
 |---|---|---|---|---|
 | macOS | 99 | 11 | 15 | 125 |
-| Windows | 93 | 26 | 6 | 125 |
+| Windows | 94 | 26 | 5 | 125 |
 | Linux | 28 | 49 | 48 | 125 |
 
 Headline gaps:
@@ -150,7 +150,7 @@ Headline gaps:
 | Board display settings per project | ❌ one global UserDefaults set for every project | ✅ layout, backlog, density, swimlanes, done window, card fields, and card style under `boardPrefs` in `settings.json`; a project with none starts from the previous global value | ❌ one global key=value set for every project |
 | Modules tab: cards, progress, editor | ✅ name + description in one sheet | ✅ name + description in one editor | ◐ create asks name only; description via separate prompt |
 | Archive and unarchive modules | ✅ Archived section on Modules; archived modules and their pins are hidden from the sidebar | ✅ Archived section with Restore, hidden sidebar entries and pins | ❌ |
-| Module delete confirmation | ❌ immediate | ❌ immediate | ✅ confirms |
+| Module delete confirmation | ❌ immediate | ✅ confirms | ✅ confirms |
 | Labels tab + management (add/rename/recolor/delete) | ✅ managed in Project Settings; tab is display + "View on Board" | ✅ managed in Project Settings; tab adds progress bars | ✅ managed on Labels page |
 | Pin task/module to sidebar + reorder pins | ✅ drag reorder | ✅ native drag + Move up/down | ◐ Move up/down via context menu only |
 | Foldable sidebar sections (Pinned/Modules/Labels) | ✅ remembered globally by name | ✅ remembered globally by key | ❌ sections always expanded |
