@@ -198,6 +198,7 @@ public class LocalizationTests : IDisposable
             Assert.Equal(date, moment.ToString("d", L10n.FormatCulture));
             Assert.Equal(picker, L10n.DatePickerFormat);
             Assert.Contains("Dec", Day.ShortDate(moment, includeYearIfDifferent: false));
+            Assert.Equal(culture.DateTimeFormat.FirstDayOfWeek, L10n.FormatCulture.DateTimeFormat.FirstDayOfWeek);
             Assert.Equal(L10n.FormatCulture, CultureInfo.CurrentCulture);
         }
         L10n.ApplySetting("en");

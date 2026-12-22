@@ -99,6 +99,7 @@ public static class L10n
         mixed.DateTimeFormat.ShortTimePattern = region.DateTimeFormat.ShortTimePattern;
         mixed.DateTimeFormat.LongTimePattern = region.DateTimeFormat.LongTimePattern;
         mixed.DateTimeFormat.ShortDatePattern = region.DateTimeFormat.ShortDatePattern;
+        mixed.DateTimeFormat.FirstDayOfWeek = region.DateTimeFormat.FirstDayOfWeek;
         return mixed;
     }
 
