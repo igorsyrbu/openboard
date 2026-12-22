@@ -608,7 +608,7 @@ public sealed class MainWindow : Window
         }
         welcome.Element.Visibility = Visibility.Collapsed;
         welcome.Reset();
-        body.Visibility = Visibility.Visible;
+        body.Visibility = IsEditingTask ? Visibility.Collapsed : Visibility.Visible;
         Sidebar.Render();
         if (Model.Destination.IsHome || Model.SelectedProject is null)
         {
