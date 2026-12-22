@@ -126,7 +126,7 @@ def run(name, client, projects, action=None):
     if len(sources) != len(set(sources)):
         raise ValueError("Choose a different database for each enabled project.")
     pending = board("connector-state", name)["values"].get("conflict") if action else None
-    added = updated = sent = archived = 0
+    added = updated = sent = archived = untitled = 0
     for project in projects:
         cfg = project["settings"]
         source = cfg["source"]
@@ -194,7 +194,9 @@ def run(name, client, projects, action=None):
                 remote = dict(title=row["title"].strip(),
                               **{k: normalize(k, row["fields"].get(v), lanes) for k, v in mapped.items()})
                 if not remote["title"]:
-                    raise ValueError("A source row needs a title.")
+                    # A blank row is often still being written. Leave it for a later run.
+                    untitled += 1
+                    continue
                 link = by_remote.get(remote_id)
                 if not link and outgoing and row["fields"].get(identity):
                     tid = markers.get(row["fields"][identity])
@@ -283,7 +285,8 @@ def run(name, client, projects, action=None):
             remote_id, url = client.create(source, values["title"], fields, marker)
             board("batch", calls=connect(name, tid, source, remote_id, url, values))
             sent += 1
-    return {"status": f"Imported {added} · exported {sent} · updated {updated} · archive changes {archived}"}
+    status = f"Imported {added} · exported {sent} · updated {updated} · archive changes {archived}"
+    return {"status": status + (f" · skipped {untitled} without a title" if untitled else "")}
 
 
 def main():
