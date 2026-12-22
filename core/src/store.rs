@@ -1201,6 +1201,40 @@ impl ProjectStore {
 }
 
 impl ProjectStore {
+    /// Apply only the label edits from the dialog. Leave the machine-local repository
+    /// and labels added by other clients alone.
+    pub(crate) fn save_project_labels(
+        &self,
+        project: Project,
+        edits: Vec<TaskLabel>,
+        deleted: Vec<String>,
+    ) -> Result<Project, CoreError> {
+        let mut connection = self.connection();
+        let tx = db::write(&mut connection)?;
+        let saved = updated_project(&tx, project)?;
+        for id in deleted {
+            if db::label(&tx, &id)?.project_id != saved.id {
+                return Err(CoreError::invalid("A label can only be deleted from its own project."));
+            }
+            db::delete_row(&tx, "label", &id)?;
+        }
+        for label in edits {
+            if label.project_id != saved.id {
+                return Err(CoreError::invalid("A label can only be saved with its own project."));
+            }
+            if label.id.is_empty() {
+                new_label(&tx, saved.id.clone(), &label.name, label.color)?;
+            } else {
+                if db::label(&tx, &label.id)?.project_id != saved.id {
+                    return Err(CoreError::invalid("A label can only be saved with its own project."));
+                }
+                updated_label(&tx, label)?;
+            }
+        }
+        tx.commit()?;
+        Ok(saved)
+    }
+
     /// The newest change feed number, 0 when there is none.
     pub(crate) fn latest_change(&self) -> Result<i64, CoreError> {
         Ok(self.connection().query_row("SELECT coalesce(max(seq), 0) FROM change_feed", [], |row| row.get(0))?)

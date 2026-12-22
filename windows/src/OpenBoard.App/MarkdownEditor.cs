@@ -34,6 +34,7 @@ public sealed class MarkdownEditor
     private string text = "";
     private bool styling;
     private bool editing;
+    private bool composing;
     private int activeFrom = -1, activeTo = -1;
     private DateTime lastTyping;
 
@@ -42,6 +43,7 @@ public sealed class MarkdownEditor
 
     public FrameworkElement Element => root;
     public bool IsFocused => editing && box.FocusState != FocusState.Unfocused;
+    public bool IsComposing => composing;
 
     public string Placeholder
     {
@@ -65,10 +67,16 @@ public sealed class MarkdownEditor
         root.Children.Add(preview);
         root.Children.Add(box);
         box.Document.UndoLimit = 0;
+        box.TextCompositionStarted += (_, _) => composing = true;
+        box.TextCompositionEnded += (_, _) =>
+        {
+            composing = false;
+            OnTextChanged();
+        };
         box.TextChanged += (_, _) => OnTextChanged();
         box.SelectionChanged += (_, _) =>
         {
-            if (!styling) RestyleIfCaretMoved();
+            if (!styling && !composing) RestyleIfCaretMoved();
         };
         box.GotFocus += (_, _) =>
         {
@@ -78,6 +86,7 @@ public sealed class MarkdownEditor
         box.LostFocus += (_, _) =>
         {
             if (box.FocusState != FocusState.Unfocused) return;
+            composing = false;
             editing = false;
             ShowMode();
             FocusLost?.Invoke();
@@ -101,6 +110,7 @@ public sealed class MarkdownEditor
         {
             var normalized = value ?? "";
             if (normalized == text && (editing || preview.Child is not null)) return;
+            composing = false;
             text = normalized;
             undo.Clear();
             redo.Clear();
@@ -171,7 +181,7 @@ public sealed class MarkdownEditor
 
     private void OnTextChanged()
     {
-        if (styling) return;
+        if (styling || composing) return;
         var current = BoxText();
         if (current == text) return;
         var now = DateTime.UtcNow;
@@ -230,6 +240,7 @@ public sealed class MarkdownEditor
 
     private void OnKeyDown(object sender, KeyRoutedEventArgs e)
     {
+        if (composing) return;
         var ctrl = IsDown(VirtualKey.Control);
         var shift = IsDown(VirtualKey.Shift);
         if (!ctrl || IsDown(VirtualKey.Menu)) return;
@@ -295,7 +306,7 @@ public sealed class MarkdownEditor
 
     private void Restyle(bool force)
     {
-        if (!force) return;
+        if (!force || composing) return;
         var document = box.Document;
         styling = true;
         try

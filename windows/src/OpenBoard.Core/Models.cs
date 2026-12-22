@@ -93,6 +93,7 @@ public sealed record Cycle
 
 public sealed record Module
 {
+    public bool Archived { get; set; }
     public string Id { get; set; } = "";
     public string ProjectId { get; set; } = "";
     public string Name { get; set; } = "";
@@ -118,6 +119,8 @@ public sealed record Lane
     public long SortOrder { get; set; }
 }
 
+public sealed record CommitDetails(string Id, string Repository, string Text, string? GithubUrl);
+
 public sealed record TaskItem
 {
     public string Id { get; set; } = "";
@@ -132,6 +135,8 @@ public sealed record TaskItem
     public long SortOrder { get; set; }
     public long CreatedAt { get; set; }
     public long? CompletedAt { get; set; }
+    public string? CommitId { get; set; }
+    public string? CommitDate { get; set; }
     public List<string> LabelIds { get; set; } = new();
     public TaskKind Kind { get; set; }
     public string? CycleId { get; set; }
@@ -150,6 +155,12 @@ public sealed record TaskItem
 
 public sealed record TaskChange
 {
+    public long Seq { get; set; }
+
+    /// Whether the core can set this entry's value back: links, claims, and creation have nothing to restore.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool CanRestore => Seq > 0 && Field is not ("created" or "agent" or "links" or "commit date");
+
     public string TaskId { get; set; } = "";
     public long At { get; set; }
     public string Field { get; set; } = "";
