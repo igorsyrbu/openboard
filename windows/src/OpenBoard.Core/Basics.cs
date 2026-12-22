@@ -15,6 +15,9 @@ public static class Day
 
     public static string DaysFromToday(int offset) => String(Now().AddDays(offset));
 
+    public static string EndOfWeek(DateTime date, DayOfWeek firstDay) =>
+        String(date.AddDays(((int)firstDay - (int)date.DayOfWeek + 6) % 7));
+
     public static string Label(string day)
     {
         if (day == Today) return L10n.Get("Day_Today");
