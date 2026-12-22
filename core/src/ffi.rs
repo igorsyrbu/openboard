@@ -324,6 +324,7 @@ fn dispatch(store: &ProjectStore, method: &str, args: &Value) -> Result<Result<V
         "modules" => to_json(store.modules(a.get("project_id")?)),
         "create_module" => to_json(store.create_module(a.get("project_id")?, a.get("name")?, a.get("description")?)),
         "update_module" => to_json(store.update_module(a.get::<Module>("module")?)),
+        "set_module_archived" => to_json(store.set_module_archived(a.get("id")?, a.get("archived")?)),
         "delete_module" => to_json(store.delete_module(a.get("id")?)),
 
         "pins" => to_json(store.pins(a.get("project_id")?)),

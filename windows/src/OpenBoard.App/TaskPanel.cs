@@ -75,7 +75,7 @@ public sealed class TaskPanel
             showsHistory = tabs.SelectedItem == historyTab;
             ShowTab();
         };
-        var expand = Ui.IconButton("", "Open in a larger window (Ctrl+O)", () =>
+        var expand = Ui.IconButton("", "Open full page (Ctrl+O)", () =>
         {
             if (Model.SelectedTask is { } task) Model.OpenInSheet(task);
         }, 12).Id("panel-expand");
@@ -89,10 +89,15 @@ public sealed class TaskPanel
 
         saveTitle = SaveButton(SaveText).Id("panel-save-title");
         saveNotes = SaveButton(SaveText).Id("panel-save-notes");
+        var isTitleComposing = Ui.TrackComposition(title, TextEdited);
         title.Id("panel-title");
-        title.TextChanged += (_, _) => TextEdited();
+        title.TextChanged += (_, _) =>
+        {
+            if (!isTitleComposing()) TextEdited();
+        };
         title.KeyDown += (_, e) =>
         {
+            if (isTitleComposing()) return;
             if (e.Key == VirtualKey.Enter)
             {
                 e.Handled = true;
@@ -141,6 +146,8 @@ public sealed class TaskPanel
             var day = due.Date is { } date ? Day.String(date.DateTime) : null;
             if (day != task.DueDate) Model.Save(task with { DueDate = day }, task);
         };
+        var today = Ui.Button("Today", () => due.Date = new DateTimeOffset(Day.Now().Date))
+            .Id("panel-today", "Set due date to today").Margin(4, 0, 0, 0);
         clearDue = Ui.IconButton("", "No due date", () => due.Date = null, 10).Id("panel-clear-due");
         var copy = Ui.IconButton("", "Copy ID", () =>
         {
@@ -158,7 +165,7 @@ public sealed class TaskPanel
             Property("Type", "", kind),
             Property("Priority", "", priority),
             Property("Labels", "", labels),
-            Property("Due date", "", Ui.Columns("*,auto", due, clearDue)),
+            Property("Due date", "", Ui.Columns("*,auto,auto", due, today, clearDue)),
             Property("Module", "", module),
             agentRow = Property("Agent", "\uE945", agent));
         var notesGroup = Ui.Column(6,
@@ -500,11 +507,37 @@ public sealed class TaskPanel
         }
         var column = Ui.Column(8);
         column.Padding = new Thickness(0, 10, 0, 16);
-        foreach (var change in changes.OrderByDescending(change => change.At))
+        foreach (var change in changes.OrderByDescending(change => change.At).ThenByDescending(change => change.Seq))
         {
             var heading = change.Field == "created" ? "Created" : char.ToUpperInvariant(change.Field[0]) + change.Field[1..];
             var actor = string.IsNullOrWhiteSpace(change.Actor) ? "" : $"{change.Actor} · ";
-            var body = Ui.Column(4, Ui.Columns("*,auto", Ui.Text(heading, 13, FontWeights.SemiBold), Ui.Caption($"{actor}{Day.Relative(change.At)}").Tip(Day.Timestamp(change.At))));
+            var headerRight = Ui.Row(4);
+            headerRight.VerticalAlignment = VerticalAlignment.Center;
+            Button? revert = null;
+            if (change.CanRestore)
+            {
+                var entry = change;
+                var tip = entry.Field == "deleted" ? "Bring this work item back" : "Revert the change";
+                var alwaysVisible = entry.Field == "deleted";
+                revert = Ui.IconButton("\uE7A7", tip, () => Model.RestoreChange(entry), 11)
+                    .Id($"history-revert-{entry.Seq}", tip);
+                revert.Width = 22;
+                revert.Height = 18;
+                revert.MinWidth = 0;
+                revert.MinHeight = 0;
+                revert.Padding = new Thickness(0);
+                revert.CornerRadius = new CornerRadius(9);
+                revert.Opacity = alwaysVisible ? 1 : 0;
+                revert.IsHitTestVisible = alwaysVisible;
+                headerRight.Children.Add(revert);
+            }
+            headerRight.Children.Add(Ui.Caption($"{actor}{Day.Relative(change.At)}")
+                .Tip(Day.Timestamp(change.At))
+                .Align(vertical: VerticalAlignment.Center));
+
+            var body = Ui.Column(4, Ui.Columns("*,auto",
+                Ui.Text(heading, 13, FontWeights.SemiBold).Align(vertical: VerticalAlignment.Center),
+                headerRight));
             if (change.Field == "created")
             {
                 body.Children.Add(Ui.Caption($"In {change.NewValue}"));
@@ -514,7 +547,22 @@ public sealed class TaskPanel
                 body.Children.Add(Value(change.OldValue, change.Field, isOld: true));
                 body.Children.Add(Ui.Row(6, Ui.Icon("", 11, Ui.TextTertiary), Value(change.NewValue, change.Field, isOld: false)));
             }
-            column.Children.Add(Group(Ui.Columns("auto,*", Ui.Icon(Names.HistoryGlyph(change.Field), 14, Ui.TextSecondary).Margin(0, 2, 10, 0).Align(vertical: VerticalAlignment.Top), body)));
+            var card = Group(Ui.Columns("auto,*", Ui.Icon(Names.HistoryGlyph(change.Field), 14, Ui.TextSecondary).Margin(0, 2, 10, 0).Align(vertical: VerticalAlignment.Top), body));
+            if (revert is not null && change.Field != "deleted")
+            {
+                var hovering = false;
+                void SyncRevert()
+                {
+                    var show = hovering || revert.FocusState != FocusState.Unfocused;
+                    revert.Opacity = show ? 1 : 0;
+                    revert.IsHitTestVisible = show;
+                }
+                card.PointerEntered += (_, _) => { hovering = true; SyncRevert(); };
+                card.PointerExited += (_, _) => { hovering = false; SyncRevert(); };
+                revert.GotFocus += (_, _) => SyncRevert();
+                revert.LostFocus += (_, _) => SyncRevert();
+            }
+            column.Children.Add(card);
         }
         historyScroll.Content = column;
     }

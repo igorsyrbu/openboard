@@ -13,7 +13,11 @@ namespace OpenBoard.App;
 public sealed class SidebarView
 {
     private readonly MainWindow shell;
+    private readonly Grid host = new() { Background = Ui.Transparent };
     private readonly Grid root = new();
+    private static readonly Windows.UI.ViewManagement.AccessibilitySettings Accessibility = new();
+    private ThemeBackdrop? peekBackdrop;
+    private bool floating;
     private readonly Grid pages = new();
     private readonly Grid spaceBar = new() { Height = 52 };
     private readonly StackPanel homeArea = new() { Margin = new Thickness(8, 4, 8, 4) };
@@ -26,7 +30,7 @@ public sealed class SidebarView
     private string? lastSidebarKey;
 
     public SidebarPager Pager { get; }
-    public FrameworkElement Element => root;
+    public FrameworkElement Element => host;
     internal Brush PrimaryInk => primaryInk;
     internal Brush SecondaryInk => secondaryInk;
     private AppModel Model => shell.Model;
@@ -54,13 +58,70 @@ public sealed class SidebarView
         root.Children.Add(pages);
         Grid.SetRow(spaceBar, 2);
         root.Children.Add(spaceBar);
+        host.Children.Add(root);
         root.Id("sidebar");
     }
 
     public void ShowAdjacent(int step) => Pager.ShowAdjacent(step);
 
+    internal const double PeekGap = 8;
+
+    internal void SetFloating(bool show, double pageInset)
+    {
+        // The board starts inside the window frame on the left and ends above it.
+        if (show && (!floating || root.Margin.Bottom != PeekGap + pageInset))
+            root.Margin = new Thickness(pageInset + PeekGap, PeekGap, PeekGap, pageInset + PeekGap);
+        if (floating == show) return;
+        floating = show;
+        if (show)
+        {
+            root.CornerRadius = new CornerRadius(14);
+            root.BorderThickness = new Thickness(1);
+            root.Shadow = Accessibility.HighContrast ? null : new ThemeShadow();
+            root.Translation = new System.Numerics.Vector3(0, 0, 24);
+            UpdatePeekTheme();
+        }
+        else
+        {
+            if (peekBackdrop is not null) peekBackdrop.Element.Opacity = 0;
+            root.Margin = new Thickness(0);
+            root.CornerRadius = new CornerRadius(0);
+            root.BorderThickness = new Thickness(0);
+            root.Background = null;
+            root.Shadow = null;
+            root.Translation = System.Numerics.Vector3.Zero;
+        }
+    }
+
+    private void UpdatePeekTheme()
+    {
+        if (!floating) return;
+        if (Accessibility.HighContrast)
+        {
+            var colors = new Windows.UI.ViewManagement.UISettings();
+            root.Background = Ui.Solid(colors.GetColorValue(Windows.UI.ViewManagement.UIColorType.Background));
+            root.BorderBrush = Ui.Solid(colors.GetColorValue(Windows.UI.ViewManagement.UIColorType.Foreground));
+            if (peekBackdrop is not null) root.Children.Remove(peekBackdrop.Element);
+            peekBackdrop = null;
+            return;
+        }
+        if (peekBackdrop is null)
+        {
+            peekBackdrop = new ThemeBackdrop(shell);
+            Grid.SetRowSpan(peekBackdrop.Element, 3);
+            root.Children.Insert(0, peekBackdrop.Element);
+        }
+        var dark = shell.Backdrop.SidebarIsDark();
+        root.Background = Ui.HexBrush(dark ? "#202020" : "#F3F3F3");
+        root.BorderBrush = Ui.CardStroke;
+        peekBackdrop.Element.Opacity = 1;
+        peekBackdrop.Blend = shell.Backdrop.Blend;
+        peekBackdrop.Render();
+    }
+
     public void ApplyTheme()
     {
+        UpdatePeekTheme();
         var dark = shell.Backdrop.SidebarIsDark();
         root.RequestedTheme = dark ? ElementTheme.Dark : ElementTheme.Light;
         primaryInk.Color = dark ? Ui.Argb(0xFF, 0xFF, 0xFF, 0xFF) : Ui.Argb(0xE4, 0, 0, 0);
@@ -141,7 +202,7 @@ public sealed class SidebarView
                 var kind = item.Task?.Kind.ToString() ?? "";
                 parts.Append("P").Append(item.Pin.Id).Append(':').Append(title).Append(':').Append(kind).Append(selected ? '*' : '.');
             }
-            foreach (var m in Model.ModulesFor(currentId)) parts.Append("M").Append(m.Id).Append(':').Append(m.Name).Append(';');
+            foreach (var m in Model.ModulesFor(currentId)) parts.Append("M").Append(m.Archived).Append(m.Id).Append(':').Append(m.Name).Append(';');
             foreach (var l in Model.LabelsFor(currentId)) parts.Append("L").Append(l.Id).Append(':').Append(l.Name).Append(':').Append(l.Color).Append(';');
         }
         return parts.ToString();
@@ -226,7 +287,7 @@ public sealed class SidebarView
         }
         if (shell.Settings.Bool(SettingKey.SidebarShowsPlanning))
         {
-            var modules = Model.ModulesFor(project.Id);
+            var modules = Model.ModulesFor(project.Id).Where(module => !module.Archived).ToList();
             if (modules.Count > 0)
             {
                 column.Children.Add(Section("modules", "Modules", modules.Select(module =>
@@ -278,6 +339,7 @@ public sealed class SidebarView
         if (Model.RenamingProjectId == project.Id)
         {
             var box = new TextBox { Text = project.Name, FontSize = 16, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center }.Id("sidebar-rename-project");
+            var isComposing = Ui.TrackComposition(box);
             var done = false;
             void Commit()
             {
@@ -289,6 +351,7 @@ public sealed class SidebarView
             }
             box.KeyDown += (_, e) =>
             {
+                if (isComposing()) return;
                 if (e.Key == VirtualKey.Enter) { Commit(); e.Handled = true; }
                 if (e.Key == VirtualKey.Escape) { done = true; Model.RenamingProjectId = null; e.Handled = true; }
             };

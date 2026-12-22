@@ -63,7 +63,7 @@ public sealed record PinnedItem(Pin Pin, TaskItem? Task, Module? Module);
 public enum Presentation
 {
     Search, NewTask, ThemeEditor, IconEditor, ManageProjects, Archive, ProjectSettings,
-    ProjectDeletion, LaneRename, LaneDeletion, TaskDeletion, AddLink, ModuleEditor, NewModule, ProjectList,
+    ProjectDeletion, LaneRename, LaneDeletion, ModuleDeletion, TaskDeletion, AddLink, ModuleEditor, NewModule, ProjectList,
 }
 
 public interface IPager
@@ -115,12 +115,29 @@ public sealed class AppModel : INotifyPropertyChanged
     private HashSet<string> blockedTaskIds = new();
     private string? lastSpaceId;
     private long seenDataVersion;
+    private bool isShowingWelcome;
+    private bool creatingProjectFromWelcome;
+    private string? firstBoardId;
+    private bool firstTaskAdded;
+    public bool IsFirstBoard => firstBoardId is not null && firstBoardId == Destination.ProjectId;
+    public bool ShowFirstTaskAction => IsFirstBoard && !firstTaskAdded && Tasks.Count == 0 && !HasActiveFilters;
+    private readonly long defaultProjectGrain;
 
-    public AppModel(ProjectStore store, string storePath, AppSettings settings)
+    public bool IsShowingWelcome
+    {
+        get => isShowingWelcome;
+        private set => Set(ref isShowingWelcome, value);
+    }
+
+    public bool IsCreatingProjectFromWelcome => creatingProjectFromWelcome;
+
+    public AppModel(ProjectStore store, string storePath, AppSettings settings,
+        Onboarding.LaunchProfile? launchProfile = null, bool supportsDefaultGrain = true)
     {
         Store = store;
         StorePath = storePath;
         Settings = settings;
+        defaultProjectGrain = Onboarding.DefaultThemeGrain(supportsDefaultGrain);
         Projects = Attempt(() => store.Projects(false)) ?? new List<Project>();
         IndexProjects();
         var last = settings.String(SettingKey.LastProjectId);
@@ -134,6 +151,12 @@ public sealed class AppModel : INotifyPropertyChanged
         BindBoardProject();
         ReloadTasks();
         seenDataVersion = Attempt(() => store.DataVersion());
+        if (launchProfile is { } profile && !profile.StoreExistedBeforeOpen && !profile.SettingsExistedBeforeLoad &&
+            !profile.IsSeededTest && Projects.Count == 0)
+        {
+            var allProjects = Attempt(() => store.Projects(true)) ?? new List<Project>();
+            isShowingWelcome = Onboarding.ShouldShowWelcome(profile, settings, allProjects);
+        }
     }
 
     private void IndexProjects() =>
@@ -321,6 +344,14 @@ public sealed class AppModel : INotifyPropertyChanged
         catch (CoreException) { return new List<TaskChange>(); }
     }
 
+    /// Sets back what a History entry set, as a new edit every device takes.
+    public void RestoreChange(TaskChange change)
+    {
+        if (!change.CanRestore) return;
+        Attempt(() => Store.RestoreChange($"t{change.Seq}"));
+        Reload();
+    }
+
     public bool IsBlocked(string taskId) => blockedTaskIds.Contains(taskId);
 
     public void RunAllConnectors()
@@ -408,7 +439,7 @@ public sealed class AppModel : INotifyPropertyChanged
         foreach (var pin in pins)
         {
             if (pin.Kind == PinKind.Task && tasks.FirstOrDefault(task => task.Id == pin.ItemId) is { } task) items.Add(new PinnedItem(pin, task, null));
-            if (pin.Kind == PinKind.Module && modules.FirstOrDefault(module => module.Id == pin.ItemId) is { } module) items.Add(new PinnedItem(pin, null, module));
+            if (pin.Kind == PinKind.Module && modules.FirstOrDefault(module => !module.Archived && module.Id == pin.ItemId) is { } module) items.Add(new PinnedItem(pin, null, module));
         }
         return items;
     }
@@ -434,6 +465,12 @@ public sealed class AppModel : INotifyPropertyChanged
         IndexProjects();
         cachedLabelsByProject.Clear();
         cachedModulesByProject.Clear();
+        if (Projects.Count > 0 && IsShowingWelcome)
+        {
+            creatingProjectFromWelcome = false;
+            CompleteOnboarding();
+            IsShowingWelcome = false;
+        }
         Changed(nameof(Projects));
         ReloadPins();
         if (destination.ProjectId is { } id && !projectsById.ContainsKey(id))
@@ -476,6 +513,7 @@ public sealed class AppModel : INotifyPropertyChanged
         modulesById = Modules.ToDictionary(module => module.Id, StringComparer.Ordinal);
         LabelFilter = LabelFilter.Where(labelId => labelsById.ContainsKey(labelId)).ToHashSet();
         if (ModuleFilter is { } module && !modulesById.ContainsKey(module)) ModuleFilter = null;
+        if (IsFirstBoard && Tasks.Count > 0) firstTaskAdded = true;
         tasksByLane = Tasks.GroupBy(task => task.LaneId).ToDictionary(group => group.Key, group => group.ToList());
         blockedTaskIds = (Attempt(() => Store.BlockedTaskIds(destination.ProjectId)) ?? new List<string>()).ToHashSet();
         if (selectedTaskId is { } selected && Tasks.All(task => task.Id != selected)) SelectedTaskId = null;
@@ -716,6 +754,12 @@ public sealed class AppModel : INotifyPropertyChanged
         get => lanePendingDeletion;
         set { if (Set(ref lanePendingDeletion, value) && value is not null) Opened(Presentation.LaneDeletion); }
     }
+    private Module? modulePendingDeletion;
+    public Module? ModulePendingDeletion
+    {
+        get => modulePendingDeletion;
+        set { if (Set(ref modulePendingDeletion, value) && value is not null) Opened(Presentation.ModuleDeletion); }
+    }
 
     private TaskItem? taskPendingDeletion;
     public TaskItem? TaskPendingDeletion
@@ -759,6 +803,7 @@ public sealed class AppModel : INotifyPropertyChanged
         : ProjectPendingDeletion is not null ? Presentation.ProjectDeletion
         : LaneBeingRenamed is not null ? Presentation.LaneRename
         : LanePendingDeletion is not null ? Presentation.LaneDeletion
+        : ModulePendingDeletion is not null ? Presentation.ModuleDeletion
         : TaskPendingDeletion is not null ? Presentation.TaskDeletion
         : TaskAddingLink is not null ? Presentation.AddLink
         : ModuleBeingEdited is not null ? Presentation.ModuleEditor
@@ -784,6 +829,7 @@ public sealed class AppModel : INotifyPropertyChanged
             if (kept != Presentation.ProjectDeletion) ProjectPendingDeletion = null;
             if (kept != Presentation.LaneRename) LaneBeingRenamed = null;
             if (kept != Presentation.LaneDeletion) LanePendingDeletion = null;
+            if (kept != Presentation.ModuleDeletion) ModulePendingDeletion = null;
             if (kept != Presentation.TaskDeletion) TaskPendingDeletion = null;
             if (kept != Presentation.AddLink) TaskAddingLink = null;
             if (kept != Presentation.ModuleEditor) ModuleBeingEdited = null;
@@ -809,6 +855,7 @@ public sealed class AppModel : INotifyPropertyChanged
         ProjectPendingDeletion = null;
         LaneBeingRenamed = null;
         LanePendingDeletion = null;
+        ModulePendingDeletion = null;
         TaskPendingDeletion = null;
         TaskAddingLink = null;
         ModuleBeingEdited = null;
@@ -845,8 +892,34 @@ public sealed class AppModel : INotifyPropertyChanged
     }
 
 
+    private void CompleteOnboarding()
+    {
+        if (Settings.Double(SettingKey.OnboardingVersion) < Onboarding.CurrentVersion)
+            Settings.Set(SettingKey.OnboardingVersion, Onboarding.CurrentVersion);
+    }
+
+    public void StartProjectFromWelcome()
+    {
+        creatingProjectFromWelcome = true;
+        IsShowingWelcome = false;
+        BeginNewProject();
+    }
+
+    public void SkipWelcome()
+    {
+        creatingProjectFromWelcome = false;
+        CompleteOnboarding();
+        IsShowingWelcome = false;
+        Destination = Destination.Home;
+    }
+
     public void BeginNewProject()
     {
+        if (IsShowingWelcome)
+        {
+            creatingProjectFromWelcome = true;
+            IsShowingWelcome = false;
+        }
         IsSidebarVisible = true;
         if (ProjectDraft is not null)
         {
@@ -864,7 +937,7 @@ public sealed class AppModel : INotifyPropertyChanged
         ProjectDraft = new Project
         {
             Id = DraftId, Icon = "folder", Color = Palette.Tokens[Projects.Count % Palette.Tokens.Length],
-            ThemeMode = ThemeMode.Auto, ThemeIntensity = 50,
+            ThemeMode = ThemeMode.Auto, ThemeIntensity = 50, ThemeGrain = defaultProjectGrain,
         };
         DraftKeyEdited = false;
     }
@@ -894,9 +967,21 @@ public sealed class AppModel : INotifyPropertyChanged
         get
         {
             if (ProjectDraft is not { } draft) return "";
-            if (DraftKeyEdited) return draft.Key.ToUpperInvariant();
+            if (DraftKeyEdited) return draft.Key.Trim().ToUpperInvariant();
             try { return Store.SuggestProjectKey(draft.Name); }
             catch (CoreException) { return ""; }
+        }
+    }
+
+    public string? DraftKeyError
+    {
+        get
+        {
+            if (!DraftKeyEdited || ProjectDraft is not { } draft) return null;
+            var key = draft.Key.Trim();
+            if (key.Length == 0 || !char.IsAsciiLetter(key[0])) return "Start the key with a letter.";
+            if (key.Length > 5 || !key.All(char.IsAsciiLetterOrDigit)) return "Use up to 5 letters or digits.";
+            return null;
         }
     }
 
@@ -910,13 +995,21 @@ public sealed class AppModel : INotifyPropertyChanged
             ThemeIntensity = draft.ThemeIntensity, ThemeGrain = draft.ThemeGrain,
         };
         if (Attempt(() => Store.CreateProjectFrom(draftProject)) is not { } project) return false;
+        var fromWelcome = creatingProjectFromWelcome || IsShowingWelcome;
+        creatingProjectFromWelcome = false;
+        if (fromWelcome)
+        {
+            firstBoardId = project.Id;
+            CompleteOnboarding();
+            IsShowingWelcome = false;
+        }
         ThemeEditorProjectId = null;
         Pager.FinishPending(this);
         Pager.Hold(null);
         ProjectDraft = null;
         Reload();
         Destination = Destination.Project(project.Id);
-        ProjectTab = ProjectTab.Overview;
+        ProjectTab = fromWelcome ? ProjectTab.WorkItems : ProjectTab.Overview;
         return true;
     }
 
@@ -924,6 +1017,15 @@ public sealed class AppModel : INotifyPropertyChanged
     {
         if (ProjectDraft is null) return;
         ThemeEditorProjectId = null;
+        if (creatingProjectFromWelcome)
+        {
+            creatingProjectFromWelcome = false;
+            Pager.FinishPending(this);
+            Pager.Hold(null);
+            ProjectDraft = null;
+            IsShowingWelcome = true;
+            return;
+        }
         if (SpaceId is { } back) Pager.Show(back, this);
         else ProjectDraft = null;
     }
@@ -1098,6 +1200,14 @@ public sealed class AppModel : INotifyPropertyChanged
         return saved;
     }
 
+    public void SetModuleArchived(Module module, bool archived)
+    {
+        if (Attempt(() => Store.SetModuleArchived(module.Id, archived)) is null) return;
+        if (archived && ModuleFilter == module.Id) ModuleFilter = null;
+        ReloadTasks();
+        ReloadPins();
+    }
+
     public void DeleteModule(Module module)
     {
         Attempt(() => Store.DeleteModule(module.Id));
@@ -1241,6 +1351,18 @@ public sealed class AppModel : INotifyPropertyChanged
         return true;
     }
 
+    // The store indexes the whole lane after removing the moving task. A swimlane
+    // slot counts only visible cards in one row, so anchor it to a neighboring card.
+    public static int SwimlaneIndex(List<string> lane, List<string> cell, string moving, int slot)
+    {
+        var original = lane.IndexOf(moving);
+        if (original >= 0 && (cell.Count == 0 || cell.IndexOf(moving) == slot)) return original;
+        var others = lane.Where(id => id != moving).ToList();
+        var visible = cell.Where(id => id != moving).ToList();
+        if (visible.Count == 0) return original >= 0 ? original : others.Count;
+        return slot >= visible.Count ? others.IndexOf(visible[^1]) + 1 : others.IndexOf(visible[slot]);
+    }
+
     public void MoveTask(string taskId, Lane lane, int index)
     {
         var targetIndex = Math.Max(index, 0);
@@ -1345,8 +1467,17 @@ public sealed class AppModel : INotifyPropertyChanged
 
     public ImportSummary? ImportJson(string json, ImportMode mode)
     {
+        var wasWelcome = IsShowingWelcome || creatingProjectFromWelcome;
         var summary = Attempt(() => Store.ImportJson(json, mode));
         Reload();
+        if (summary is not null && wasWelcome && Projects.Count > 0)
+        {
+            creatingProjectFromWelcome = false;
+            CompleteOnboarding();
+            IsShowingWelcome = false;
+            Destination = Destination.Project(Projects[0].Id);
+            ProjectTab = ProjectTab.WorkItems;
+        }
         return summary;
     }
 }

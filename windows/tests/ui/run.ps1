@@ -89,6 +89,90 @@ function Step([string] $name, [scriptblock] $body) {
 foreach ($theme in @('light', 'dark')) {
     $script:theme = $theme
     $script:shot = 0
+
+    $welcomeFolder = Join-Path $env:TEMP "openboard-ui-welcome-$theme-$([Guid]::NewGuid().ToString('N'))"
+    New-Item -ItemType Directory -Force -Path $welcomeFolder | Out-Null
+    $script:store = Join-Path $welcomeFolder 'OpenBoard.sqlite'
+    $env:APP_STORE = $script:store
+    $env:APP_SEED = '0'
+    $env:APP_SET = "appearance=$theme"
+    $env:APP_PICK_FILE = $null
+    $welcomeProcess = Start-Process -FilePath $exe -PassThru
+    $script:appId = "$($welcomeProcess.Id)"
+    $script:window = $null
+    try {
+        Step 'first-run welcome and create flow' {
+            Wait 'welcome-view' 30000
+            Wait 'welcome-create'
+            Wait 'welcome-import'
+            Wait 'welcome-skip'
+            Start-Sleep -Milliseconds 1300
+            Shot 'welcome'
+            Invoke-Ui 'welcome-create'
+            Wait 'new-project-name'
+            Set-UiValue 'new-project-name' 'Discard this draft'
+            Set-UiValue 'new-project-key' 'OLD'
+            Invoke-Ui 'new-project-cancel'
+            Wait 'welcome-view'
+            if (@(Agent projects).Count -ne 0) { throw 'cancel wrote a project' }
+            Invoke-Ui 'welcome-create'
+            Wait 'new-project-name'
+            Wait 'home-creating-project'
+            if ((Ui get-value 'new-project-name') -match 'Discard this draft' -or (Ui get-value 'new-project-key') -match 'OLD') {
+                throw 'Cancelled draft survived reopening'
+            }
+            Set-UiValue 'new-project-name' 'First Space'
+            Set-UiValue 'new-project-key' '1'
+            if ((Ui get-property 'new-project-create' --property IsEnabled) -notmatch 'false') { throw 'Invalid key enabled Create' }
+            Set-UiValue 'new-project-key' 'FS'
+            Wait 'preview-task-id'
+            Shot 'first-project-preview'
+            Invoke-Ui 'new-project-create'
+            Wait 'board'
+            Wait 'board-first-task'
+            Invoke-Ui 'board-first-task'
+            Wait 'new-task-field-To Do'
+            Set-UiValue 'new-task-field-To Do' 'Plan the launch'
+            Keys 'enter'
+            Gone 'board-first-task'
+            if (-not (@(Agent tasks FS) | Where-Object { $_.title -eq 'Plan the launch' })) { throw 'First task was not saved' }
+            if (-not (@(Agent projects) | Where-Object { $_.name -eq 'First Space' })) { throw 'First Space is not in the store' }
+        }
+    } finally {
+        Stop-Process -Id $welcomeProcess.Id -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Seconds 1
+    }
+
+    if ($theme -eq 'dark') {
+        $skipFolder = Join-Path $env:TEMP "openboard-ui-skip-$([Guid]::NewGuid().ToString('N'))"
+        New-Item -ItemType Directory -Force -Path $skipFolder | Out-Null
+        $script:store = Join-Path $skipFolder 'OpenBoard.sqlite'
+        $env:APP_STORE = $script:store
+        $env:APP_SEED = '0'
+        $env:APP_SET = "appearance=$theme"
+        $skipFirst = Start-Process -FilePath $exe -PassThru
+        $script:appId = "$($skipFirst.Id)"
+        try {
+            Step 'first-run welcome skip persists across relaunch' {
+                Wait 'welcome-skip' 30000
+                Invoke-Ui 'welcome-skip'
+                Wait 'home-new-project'
+                Stop-Process -Id $skipFirst.Id -Force -ErrorAction SilentlyContinue
+                Start-Sleep -Seconds 1
+                $skipSecond = Start-Process -FilePath $exe -PassThru
+                $script:appId = "$($skipSecond.Id)"
+                try {
+                    Wait 'home-new-project' 30000
+                } finally {
+                    Stop-Process -Id $skipSecond.Id -Force -ErrorAction SilentlyContinue
+                    Start-Sleep -Seconds 1
+                }
+            }
+        } finally {
+            Stop-Process -Id $skipFirst.Id -Force -ErrorAction SilentlyContinue
+        }
+    }
+
     $folder = Join-Path $env:TEMP "openboard-ui-$theme-$([Guid]::NewGuid().ToString('N'))"
     New-Item -ItemType Directory -Force -Path $folder | Out-Null
     $script:store = Join-Path $folder 'OpenBoard.sqlite'
@@ -125,6 +209,19 @@ foreach ($theme in @('light', 'dark')) {
         Shot 'overview'
     }
 
+    Step 'sidebar toggle and shortcut' {
+        Invoke-Ui 'titlebar-sidebar-toggle'
+        Gone 'spacebar-project-WEB'
+        if ((Ui get-property 'titlebar-sidebar-toggle' --property Name) -notmatch 'Show sidebar') {
+            throw 'The collapsed sidebar should offer Show sidebar'
+        }
+        Keys 'ctrl+s'
+        Wait 'spacebar-project-WEB'
+        if ((Ui get-property 'titlebar-sidebar-toggle' --property Name) -notmatch 'Hide sidebar') {
+            throw 'The pinned sidebar should offer Hide sidebar'
+        }
+    }
+
     Step 'kanban board' {
         Keys 'ctrl+2'
         Wait 'board'
@@ -142,6 +239,30 @@ foreach ($theme in @('light', 'dark')) {
         Wait 'panel-history'
         Shot 'task-history'
         Invoke-Ui 'panel-tab-details'
+    }
+
+    Step 'edit an existing work item on a full page' {
+        Invoke-Ui 'card-WEB-7'
+        Wait 'panel-expand'
+        $original = (Agent show WEB-7).title
+        Invoke-Ui 'panel-expand'
+        Wait 'task-page'
+        Gone 'task-panel'
+        if ((Ui get-focused) -notmatch 'sheet-title|sheettitle') { throw 'Expected title focus on open' }
+        Set-UiValue 'sheet-title' 'Discard this edit'
+        Keys 'esc'
+        Gone 'task-page'
+        Wait 'panel-expand'
+        if ((Agent show WEB-7).title -ne $original) { throw 'Escape saved the draft' }
+        Keys 'ctrl+o'
+        Wait 'task-page'
+        Set-UiValue 'sheet-title' 'Saved from the full page'
+        Shot 'edit-task-page'
+        Keys 'ctrl+enter'
+        Gone 'task-page'
+        if ((Agent show WEB-7).title -ne 'Saved from the full page') { throw 'Ctrl+Enter did not save' }
+        Invoke-Ui 'panel-close'
+        Gone 'task-panel'
     }
 
     Step 'edit the title in the panel' {

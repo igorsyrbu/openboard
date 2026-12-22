@@ -82,6 +82,7 @@ public sealed class ProjectStore : IDisposable
         Call<TaskItem>("set_agent_session", new { id, session = session == AgentSession.None ? "" : session.ToString().ToLowerInvariant(), agent, claim });
     public List<TaskItem> ArchivedTasks(string projectId) => Call<List<TaskItem>>("archived_tasks", new { project_id = projectId });
     public List<TaskChange> TaskHistory(string taskId) => Call<List<TaskChange>>("task_history", new { task_id = taskId });
+    public void RestoreChange(string change) => Run("restore_change", new { change });
 
     public JsonElement Hub(string operation, object? args = null) => Call<JsonElement>("hub_" + operation, args);
 
@@ -111,6 +112,7 @@ public sealed class ProjectStore : IDisposable
     public List<Module> Modules(string projectId) => Call<List<Module>>("modules", new { project_id = projectId });
     public Module CreateModule(string projectId, string name, string description) => Call<Module>("create_module", new { project_id = projectId, name, description });
     public Module UpdateModule(Module module) => Call<Module>("update_module", new { module });
+    public Module SetModuleArchived(string id, bool archived) => Call<Module>("set_module_archived", new { id, archived });
     public void DeleteModule(string id) => Run("delete_module", new { id });
 
 

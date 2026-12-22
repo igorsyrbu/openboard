@@ -13,7 +13,11 @@ public sealed class Presenter
     private ContentDialog? current;
     private string? shownKey;
     private bool isPlainDialogOpen;
-    public bool IsOpen => current is not null || isPlainDialogOpen;
+    private UserControl? taskPage;
+    private readonly FrameAnimation pageMotion = new();
+    private Control? returnFocus;
+    private bool closingPage;
+    public bool IsOpen => taskPage is not null || current is not null || isPlainDialogOpen;
     private readonly InfoBar errorBar = new() { Severity = InfoBarSeverity.Error, IsClosable = true, MaxWidth = 560 };
 
     public Presenter(MainWindow shell)
@@ -45,6 +49,7 @@ public sealed class Presenter
         Presentation.ProjectDeletion => $"delete-project:{Model.ProjectPendingDeletion?.Id}",
         Presentation.LaneRename => $"rename-lane:{Model.LaneBeingRenamed?.Id}",
         Presentation.LaneDeletion => $"delete-lane:{Model.LanePendingDeletion?.Id}",
+        Presentation.ModuleDeletion => $"delete-module:{Model.ModulePendingDeletion?.Id}",
         Presentation.TaskDeletion => $"delete-task:{Model.TaskPendingDeletion?.Id}",
         Presentation.AddLink => $"add-link:{Model.TaskAddingLink?.Id}",
         Presentation.ModuleEditor => $"module:{Model.ModuleBeingEdited?.Id}",
@@ -62,10 +67,53 @@ public sealed class Presenter
             current.Hide();
             return;
         }
+        if (taskPage is not null)
+        {
+            CloseTaskPage();
+            return;
+        }
         if (wanted is null) return;
+        if (Model.OpenPresentation == Presentation.NewTask && Model.TaskDraft is { EditingTaskId: not null } draft)
+        {
+            shownKey = wanted;
+            returnFocus = FocusManager.GetFocusedElement(shell.Root.XamlRoot) as Control;
+            var page = new UserControl { Content = TaskSheet.EditPage(shell, draft, CloseTaskPage) };
+            taskPage = page;
+            Grid.SetRow(page, 1);
+            shell.SetTaskPageVisible(true);
+            shell.Root.Children.Add(page);
+            pageMotion.Start(180, progress => AnimatePage(page, progress));
+            return;
+        }
         var dialog = Build();
         if (dialog is null) return;
         Show(dialog, wanted);
+    }
+
+    private static void AnimatePage(FrameworkElement page, double progress)
+    {
+        page.Opacity = progress;
+        page.Translation = new System.Numerics.Vector3(0, (float)(16 * (1 - progress)), 0);
+    }
+
+    private void CloseTaskPage()
+    {
+        if (taskPage is not { } page || closingPage) return;
+        closingPage = true;
+        page.IsEnabled = false;
+        var opacity = page.Opacity;
+        pageMotion.Start(130, progress => AnimatePage(page, opacity * (1 - progress)), () =>
+        {
+            shell.Root.Children.Remove(page);
+            shell.SetTaskPageVisible(false);
+            if (shownKey == WantedKey()) Model.TaskDraft = null;
+            taskPage = null;
+            shownKey = null;
+            closingPage = false;
+            if (returnFocus is { IsLoaded: true } control) control.Focus(FocusState.Programmatic);
+            returnFocus = null;
+            shell.Invalidate();
+        });
     }
 
     private ContentDialog? Build() => Model.OpenPresentation switch
@@ -77,6 +125,7 @@ public sealed class Presenter
         Presentation.ProjectDeletion when Model.ProjectPendingDeletion is { } project => Dialogs.DeleteProject(shell, project),
         Presentation.LaneRename when Model.LaneBeingRenamed is { } lane => Dialogs.RenameLane(shell, lane),
         Presentation.LaneDeletion when Model.LanePendingDeletion is { } lane => Dialogs.DeleteLane(shell, lane),
+        Presentation.ModuleDeletion when Model.ModulePendingDeletion is { } module => Dialogs.DeleteModule(shell, module),
         Presentation.TaskDeletion when Model.TaskPendingDeletion is { } task => Dialogs.DeleteTask(shell, task),
         Presentation.AddLink when Model.TaskAddingLink is { } task => Dialogs.AddLink(shell, task),
         Presentation.ModuleEditor when Model.ModuleBeingEdited is { } module => Dialogs.ModuleEditor(shell, module, isNew: false),
@@ -120,6 +169,7 @@ public sealed class Presenter
             case "delete-project": Model.ProjectPendingDeletion = null; break;
             case "rename-lane": Model.LaneBeingRenamed = null; break;
             case "delete-lane": Model.LanePendingDeletion = null; break;
+            case "delete-module": Model.ModulePendingDeletion = null; break;
             case "delete-task": Model.TaskPendingDeletion = null; break;
             case "add-link": Model.TaskAddingLink = null; break;
             case "module": Model.ModuleBeingEdited = null; break;

@@ -262,6 +262,7 @@ public static class Commands
                 var accelerator = new KeyboardAccelerator { Key = key, Modifiers = modifiers };
                 accelerator.Invoked += (_, e) =>
                 {
+                    if (shell.IsEditingTask) return;
                     var current = All(shell).FirstOrDefault(item => item.Id == id);
                     if (current is null || !current.IsEnabled()) return;
                     e.Handled = true;
