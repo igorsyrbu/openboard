@@ -176,8 +176,8 @@ public static class Parts
             Ui.Item("Archived Work Items…", () => model.ArchiveProjectId = project.Id, "", "project-menu-archived"),
             Ui.Item("Manage Projects…", () => model.IsManagingProjects = true, "", "project-menu-manage"),
             Ui.Separator(),
-            Ui.Item("Archive", () => model.ArchiveProject(project), "", "project-menu-archive"),
-            Ui.Item("Delete…", () => model.ProjectPendingDeletion = project, "", "project-menu-delete"));
+            Ui.Item("Archive Project", () => model.ArchiveProject(project), "", "project-menu-archive"),
+            Ui.Item("Delete Project…", () => model.ProjectPendingDeletion = project, "", "project-menu-delete"));
     }
 
     public static MenuFlyout TaskMenu(MainWindow shell, TaskItem task) =>
@@ -243,6 +243,23 @@ public static class Parts
             }, pinned ? "" : ""),
             Ui.Separator(),
             Ui.Item("Delete…", () => model.ModulePendingDeletion = module, ""));
+    }
+
+    public static MenuFlyout LabelMenu(MainWindow shell, TaskLabel label) =>
+        Ui.LazyMenu(() => BuildLabelMenu(shell, label));
+
+    private static MenuFlyout BuildLabelMenu(MainWindow shell, TaskLabel label)
+    {
+        var model = shell.Model;
+        return Ui.Menu(
+            Ui.Item("View on Board", () =>
+            {
+                model.Destination = Destination.Project(label.ProjectId);
+                model.ShowWorkItems(label: label);
+            }, "", "label-menu-view"),
+            Ui.Item("Edit Labels…", () => model.ProjectBeingEdited = model.ProjectWithId(label.ProjectId), "", "label-menu-edit"),
+            Ui.Separator(),
+            Ui.Item("Delete Label…", () => model.LabelPendingDeletion = label, "", "label-menu-delete"));
     }
 
     public static (int Done, int Total, double Fraction, string Percent) Progress(IEnumerable<TaskItem> tasks)

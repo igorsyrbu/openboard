@@ -205,6 +205,13 @@ public static class Dialogs
         return dialog;
     }
 
+    public static ContentDialog DeleteLabel(MainWindow shell, TaskLabel label)
+    {
+        var dialog = Confirmation($"Delete the “{label.Name}” label?", "It’s removed from every task that has it. The tasks stay. You can’t undo this.", "Delete Label", true);
+        dialog.PrimaryButtonClick += (_, _) => shell.Model.DeleteLabel(label);
+        return dialog;
+    }
+
     public static ContentDialog DeleteTask(MainWindow shell, TaskItem task)
     {
         var dialog = Confirmation($"Delete “{task.Title}”?", "You can’t undo this. Turn off this question in Settings › General.", "Delete Task", true);

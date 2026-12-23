@@ -302,6 +302,21 @@ foreach ($theme in @('light', 'dark')) {
         Shot 'labels'
     }
 
+    Step 'a label has its own right-click menu' {
+        Agent label-add WEB 'Throwaway' | Out-Null
+        Wait 'sidebar-label-Throwaway' 5000
+        Ui click 'sidebar-label-Throwaway' --right | Out-Null
+        Wait 'label-menu-delete'
+        Shot 'label-menu' -Screen
+        Invoke-Ui 'label-menu-delete'
+        Wait 'confirmation'
+        Shot 'label-delete' -Screen
+        Invoke-Ui 'Delete Label' --type Button
+        Gone 'sidebar-label-Throwaway'
+        $web = @(Agent projects) | Where-Object { $_.key -eq 'WEB' }
+        if (-not $web) { throw 'Deleting a label deleted its project' }
+    }
+
     Step 'search palette' {
         Keys 'ctrl+k'
         Wait 'search-palette'
