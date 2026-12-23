@@ -157,6 +157,38 @@ foreach ($theme in @('light', 'dark')) {
         Invoke-Ui 'panel-tab-details'
     }
 
+    Step 'edit an existing work item on a full page' {
+        Invoke-Ui 'card-WEB-7'
+        Wait 'panel-expand'
+        $original = (Agent show WEB-7).title
+        Invoke-Ui 'panel-expand'
+        Wait 'task-page'
+        Gone 'task-panel'
+        if ((Ui get-focused) -notmatch 'sheet-title|sheettitle') { throw 'Expected title focus on open' }
+        Set-UiValue 'sheet-title' 'Discard this edit'
+        Keys 'esc'
+        Wait 'unsaved-changes'
+        Shot 'edit-task-unsaved' -Screen
+        Keys 'esc' # Cancel: back to the edit
+        Gone 'unsaved-changes'
+        Wait 'task-page'
+        Keys 'esc'
+        Wait 'unsaved-changes'
+        Invoke-Ui 'Discard' --type Button
+        Gone 'task-page'
+        Wait 'panel-expand'
+        if ((Agent show WEB-7).title -ne $original) { throw 'Escape saved the draft' }
+        Keys 'ctrl+o'
+        Wait 'task-page'
+        Set-UiValue 'sheet-title' 'Saved from the full page'
+        Shot 'edit-task-page'
+        Keys 'ctrl+enter'
+        Gone 'task-page'
+        if ((Agent show WEB-7).title -ne 'Saved from the full page') { throw 'Ctrl+Enter did not save' }
+        Invoke-Ui 'panel-close'
+        Gone 'task-panel'
+    }
+
     Step 'edit the title in the panel' {
         Invoke-Ui 'card-WEB-7'
         Invoke-Ui 'panel-tab-details'

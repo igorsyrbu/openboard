@@ -479,6 +479,20 @@ public sealed class MainWindow : Window
 
     private double SidebarWidth => Math.Clamp(Settings.Double(SettingKey.SidebarWidth), OpenBoard.Core.Sidebar.MinWidth, OpenBoard.Core.Sidebar.MaxWidth);
 
+    internal bool IsEditingTask { get; private set; }
+
+    internal void SetTaskPageVisible(bool visible)
+    {
+        IsEditingTask = visible;
+        var visibility = visible ? Visibility.Collapsed : Visibility.Visible;
+        if (visible) Peek(false);
+        body.Visibility = visibility;
+        sidebarToggleButton.Visibility = visibility;
+        menuBar.Visibility = visibility;
+        palette.TitleBarButton().Visibility = visibility;
+        UpdateTitleBarRegions();
+    }
+
     private void UpdateTitleBarRegions()
     {
         if (Content?.XamlRoot is not { } xamlRoot) return;
@@ -489,7 +503,8 @@ public sealed class MainWindow : Window
             return new RectInt32((int)(bounds.X * scale), (int)(bounds.Y * scale), (int)(bounds.Width * scale), (int)(bounds.Height * scale));
         }
         var source = InputNonClientPointerSource.GetForWindowId(AppWindow.Id);
-        source.SetRegionRects(NonClientRegionKind.Passthrough, new[] { Rect(sidebarToggleButton), Rect(menuBar), Rect(palette.TitleBarButton()) });
+        if (IsEditingTask) source.ClearRegionRects(NonClientRegionKind.Passthrough);
+        else source.SetRegionRects(NonClientRegionKind.Passthrough, new[] { Rect(sidebarToggleButton), Rect(menuBar), Rect(palette.TitleBarButton()) });
     }
 
     public void UpdateChromeTheme()
