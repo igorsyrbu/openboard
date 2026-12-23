@@ -157,17 +157,31 @@ public sealed class MainWindow : Window
             UpdateChromeTheme();
             RenderNow();
         };
-        poll.Tick += (_, _) => model.PollOutsideChanges();
+        poll.Tick += (_, _) =>
+        {
+            model.PollOutsideChanges();
+            Sidebar.PollConnectors();
+        };
         poll.Start();
         void RunBackup() => _ = Backups.RunIfDueAsync(model.StorePath, Settings,
             message => DispatcherQueue.TryEnqueue(() => model.ErrorMessage = message));
         backups.Tick += (_, _) => RunBackup();
         backups.Start();
-        if (!launch.IsTest) RunBackup();
+        if (!launch.IsTest)
+        {
+            RunBackup();
+            try { model.Store.Hub("start"); }
+            catch (CoreException error) { model.ErrorMessage = error.UserMessage; }
+        }
         Closed += (_, _) =>
         {
             SaveBounds();
             poll.Stop();
+            if (!launch.IsTest)
+            {
+                try { model.Store.Hub("stop"); }
+                catch (CoreException error) { Program.Log(error.Message); }
+            }
             backups.Stop();
             peekLeave.Stop();
             sidebarMotion.Stop();

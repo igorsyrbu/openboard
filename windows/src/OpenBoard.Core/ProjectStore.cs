@@ -82,6 +82,8 @@ public sealed class ProjectStore : IDisposable
     public List<TaskChange> TaskHistory(string taskId) => Call<List<TaskChange>>("task_history", new { task_id = taskId });
     public void RestoreChange(string change) => Run("restore_change", new { change });
 
+    public JsonElement Hub(string operation, object? args = null) => Call<JsonElement>("hub_" + operation, args);
+
     public List<ItemLink> ItemLinks(string? taskId = null) => Call<List<ItemLink>>("item_links", new { task_id = taskId });
     public ItemLink CreateItemLink(string sourceItem, LinkKind kind, string? targetItem, string? targetRef) =>
         Call<ItemLink>("create_item_link", new { source_item = sourceItem, kind, target_item = targetItem, target_ref = targetRef });

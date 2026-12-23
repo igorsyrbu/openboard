@@ -513,6 +513,25 @@ public sealed class SidebarView
         button.PointerCaptureLost += (_, _) => dots.DispatcherQueue.TryEnqueue(Reset);
     }
 
+    private ulong? connectorGeneration;
+    private bool needsAttention;
+
+    public void PollConnectors()
+    {
+        try
+        {
+            var current = Model.Store.Hub("generation").GetUInt64();
+            if (connectorGeneration == current) return;
+            connectorGeneration = current;
+            var attention = Model.Store.Hub("list").EnumerateArray().Any(info =>
+                !string.IsNullOrEmpty(info.GetProperty("attention").GetString()));
+            if (needsAttention == attention) return;
+            needsAttention = attention;
+            RenderSpaceBar();
+        }
+        catch (CoreException error) { Program.Log(error.Message); }
+    }
+
     private void RenderSpaceBar()
     {
         spaceBar.Children.Clear();
@@ -582,7 +601,15 @@ public sealed class SidebarView
         add.Foreground = secondaryInk;
         add.Margin = new Thickness(0, 0, 6, 0);
         add.VerticalAlignment = VerticalAlignment.Center;
-        Grid.SetColumn(add, 2);
+        if (needsAttention)
+        {
+            spaceBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var alert = Ui.IconButton("\uE7BA", "Connector needs attention",
+                () => shell.OpenSettings(SettingsTab.Connectors), 16).Id("connector-attention");
+            Grid.SetColumn(alert, 2);
+            spaceBar.Children.Add(alert);
+        }
+        Grid.SetColumn(add, needsAttention ? 3 : 2);
         spaceBar.Children.Add(add);
         var index = Model.Projects.ToList().FindIndex(project => project.Id == current);
         if (index > 3) scroller.Loaded += (_, _) => scroller.ChangeView((index - 3) * 38, null, null, true);
