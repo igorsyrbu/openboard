@@ -305,6 +305,9 @@ foreach ($theme in @('light', 'dark')) {
     Step 'a label has its own right-click menu' {
         Agent label-add WEB 'Throwaway' | Out-Null
         Wait 'sidebar-label-Throwaway' 5000
+        # On 1024x768 CI displays the new label sits below the sidebar fold until scrolled into view.
+        Ui scroll-into-view 'sidebar-label-Throwaway' | Out-Null
+        Start-Sleep -Milliseconds 150
         Ui click 'sidebar-label-Throwaway' --right | Out-Null
         Wait 'label-menu-delete'
         Shot 'label-menu' -Screen
