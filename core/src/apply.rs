@@ -185,6 +185,10 @@ pub(crate) fn apply_line(conn: &Connection, line: &Line, summary: &mut Summary) 
     let current = feed::current_clock(conn, &line.entity, &line.entity_id, &key)?;
     let newer = line.clock > current;
     match line.op.as_str() {
+        // A comment deleted by a newer change (here, or seen before its create) stays deleted.
+        "create" if line.entity == "comment" && !newer && !exists(conn, &line.entity, &line.entity_id)? => {
+            older(conn, line)
+        }
         "create" if !exists(conn, &line.entity, &line.entity_id)? => {
             create(conn, line, summary)?;
             Ok(Outcome::Applied)
@@ -617,7 +621,14 @@ fn delete(conn: &Connection, line: &Line) -> Result<Outcome, CoreError> {
         }
         _ => {}
     }
-    record(conn, line, "applied", Shown::text("deleted", &line.entity_id, ""), "")?;
+    let shown = if line.entity == "comment" {
+        // A copy for History, as a delete made here keeps, so it can be brought back on this device too.
+        let row = serde_json::to_string(&db::comment(conn, &line.entity_id)?).unwrap_or_default();
+        Shown { old_raw: row, ..Shown::text("deleted", "comment", "") }
+    } else {
+        Shown::text("deleted", &line.entity_id, "")
+    };
+    record(conn, line, "applied", shown, "")?;
     conn.execute(&format!("DELETE FROM {} WHERE id = ?1", table(&line.entity)?), [&line.entity_id])?;
     Ok(Outcome::Applied)
 }
@@ -1150,5 +1161,35 @@ mod tests {
         a.delete_comment(comment.id.clone()).unwrap();
         sync(&a, &b);
         assert!(b.comments(None).unwrap().is_empty());
+
+        // The device that got the delete keeps a copy its History can bring back.
+        let seq: i64 = b
+            .connection()
+            .query_row(
+                "SELECT seq FROM entity_change WHERE entity = 'comment' AND field = 'deleted' AND old_value = 'comment'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        b.restore_change(format!("e{seq}")).unwrap();
+        assert_eq!(b.comments(None).unwrap()[0].body, "Looks good");
+    }
+
+    #[test]
+    fn a_comment_deleted_before_its_create_arrives_stays_deleted() {
+        let (a, c) = (store(), store());
+        let project = a.create_project("Web".into()).unwrap();
+        let task = a.create_task(lane(&a, &project, TaskStatus::Todo).id, "Ship".into(), false).unwrap();
+        sync(&a, &c);
+        let comment = a.add_comment(task.id.clone(), "Looks good".into()).unwrap();
+        tick();
+        a.delete_comment(comment.id.clone()).unwrap();
+        let lines = a.changes_for(0, 100_000, &c.device().unwrap(), "").unwrap();
+        let line =
+            |op: &str| lines.iter().find(|line| line["entity"] == "comment" && line["op"] == op).unwrap().clone();
+        // c hears of the delete first (through another device), then the older create.
+        c.apply_changes(&[line("delete")]).unwrap();
+        c.apply_changes(&[line("create")]).unwrap();
+        assert!(c.comments(None).unwrap().is_empty());
     }
 }

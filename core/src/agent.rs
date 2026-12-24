@@ -1633,6 +1633,14 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
     if command == "connector" {
         return Ok(Command::Connector(rest.to_vec()));
     }
+    // A comment's words are its text, read as they are: Markdown like `---` or `--force` isn't an option.
+    if command == "comment" {
+        let [id, words @ ..] = rest else { return Err(CoreError::invalid("Usage: openboard comment <ID> <TEXT>")) };
+        if words.is_empty() {
+            return Err(CoreError::invalid("Usage: openboard comment <ID> <TEXT>"));
+        }
+        return Ok(Command::Tool("add_comment", json!({ "id": id, "body": words.join(" ") })));
+    }
     let mut positional = Vec::new();
     let mut options = Map::new();
     let mut index = 0;
@@ -1850,12 +1858,6 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
             options.insert("kind".into(), json!(positional[1]));
             options.insert("target".into(), json!(positional[2..].join(" ")));
             "link_task"
-        }
-        "comment" => {
-            need(2, "comment <ID> <TEXT>")?;
-            options.insert("id".into(), json!(positional[0]));
-            options.insert("body".into(), json!(positional[1..].join(" ")));
-            "add_comment"
         }
         "unlink" => {
             need(2, "unlink <ID> <LINK_ID>")?;
@@ -3022,5 +3024,7 @@ mod tests {
         let Command::Tool(tool, args) = parse_command(&argv("comment|WEB-1|Looks|good")).unwrap() else { panic!() };
         assert_eq!((tool, &args), ("add_comment", &json!({ "id": "WEB-1", "body": "Looks good" })));
         assert!(parse_command(&argv("comment|WEB-1")).is_err());
+        let Command::Tool(_, args) = parse_command(&argv("comment|WEB-1|---|--force")).unwrap() else { panic!() };
+        assert_eq!(args["body"], "--- --force");
     }
 }

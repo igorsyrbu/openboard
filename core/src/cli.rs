@@ -244,7 +244,20 @@ fn serve_mcp(store: &std::sync::Arc<ProjectStore>) -> i32 {
 }
 
 fn take_store_option(args: &mut Vec<String>) -> Option<String> {
-    let index = args.iter().position(|arg| arg == "--store")?;
+    // `--store` goes before a comment's text; after it, the words are the comment's own.
+    let mut end = args.len();
+    let mut at = 0;
+    while at < args.len() {
+        if args[at] == "--store" {
+            at += 2;
+        } else {
+            if args[at] == "comment" {
+                end = (at + 2).min(args.len());
+            }
+            break;
+        }
+    }
+    let index = args[..end].iter().position(|arg| arg == "--store")?;
     args.remove(index);
     (index < args.len()).then(|| args.remove(index))
 }
