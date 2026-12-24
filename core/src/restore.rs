@@ -13,7 +13,8 @@ use crate::db;
 use crate::error::CoreError;
 use crate::feed::{self, Target};
 use crate::model::{
-    Cycle, ItemLink, Lane, Module, OutsideLink, Pin, Priority, Project, TaskItem, TaskKind, TaskLabel, TaskStatus,
+    Cycle, ItemLink, Lane, Module, OutsideLink, Pin, Priority, Project, TaskComment, TaskItem, TaskKind, TaskLabel,
+    TaskStatus,
 };
 use crate::store::ProjectStore;
 
@@ -188,6 +189,7 @@ fn to_map_of(store: &ProjectStore, entity: &str, id: &str) -> serde_json::Map<St
         "task" => db::task(&connection, id).map(|row| to_map(&row)),
         "link" => db::item_link(&connection, id).map(|row| to_map(&row)),
         "outside" => db::outside_link(&connection, id).map(|row| to_map(&row)),
+        "comment" => db::comment(&connection, id).map(|row| to_map(&row)),
         _ => db::pins(&connection, None)
             .map(|pins| pins.into_iter().find(|pin| pin.id == id).map(|pin| to_map(&pin)).unwrap_or_default()),
     }
@@ -231,7 +233,7 @@ fn set_field(store: &ProjectStore, entity: &str, id: &str, field: &str, value: &
     }
 }
 
-/// A lane, label, cycle, module, pin, or link deleted here, from the copy its History entry kept.
+/// A lane, label, cycle, module, pin, link, or comment deleted here, from the copy its History entry kept.
 fn recreate(store: &ProjectStore, entity: &str, row: Value) -> Result<(), CoreError> {
     if row.is_null() {
         return Err(CoreError::invalid("This entry kept no copy to bring back."));
@@ -270,6 +272,11 @@ fn recreate(store: &ProjectStore, entity: &str, row: Value) -> Result<(), CoreEr
             let link: ItemLink = from_value(row, "link")?;
             crate::store::check_new_link(&connection, &link)?;
             db::upsert_item_link(&connection, &link)
+        }
+        "comment" => {
+            let comment: TaskComment = from_value(row, "comment")?;
+            crate::store::check_new_comment(&connection, &comment)?;
+            db::upsert_comment(&connection, &comment)
         }
         "outside" => {
             let link: OutsideLink = from_value(row, "outside link")?;
@@ -311,7 +318,7 @@ fn resend_task(connection: &rusqlite::Connection, task: &TaskItem) -> Result<(),
     feed::record_labels(connection, &target, Vec::new(), task.label_ids.clone())
 }
 
-/// Links of `task_ids` went with them there; they go out after the tasks, so both ends are there.
+/// Links and comments of `task_ids` went with them there; they go out after the tasks, so both ends are there.
 fn resend_links(connection: &rusqlite::Connection, task_ids: &[&str]) -> Result<(), CoreError> {
     let mut sent = std::collections::HashSet::new();
     let links = task_ids.iter().map(|id| db::item_links(connection, Some(id))).collect::<Result<Vec<_>, _>>()?;
@@ -321,6 +328,11 @@ fn resend_links(connection: &rusqlite::Connection, task_ids: &[&str]) -> Result<
         feed::record_row(connection, &target, None, &link, &[])?;
     }
     for id in task_ids {
+        for comment in db::comments(connection, Some(id))? {
+            let project_id = db::task(connection, id)?.project_id;
+            let target = Target { entity: "comment", id: &comment.id, project_id: &project_id };
+            feed::record_row(connection, &target, None, &comment, &[])?;
+        }
         for link in db::outside_links(connection, Some(id), None)? {
             let project_id = db::task(connection, id)?.project_id;
             let target = Target { entity: "outside", id: &link.id, project_id: &project_id };

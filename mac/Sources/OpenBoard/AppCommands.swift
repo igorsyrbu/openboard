@@ -187,6 +187,9 @@ struct AppCommands: Commands {
             Button("Add Link…") { if let model, let selectedTask { model.taskAddingLink = selectedTask } }
                 .keyboardShortcut("l")
                 .disabled(selectedTask == nil)
+            Button("Add Comment…") { if let model, let selectedTask { model.startComment(on: selectedTask) } }
+                .keyboardShortcut("m", modifiers: [.command, .shift])
+                .disabled(selectedTask == nil || model?.showsInspector != true)
             Divider()
             Button("Move to Next Lane") { moveSelectedTask(by: 1) }
                 .keyboardShortcut("]")

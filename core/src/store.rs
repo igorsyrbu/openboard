@@ -9,9 +9,9 @@ use crate::db;
 use crate::error::CoreError;
 use crate::model::{
     AgentSession, Cycle, ItemLink, Lane, LinkKind, Module, NewProject, OutsideLink, PROJECT_COLORS, Pin, PinKind,
-    Priority, Project, SwimlaneMove, TaskChange, TaskItem, TaskKind, TaskLabel, TaskStatus, normalize_agent,
-    normalize_claim_key, normalized_key, normalized_theme_colors, required_text, suggested_key, validate_cycle_dates,
-    validate_date,
+    Priority, Project, SwimlaneMove, TaskChange, TaskComment, TaskItem, TaskKind, TaskLabel, TaskStatus,
+    normalize_agent, normalize_claim_key, normalized_key, normalized_theme_colors, required_text, suggested_key,
+    validate_cycle_dates, validate_date,
 };
 use crate::search::{SearchIndex, SearchResults};
 use crate::transfer::{self, ImportMode, ImportSummary};
@@ -970,6 +970,39 @@ impl ProjectStore {
         Ok(())
     }
 
+    /// Comments on `task_id`, or every comment in the store when `None`, oldest first.
+    pub fn comments(&self, task_id: Option<String>) -> Result<Vec<TaskComment>, CoreError> {
+        db::comments(&self.connection(), task_id.as_deref())
+    }
+
+    /// Adds a comment to a work item, written by the current actor (`""` is the person at the app).
+    /// The text is Markdown and can't be blank; blank lines before it and spaces after it are dropped.
+    pub fn add_comment(&self, task_id: String, body: String) -> Result<TaskComment, CoreError> {
+        let mut connection = self.connection();
+        let transaction = db::write(&mut connection)?;
+        db::task(&transaction, &task_id)?;
+        let comment = TaskComment {
+            id: db::new_id(),
+            task_id,
+            author: self.current_actor(),
+            body: comment_body(&body)?,
+            created_at: db::now_millis(),
+        };
+        db::upsert_comment(&transaction, &comment)?;
+        transaction.commit()?;
+        Ok(comment)
+    }
+
+    /// Deletes a comment. Its project's History keeps a copy, so `restore_change` can bring it back.
+    pub fn delete_comment(&self, id: String) -> Result<(), CoreError> {
+        let mut connection = self.connection();
+        let transaction = db::write(&mut connection)?;
+        db::comment(&transaction, &id)?;
+        db::delete_row(&transaction, "comment", &id)?;
+        transaction.commit()?;
+        Ok(())
+    }
+
     /// Open (non-done, non-archived) task ids that have an unfinished, unarchived `blocks` source.
     pub fn blocked_task_ids(&self, project_id: Option<String>) -> Result<Vec<String>, CoreError> {
         db::blocked_task_ids(&self.connection(), project_id.as_deref())
@@ -1252,6 +1285,23 @@ fn task_key(connection: &Connection, task: &TaskItem) -> String {
     db::project(connection, &task.project_id)
         .map(|project| format!("{}-{}", project.key, task.number))
         .unwrap_or_else(|_| task.title.clone())
+}
+
+/// A comment's text as kept: not blank, without the blank lines before it or the spaces after it.
+/// Leading spaces on its first line stay, since Markdown reads them.
+pub(crate) fn comment_body(body: &str) -> Result<String, CoreError> {
+    required_text(body, "A comment")?;
+    let first = body.find(|c: char| !c.is_whitespace()).unwrap_or(0);
+    let start = body[..first].rfind('\n').map_or(0, |newline| newline + 1);
+    Ok(body[start..].trim_end().to_string())
+}
+
+/// The checks `add_comment` makes, for a comment that comes whole (from another device, or brought
+/// back from History): its task is here and its text isn't blank.
+pub(crate) fn check_new_comment(connection: &Connection, comment: &TaskComment) -> Result<(), CoreError> {
+    db::task(connection, &comment.task_id)?;
+    required_text(&comment.body, "A comment")?;
+    Ok(())
 }
 
 /// Adding `source -> target` creates a cycle iff `source` is already reachable from `target` via `blocks`.
@@ -3151,7 +3201,7 @@ mod tests {
         {
             let conn = rusqlite::Connection::open(&path).unwrap();
             conn.execute_batch("DROP INDEX task_by_number;").unwrap();
-            conn.pragma_update(None, "user_version", (db::MIGRATIONS.len() - 1) as i64).unwrap();
+            conn.pragma_update(None, "user_version", (db::MIGRATIONS.len() - 2) as i64).unwrap();
         }
         let store = ProjectStore::open(path).unwrap();
         let version: i64 = store.connection().query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
@@ -3454,5 +3504,60 @@ mod tests {
         let history_fields: Vec<String> =
             store.task_history(a.id.clone()).unwrap().into_iter().map(|h| h.field).collect();
         assert!(history_fields.iter().any(|f| f == "links"));
+    }
+
+    #[test]
+    fn comments_are_added_oldest_first_with_their_author_and_follow_their_task() {
+        let store = store();
+        let project = store.create_project("Web".into()).unwrap();
+        let task = store.create_task(lane(&store, &project, TaskStatus::Todo).id, "Ship".into(), false).unwrap();
+        let other = store.create_task(lane(&store, &project, TaskStatus::Todo).id, "Other".into(), false).unwrap();
+
+        let first = store.add_comment(task.id.clone(), "\n\n  First look\n\n".into()).unwrap();
+        assert_eq!((first.body.as_str(), first.author.as_str()), ("  First look", ""));
+        store.set_actor("claude");
+        let second = store.add_comment(task.id.clone(), "Second".into()).unwrap();
+        assert_eq!(second.author, "claude");
+        store.add_comment(other.id.clone(), "Elsewhere".into()).unwrap();
+
+        let bodies: Vec<String> =
+            store.comments(Some(task.id.clone())).unwrap().into_iter().map(|comment| comment.body).collect();
+        assert_eq!(bodies, ["  First look", "Second"]);
+        assert_eq!(store.comments(None).unwrap().len(), 3);
+
+        assert!(store.add_comment(task.id.clone(), " \n\t ".into()).is_err());
+        assert!(store.add_comment("no-such-task".into(), "Hi".into()).is_err());
+        // Comments are never task history.
+        assert!(store.task_history(task.id.clone()).unwrap().iter().all(|change| change.field != "comment"));
+
+        // Archiving keeps them; deleting the task takes them with it.
+        store.archive_task(task.id.clone()).unwrap();
+        assert_eq!(store.comments(Some(task.id.clone())).unwrap().len(), 2);
+        store.delete_comment(first.id.clone()).unwrap();
+        assert!(store.delete_comment(first.id.clone()).is_err());
+        assert_eq!(store.comments(Some(task.id.clone())).unwrap(), vec![second]);
+        store.delete_task(task.id.clone()).unwrap();
+        assert!(store.comments(Some(task.id)).unwrap().is_empty());
+        assert_eq!(store.comments(None).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_deleted_comment_can_be_restored_from_history() {
+        let store = store();
+        let project = store.create_project("Web".into()).unwrap();
+        let task = store.create_task(lane(&store, &project, TaskStatus::Todo).id, "Ship".into(), false).unwrap();
+        let comment = store.add_comment(task.id.clone(), "Keep me".into()).unwrap();
+        store.delete_comment(comment.id.clone()).unwrap();
+        let (seq, shown): (i64, String) = store
+            .connection()
+            .query_row(
+                "SELECT seq, old_value FROM entity_change WHERE entity = 'comment' AND field = 'deleted'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(shown, "comment", "History names it without showing the body");
+        store.restore_change(format!("e{seq}")).unwrap();
+        assert_eq!(store.comments(Some(task.id)).unwrap(), vec![comment]);
     }
 }

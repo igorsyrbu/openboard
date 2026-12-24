@@ -210,6 +210,13 @@ final class AppModel {
     var taskPendingDeletion: TaskItem? {
         didSet { if taskPendingDeletion != nil { opened(.taskDeletion) } }
     }
+    var commentPendingDeletion: TaskComment? {
+        didSet { if commentPendingDeletion != nil { opened(.commentDeletion) } }
+    }
+    /// Comments being written, by task, so switching work items keeps each one's words.
+    var commentDrafts: [String: String] = [:]
+    /// The task whose Comments tab Add Comment… (⇧⌘M) opened; its composer takes the keyboard.
+    var commentComposerTaskID: String?
     /// A connector whose last run asked a question, shown over the window until it's answered or
     /// put off (`AppModel+Connectors.swift`).
     var connectorAsking: ConnectorInfo? {
@@ -536,6 +543,11 @@ final class AppModel {
         }
     }
 
+    /// A comment was added or deleted here: views that read comments from the store read them again.
+    func commentsChanged() {
+        storeRevision &+= 1
+    }
+
     private func reloadBlockedTaskIDs() {
         let projectID = if case .project(let id) = destination { id } else { String?.none }
         blockedTaskIDs = Set(attempt { try store.blockedTaskIds(projectId: projectID) } ?? [])
@@ -581,7 +593,7 @@ final class AppModel {
     enum Presentation {
         case commit, search, newTask, addLink, themeEditor, iconEditor, manageProjects, archive, projectSettings
         case projectDeletion, laneRename, laneDeletion, taskDeletion, moduleEditor, newModule, projectList
-        case connectorQuestion
+        case connectorQuestion, commentDeletion
     }
 
     @ObservationIgnored private var isClosingPresentations = false
@@ -605,6 +617,7 @@ final class AppModel {
         if kept != .laneRename { laneBeingRenamed = nil }
         if kept != .laneDeletion { lanePendingDeletion = nil }
         if kept != .taskDeletion { taskPendingDeletion = nil }
+        if kept != .commentDeletion { commentPendingDeletion = nil }
         if kept != .moduleEditor { moduleBeingEdited = nil }
         if kept != .newModule { isCreatingModule = false }
         if kept != .projectList { isShowingProjectList = false }
@@ -617,7 +630,7 @@ final class AppModel {
         commitBeingViewed != nil || isSearching || taskDraft != nil || themeEditorProjectID != nil
             || iconEditorProjectID != nil || isManagingProjects || archiveProjectID != nil || projectBeingEdited != nil
             || projectPendingDeletion != nil || laneBeingRenamed != nil || lanePendingDeletion != nil
-            || taskPendingDeletion != nil || moduleBeingEdited != nil || isCreatingModule || isShowingProjectList
+            || taskPendingDeletion != nil || commentPendingDeletion != nil || moduleBeingEdited != nil || isCreatingModule || isShowingProjectList
             || connectorAsking != nil || errorMessage != nil
     }
 

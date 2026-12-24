@@ -17,8 +17,8 @@ use crate::db;
 use crate::error::CoreError;
 use crate::feed;
 use crate::model::{
-    Cycle, ItemLink, Lane, Module, OutsideLink, Pin, PinKind, Priority, Project, TaskItem, TaskKind, TaskLabel,
-    TaskStatus, normalize_agent,
+    Cycle, ItemLink, Lane, Module, OutsideLink, Pin, PinKind, Priority, Project, TaskComment, TaskItem, TaskKind,
+    TaskLabel, TaskStatus, normalize_agent,
 };
 
 thread_local! {
@@ -86,7 +86,7 @@ impl Line {
             Some(clock) if clock.device == line.device => {}
             _ => return Err(format!("'{}' is not a clock of device {}.", line.clock, line.device)),
         }
-        if !["project", "lane", "label", "cycle", "module", "task", "pin", "link", "outside"]
+        if !["project", "lane", "label", "cycle", "module", "task", "pin", "link", "outside", "comment"]
             .contains(&line.entity.as_str())
         {
             return Err(format!("Unknown kind of item '{}'.", line.entity));
@@ -256,6 +256,7 @@ pub(crate) fn table(entity: &str) -> Result<&'static str, CoreError> {
         "pin" => "pin",
         "link" => "item_link",
         "outside" => "outside_link",
+        "comment" => "task_comment",
         other => return Err(CoreError::invalid(format!("Unknown kind of item '{other}'."))),
     })
 }
@@ -361,6 +362,11 @@ fn create(conn: &Connection, line: &Line, summary: &mut Summary) -> Result<(), C
             let link: ItemLink = from_value(Value::Object(row), "link")?;
             crate::store::check_new_link(conn, &link)?;
             db::write_item_link(conn, &link)?;
+        }
+        "comment" => {
+            let comment: TaskComment = from_value(Value::Object(row), "comment")?;
+            crate::store::check_new_comment(conn, &comment)?;
+            db::write_comment(conn, &comment)?;
         }
         "outside" => {
             let link: OutsideLink = from_value(Value::Object(row), "outside link")?;
@@ -504,6 +510,7 @@ pub(crate) fn set(conn: &Connection, line: &Line, summary: &mut Summary) -> Resu
         }
         "pin" => return Err(CoreError::invalid("A pin changes only by its order.")),
         "link" => return Err(CoreError::invalid("A link is removed and added, never changed.")),
+        "comment" => return Err(CoreError::invalid("A comment is removed and added, never changed.")),
         "outside" => {
             let saved = db::outside_link(conn, &line.entity_id)?;
             let link: OutsideLink = with_field(&saved, &line.field, &line.new, "outside link")?;
@@ -753,6 +760,7 @@ fn row_map(conn: &Connection, entity: &str, id: &str) -> Result<Map<String, Valu
         "task" => to_map(&db::task(conn, id)?),
         "link" => to_map(&db::item_link(conn, id)?),
         "outside" => to_map(&db::outside_link(conn, id)?),
+        "comment" => to_map(&db::comment(conn, id)?),
         _ => Map::new(),
     })
 }
@@ -1115,5 +1123,32 @@ mod tests {
         assert!(
             history(&b, &from_b.id).iter().any(|(field, _, outcome, _)| field == "number" && outcome == "renumbered")
         );
+    }
+
+    #[test]
+    fn comments_reach_other_devices_and_are_never_changed_there() {
+        let (a, b) = (store(), store());
+        let project = a.create_project("Web".into()).unwrap();
+        let task = a.create_task(lane(&a, &project, TaskStatus::Todo).id, "Ship".into(), false).unwrap();
+        a.set_actor("claude");
+        let comment = a.add_comment(task.id.clone(), "Looks good".into()).unwrap();
+        let summary = sync(&a, &b);
+        assert_eq!(summary.refused, 0, "{summary:?}");
+        assert_eq!(b.comments(None).unwrap(), vec![comment.clone()]);
+
+        // A `set` on a comment is refused: they're added and removed, never edited.
+        let device = a.device().unwrap();
+        let wall = crate::db::now_millis() + 10;
+        let line = json!({ "id": format!("{device}:9001"), "clock": Clock { wall, counter: 0, device: device.clone() }.to_string(),
+            "at": wall, "device": device, "actor": "test", "entity": "comment", "entity_id": comment.id,
+            "project_id": project.id, "op": "set", "field": "body", "new": "Changed" });
+        let summary = b.apply_changes(&[line]).unwrap();
+        assert_eq!(summary.refused, 1, "{summary:?}");
+        assert_eq!(b.comments(None).unwrap()[0].body, "Looks good");
+
+        tick();
+        a.delete_comment(comment.id.clone()).unwrap();
+        sync(&a, &b);
+        assert!(b.comments(None).unwrap().is_empty());
     }
 }

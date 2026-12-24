@@ -12,8 +12,8 @@ use serde_json::{Map, Value, json};
 
 use crate::error::CoreError;
 use crate::model::{
-    AgentSession, ItemLink, Lane, LinkKind, Module, OutsideLink, Priority, Project, TaskItem, TaskKind, TaskLabel,
-    TaskStatus, normalize_agent,
+    AgentSession, ItemLink, Lane, LinkKind, Module, OutsideLink, Priority, Project, TaskComment, TaskItem, TaskKind,
+    TaskLabel, TaskStatus, normalize_agent,
 };
 use crate::store::ProjectStore;
 use crate::transfer::ImportMode;
@@ -286,6 +286,20 @@ pub const TOOLS: &[Tool] = &[
         },
     },
     Tool {
+        name: "add_comment",
+        description: "Add a comment to a work item: Markdown, signed with your name and the time. Use it for progress, findings, and questions; comments are kept beside the notes, not in them. Comments can't be edited, and only the person at the app deletes them.",
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description": "Task id, like WEB-12" },
+                    "body": { "type": "string", "description": "The comment, in Markdown" }
+                },
+                "required": ["id", "body"]
+            })
+        },
+    },
+    Tool {
         name: "get_history",
         description: "History of a work item (WEB-12) or of a project's lanes, labels, modules, and pins (WEB), newest first. Each entry has a `change` id for restore_change. `actor` keeps one actor's entries.",
         schema: || json!({"type":"object", "properties":{"id":{"type":"string"}, "actor":{"type":"string"}}, "required":["id"]}),
@@ -408,6 +422,7 @@ pub fn call(store: &Arc<ProjectStore>, tool: &str, args: &Value) -> Result<Value
         "restore_task" => restore_task(store, &args),
         "link_task" => link_task(store, &args),
         "unlink_task" => unlink_task(store, &args),
+        "add_comment" => add_comment(store, &args),
         "import_file" => import_file(store, &args),
         "get_history" => get_history(store, &args),
         // Connector links are on the command only until connectors get permissions; agents see
@@ -926,8 +941,14 @@ fn get_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
                 .collect::<Vec<_>>()
         );
     }
+    value["comments"] = json!(store.comments(Some(task.id.clone()))?.iter().map(comment_json).collect::<Vec<_>>());
     value["history"] = json!(task_history(store, &task, None)?);
     Ok(value)
+}
+
+/// A comment as agents see it; `author` is empty for the person at the app.
+fn comment_json(comment: &TaskComment) -> Value {
+    json!({ "id": comment.id, "author": comment.author, "at": comment.created_at, "body": comment.body })
 }
 
 /// A task's History as agents see it. `change` (`t12`) is what `restore_change` takes.
@@ -1450,6 +1471,14 @@ fn unlink_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     Ok(json!({ "unlinked": link_id }))
 }
 
+fn add_comment(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
+    let (context, task) = find_task(store, &args.required("id")?)?;
+    let comment = store.add_comment(task.id.clone(), args.required("body")?)?;
+    let mut value = comment_json(&comment);
+    value["task"] = json!(format!("{}-{}", context.project.key, task.number));
+    Ok(value)
+}
+
 fn import_file(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     let project = project_by_key(store, &args.required("project")?)?;
     let path = args.required("path")?;
@@ -1821,6 +1850,12 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
             options.insert("kind".into(), json!(positional[1]));
             options.insert("target".into(), json!(positional[2..].join(" ")));
             "link_task"
+        }
+        "comment" => {
+            need(2, "comment <ID> <TEXT>")?;
+            options.insert("id".into(), json!(positional[0]));
+            options.insert("body".into(), json!(positional[1..].join(" ")));
+            "add_comment"
         }
         "unlink" => {
             need(2, "unlink <ID> <LINK_ID>")?;
@@ -2755,6 +2790,7 @@ mod tests {
                 "restore_task",
                 "link_task",
                 "unlink_task",
+                "add_comment",
                 "get_history",
                 "restore_change"
             ]
@@ -2968,5 +3004,23 @@ mod tests {
         // CLI parses `openboard next WEB --label Bug`
         let parsed = parse_command(&["next".into(), "WEB".into(), "--label".into(), "Bug".into()]).unwrap();
         assert_eq!(parsed, Command::Tool("next_task", json!({ "project": "WEB", "label": "Bug" })));
+    }
+
+    #[test]
+    fn agents_add_comments_and_read_them_with_the_task() {
+        let store = store();
+        store.set_actor("codex");
+        run(&store, "create_task", json!({ "project": "WEB", "title": "Ship" })).unwrap();
+        let added = run(&store, "add_comment", json!({ "id": "WEB-1", "body": "Started on it" })).unwrap();
+        assert_eq!((added["task"].as_str(), added["author"].as_str()), (Some("WEB-1"), Some("codex")));
+        assert!(run(&store, "add_comment", json!({ "id": "WEB-1", "body": "  " })).is_err());
+        assert!(run(&store, "add_comment", json!({ "id": "WEB-99", "body": "Hi" })).is_err());
+        let task = run(&store, "get_task", json!({ "id": "WEB-1" })).unwrap();
+        assert_eq!(task["comments"][0]["body"], "Started on it");
+        assert_eq!(task["comments"][0]["author"], "codex");
+
+        let Command::Tool(tool, args) = parse_command(&argv("comment|WEB-1|Looks|good")).unwrap() else { panic!() };
+        assert_eq!((tool, &args), ("add_comment", &json!({ "id": "WEB-1", "body": "Looks good" })));
+        assert!(parse_command(&argv("comment|WEB-1")).is_err());
     }
 }

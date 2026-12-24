@@ -115,6 +115,7 @@ enum SnapshotRunner {
         await checkOpenInSheet(model: model, window: window, output: output)
         await checkSavedLongNotes(model: model, window: window)
         await checkItemLinks(model: model, window: window, output: output)
+        await checkComments(model: model, window: window, output: output)
 
         await setUpConnectors(model: model, window: window, output: output)
         if let project = model.projects.first {
@@ -1599,6 +1600,110 @@ enum SnapshotRunner {
             try? await Task.sleep(for: .milliseconds(700))
             capture(window, to: output.appending(path: "history-\(mode).png"))
         }
+    }
+
+    /// A work item's Comments tab: empty, then a comment from the command shows without being told,
+    /// ⇧⌘M opens the tab with the keyboard in the composer, ⌘↩ there posts and doesn't mark the item
+    /// done, and a draft stays with its item. Logs `COMMENTS` lines; saves `comments-empty-*.png`
+    /// and `comments-*.png` (drawn Solid, which the snapshots can show).
+    private static func checkComments(model: AppModel, window: NSWindow, output: URL) async {
+        guard let project = model.projects.first,
+              let task = model.tasks.first(where: { $0.projectId == project.id && $0.status == .doing && model.comments(of: $0).isEmpty }),
+              let other = model.tasks.first(where: { $0.projectId == project.id && $0.id != task.id })
+        else {
+            fail("COMMENTS missing sample tasks")
+            return
+        }
+        let interfaceBefore = model.defaults.string(forKey: SettingKey.interfaceStyle)
+        model.defaults.set(SurfaceStyle.solid.rawValue, forKey: SettingKey.interfaceStyle)
+        defer {
+            if let interfaceBefore {
+                model.defaults.set(interfaceBefore, forKey: SettingKey.interfaceStyle)
+            } else {
+                model.defaults.removeObject(forKey: SettingKey.interfaceStyle)
+            }
+            NSApp.appearance = NSAppearance(named: .aqua)
+        }
+        model.destination = .project(project.id)
+        model.projectTab = .workItems
+        model.selectedTaskID = task.id
+        try? await Task.sleep(for: .milliseconds(500))
+
+        // ⇧⌘M: the Comments tab, the composer focused.
+        window.makeKeyAndOrderFront(nil)
+        let shortcutHandled = sendKey("m", [.command, .shift], keyCode: 46, to: window)
+        log("COMMENTS ⇧⌘M handled \(shortcutHandled)")
+        try? await Task.sleep(for: .milliseconds(700))
+        let composerFocused = (window.firstResponder as? NSTextView)?.isEditable == true
+        check(composerFocused, "COMMENTS ⇧⌘M -> composer focused \(composerFocused)")
+        for (mode, appearance) in modes {
+            NSApp.appearance = NSAppearance(named: appearance)
+            try? await Task.sleep(for: .milliseconds(600))
+            capture(window, to: output.appending(path: "comments-empty-\(mode).png"))
+        }
+        NSApp.appearance = NSAppearance(named: .aqua)
+
+        // An agent comments from its own process; the app shows it after its next reload.
+        let id = model.identifier(of: task)
+        let process = Process()
+        process.executableURL = Bundle.main.bundleURL.appending(path: "Contents/Helpers/openboard")
+        process.arguments = ["--store", model.storePath, "comment", id,
+                             "Repro is in the **staging** build:\n\n- open the board\n- drag a card to Done"]
+        var environment = ProcessInfo.processInfo.environment
+        environment["OPENBOARD_ACTOR"] = "claude"
+        process.environment = environment
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        do { try process.run(); process.waitUntilExit() } catch { fail("COMMENTS could not run the command: \(error.localizedDescription)") }
+        try? await Task.sleep(for: .milliseconds(1800))
+        let fromAgent = model.comments(of: task).first
+        check(fromAgent?.author == "claude", "COMMENTS cli exit \(process.terminationStatus) -> app shows author \(fromAgent?.author ?? "none")")
+
+        // ⌘↩ in the composer posts, and the item stays where it was (⌘↩ is also Mark as Done).
+        model.setCommentDraft("Thanks, I see it too. Fixing the drop target now.", for: task)
+        model.startComment(on: task)
+        try? await Task.sleep(for: .milliseconds(600))
+        log("COMMENTS first responder before ⌘↩: \(window.firstResponder.map { "\(type(of: $0))" } ?? "none")")
+        sendKey("\r", .command, keyCode: 36, to: window)
+        try? await Task.sleep(for: .milliseconds(600))
+        let status = model.tasks.first { $0.id == task.id }?.status
+        let count = model.comments(of: task).count
+        check(count == 2 && status == .doing && model.commentDraft(for: task).isEmpty,
+              "COMMENTS ⌘↩ -> comments \(count), status \(status.map { "\($0)" } ?? "-"), draft cleared \(model.commentDraft(for: task).isEmpty)")
+        for (mode, appearance) in modes {
+            NSApp.appearance = NSAppearance(named: appearance)
+            try? await Task.sleep(for: .milliseconds(600))
+            capture(window, to: output.appending(path: "comments-\(mode).png"))
+        }
+
+        // A draft stays with its item while another one is open.
+        model.setCommentDraft("Half a thought", for: task)
+        model.selectedTaskID = other.id
+        try? await Task.sleep(for: .milliseconds(400))
+        model.selectedTaskID = task.id
+        try? await Task.sleep(for: .milliseconds(400))
+        check(model.commentDraft(for: task) == "Half a thought" && model.commentDraft(for: other).isEmpty,
+              "COMMENTS draft kept per item -> \(model.commentDraft(for: task))")
+        model.setCommentDraft("", for: task)
+    }
+
+    /// A key press as AppKit routes one for the key window: the window's views first (an editor's own
+    /// ⌘↩), then the main menu, refreshed first the way a real press refreshes SwiftUI's items.
+    @discardableResult
+    private static func sendKey(_ key: String, _ modifiers: NSEvent.ModifierFlags, keyCode: UInt16, to window: NSWindow) -> Bool {
+        guard let event = NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil, characters: key, charactersIgnoringModifiers: key,
+            isARepeat: false, keyCode: keyCode
+        ) else { return false }
+        if window.performKeyEquivalent(with: event) { return true }
+        func update(_ menu: NSMenu) {
+            menu.delegate?.menuNeedsUpdate?(menu)
+            menu.update()
+            for item in menu.items { if let submenu = item.submenu { update(submenu) } }
+        }
+        NSApp.mainMenu.map(update)
+        return NSApp.mainMenu?.performKeyEquivalent(with: event) ?? false
     }
 
     private static func firstInProgressTask(in model: AppModel) -> TaskItem? {

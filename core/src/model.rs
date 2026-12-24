@@ -197,6 +197,18 @@ pub struct ItemLink {
     pub created_at: i64,
 }
 
+/// A comment on a work item: Markdown text, who wrote it (`""` is the person at the app, otherwise an
+/// agent or connector name), and when. Comments are added and deleted, never changed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+pub struct TaskComment {
+    pub id: String,
+    pub task_id: String,
+    #[serde(default)]
+    pub author: String,
+    pub body: String,
+    pub created_at: i64,
+}
+
 /// Theme colors as stored: `#RRGGBB` in upper case, at most three.
 pub(crate) fn normalized_theme_colors(colors: &[String]) -> Result<Vec<String>, CoreError> {
     if colors.len() > MAX_THEME_COLORS {

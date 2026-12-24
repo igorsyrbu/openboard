@@ -2,7 +2,8 @@ import OpenBoardCore
 import SwiftUI
 
 /// The selected work item, in a panel on the right that sits on the window's themed background like the
-/// sidebar, with its parts on Liquid Glass. Details edits the task; History lists every change.
+/// sidebar, with its parts on Liquid Glass. Details edits the task; Comments is its conversation;
+/// History lists every change.
 struct TaskPanel: View {
     let model: AppModel
     let task: TaskItem
@@ -12,7 +13,15 @@ struct TaskPanel: View {
 
     enum Tab: String, CaseIterable {
         case details = "Details"
+        case comments = "Comments"
         case history = "History"
+    }
+
+    private var tabOptions: [(value: Tab, title: String)] {
+        let count = model.comments(of: task).count
+        return Tab.allCases.map { tab in
+            (tab, tab == .comments && count > 0 ? "\(tab.rawValue) \(count)" : tab.rawValue)
+        }
     }
 
     static let width: CGFloat = 330
@@ -20,7 +29,7 @@ struct TaskPanel: View {
     var body: some View {
         VStack(spacing: 10) {
             HStack(spacing: 8) {
-                GlassTabs(selection: $tab, options: Tab.allCases.map { ($0, $0.rawValue) })
+                GlassTabs(selection: $tab, options: tabOptions)
                 Button {
                     model.openInSheet(task)
                 } label: {
@@ -53,6 +62,8 @@ struct TaskPanel: View {
                 // Kept across selections, not rebuilt per task: SwiftUI leaves a few observers behind
                 // each time a text field or scroll view joins the window.
                 TaskDetailView(model: model, task: task)
+            case .comments:
+                TaskCommentsView(model: model, task: task)
             case .history:
                 TaskHistoryView(model: model, task: task)
             }
@@ -61,6 +72,10 @@ struct TaskPanel: View {
         .frame(maxHeight: .infinity, alignment: .top)
         .environment(\.colorScheme, model.spaceScheme(tint: tint) ?? systemScheme)
         .onExitCommand { model.selectedTaskID = nil }
+        // Add Comment… (⇧⌘M) opens the Comments tab; its composer then takes the keyboard.
+        .onChange(of: model.commentComposerTaskID, initial: true) { _, id in
+            if id == task.id { tab = .comments }
+        }
         #if TEST_TOOLS
         .onReceive(NotificationCenter.default.publisher(for: Notification.Name("OpenBoardTestSelectHistoryTab"))) { _ in
             tab = .history
@@ -357,6 +372,126 @@ struct TaskDetailView: View {
 
     static func timestamp(_ millis: Int64) -> String {
         Date(timeIntervalSince1970: Double(millis) / 1000).formatted(date: .abbreviated, time: .shortened)
+    }
+}
+
+/// The work item's comments, oldest first, with a composer pinned below them. ⌘↩ or Post posts;
+/// Return starts a new line. What's typed stays with its task when another one is selected.
+struct TaskCommentsView: View {
+    let model: AppModel
+    let task: TaskItem
+
+    var body: some View {
+        let comments = model.comments(of: task)
+        VStack(spacing: 10) {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    if comments.isEmpty {
+                        ContentUnavailableView("No Comments Yet", systemImage: "bubble.left.and.bubble.right",
+                                               description: Text("Write the first one below. Agents add theirs here too."))
+                            .padding(.top, 40)
+                    } else {
+                        LazyVStack(spacing: 8) {
+                            ForEach(comments, id: \.id) { comment in
+                                GlassGroup { CommentRow(model: model, comment: comment) }
+                                    .id(comment.id)
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                    }
+                }
+                .scrollIndicators(.never)
+                .defaultScrollAnchor(.bottom)
+                // A new comment (yours, or an agent's) scrolls into view.
+                .onChange(of: comments.last?.id) { _, id in
+                    if let id { proxy.scrollTo(id, anchor: .bottom) }
+                }
+            }
+            CommentComposer(model: model, task: task)
+                .padding(.horizontal, 12)
+                .padding(.bottom, 12)
+        }
+    }
+}
+
+private struct CommentRow: View {
+    let model: AppModel
+    let comment: TaskComment
+    @ViewState private var isHovered = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: comment.author.isEmpty ? "person.crop.circle" : "sparkles")
+                    .foregroundStyle(.secondary)
+                    .frame(width: 16)
+                Text(AppModel.commentAuthor(comment))
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                Spacer()
+                if isHovered {
+                    Button {
+                        model.commentPendingDeletion = comment
+                    } label: {
+                        Image(systemName: "trash")
+                    }
+                    .glassButton(circle: true)
+                    .controlSize(.mini)
+                    .help("Delete Comment…")
+                    // No height in the row, so the row doesn't grow on hover (see `ChangeRow`).
+                    .frame(height: 0)
+                }
+                Text(TaskDetailView.timestamp(comment.createdAt))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            // Formatted and selectable, never raw Markdown.
+            MarkdownEditor(text: .constant(comment.body), isEditable: false)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .onHover { isHovered = $0 }
+        .contextMenu {
+            Button("Copy Text") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(comment.body, forType: .string)
+            }
+            Divider()
+            Button("Delete Comment…", role: .destructive) { model.commentPendingDeletion = comment }
+        }
+    }
+}
+
+private struct CommentComposer: View {
+    let model: AppModel
+    let task: TaskItem
+
+    var body: some View {
+        let draft = Binding(get: { model.commentDraft(for: task) }, set: { model.setCommentDraft($0, for: task) })
+        GlassGroup {
+            VStack(alignment: .leading, spacing: 8) {
+                MarkdownEditor(
+                    text: draft, placeholder: "Add a comment…", minHeight: 44, maxHeight: 160,
+                    onFocusChange: { isFocused in
+                        if isFocused, model.commentComposerTaskID == task.id { model.commentComposerTaskID = nil }
+                    },
+                    onSubmit: { model.postComment(on: task) },
+                    wantsFocus: model.commentComposerTaskID == task.id
+                )
+                HStack {
+                    Text("⌘↩ to post")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Post") { model.postComment(on: task) }
+                        .glassButton(prominent: true)
+                        .controlSize(.small)
+                        .disabled(!model.canPostComment(on: task))
+                }
+            }
+            .padding(12)
+        }
     }
 }
 

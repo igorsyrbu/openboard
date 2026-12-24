@@ -18,6 +18,13 @@ struct MarkdownEditor: NSViewRepresentable {
     var maxHeight: CGFloat?
     /// Called when the editor gains (true) or loses (false) the keyboard.
     var onFocusChange: (Bool) -> Void = { _ in }
+    /// False shows the text formatted and selectable, never as raw Markdown, and takes no typing.
+    var isEditable = true
+    /// ⌘↩ calls this (a comment composer posts). It takes ⌘↩ even when there's nothing to post,
+    /// so the key never reaches the menu's Mark as Done. Notes pass nil: ⌘↩ goes to the menu.
+    var onSubmit: (() -> Void)?
+    /// True takes the keyboard on the next update; `onFocusChange(true)` tells the caller it did.
+    var wantsFocus = false
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -30,6 +37,8 @@ struct MarkdownEditor: NSViewRepresentable {
         container.widthTracksTextView = true
         layout.addTextContainer(container)
         let view = MarkdownTextView(frame: .zero, textContainer: container)
+        view.isEditable = isEditable
+        view.isSelectable = true
         layout.delegate = context.coordinator
         view.delegate = context.coordinator
         view.coordinator = context.coordinator
@@ -49,7 +58,7 @@ struct MarkdownEditor: NSViewRepresentable {
         view.string = text
         view.typingAttributes = MarkdownStyler.baseAttributes
 
-        let scroll = NSScrollView()
+        let scroll = PassThroughScrollView()
         scroll.documentView = view
         scroll.drawsBackground = false
         // The theme can differ from the system's scheme; the text view resolves its label colors
@@ -90,6 +99,9 @@ struct MarkdownEditor: NSViewRepresentable {
         scroll.hasVerticalScroller = maxHeight != nil
         guard let view = scroll.documentView as? MarkdownTextView else { return }
         view.placeholder = placeholder
+        if view.isEditable != isEditable { view.isEditable = isEditable }
+        view.wantsFocus = wantsFocus
+        if wantsFocus, !view.isFocused { view.takeFocusSoon() }
         if !view.hasMarkedText(), view.string != text {
             let selection = view.selectedRanges
             // New text from outside (another work item, an agent): the old undo steps no longer fit it.
@@ -128,7 +140,7 @@ struct MarkdownEditor: NSViewRepresentable {
         }
 
         private func currentActiveRange(_ view: MarkdownTextView) -> NSRange? {
-            guard view.isFocused else { return nil }
+            guard view.isFocused, view.isEditable else { return nil }
             return (view.string as NSString).paragraphRange(for: view.selectedRange())
         }
 
@@ -195,10 +207,34 @@ struct MarkdownEditor: NSViewRepresentable {
     }
 }
 
+/// Scrolls only when it has a scroller (a capped editor); otherwise the wheel scrolls what holds it,
+/// so a list of read-only bodies scrolls as one.
+final class PassThroughScrollView: NSScrollView {
+    override func scrollWheel(with event: NSEvent) {
+        if hasVerticalScroller { super.scrollWheel(with: event) } else { nextResponder?.scrollWheel(with: event) }
+    }
+}
+
 final class MarkdownTextView: NSTextView {
     weak var coordinator: MarkdownEditor.Coordinator?
     var placeholder = "" { didSet { needsDisplay = true } }
     private(set) var isFocused = false
+    /// Set by `MarkdownEditor(wantsFocus:)`: take the keyboard, also once this view joins a window.
+    var wantsFocus = false
+
+    /// After the current update: making it first responder mid-update would change SwiftUI state then.
+    func takeFocusSoon() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.wantsFocus, !self.isFocused, let window = self.window else { return }
+            window.makeFirstResponder(self)
+        }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        // A newly shown editor (the Comments tab opening) gets its update before it has a window.
+        if wantsFocus, window != nil { takeFocusSoon() }
+    }
 
     override func becomeFirstResponder() -> Bool {
         let accepted = super.becomeFirstResponder()
@@ -219,8 +255,13 @@ final class MarkdownTextView: NSTextView {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        guard isFocused, event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command else {
+        guard isFocused, isEditable, event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command else {
             return super.performKeyEquivalent(with: event)
+        }
+        // Return (36) or the keypad's Enter (76).
+        if event.keyCode == 36 || event.keyCode == 76, let submit = coordinator?.parent.onSubmit {
+            if !hasMarkedText() { submit() }
+            return true
         }
         switch event.charactersIgnoringModifiers {
         case "b": wrapSelection(in: "**")

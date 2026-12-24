@@ -8,7 +8,7 @@ use crate::error::CoreError;
 use crate::feed::{self, Target};
 use crate::model::{
     AgentSession, Cycle, DEFAULT_PROJECT_ICON, ItemLink, Lane, LinkKind, Module, OutsideLink, PROJECT_COLORS, Pin,
-    PinKind, Project, TaskChange, TaskItem, TaskLabel, TaskStatus, suggested_key,
+    PinKind, Project, TaskChange, TaskComment, TaskItem, TaskLabel, TaskStatus, suggested_key,
 };
 
 pub(crate) type Migration = fn(&Connection) -> Result<(), CoreError>;
@@ -38,6 +38,7 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
     ensure_added_columns,
     ensure_module_archive_and_task_agent,
     add_task_number_index,
+    add_task_comments,
 ];
 
 pub(crate) const DEFAULT_LANES: [(&str, TaskStatus); 4] = [
@@ -312,6 +313,72 @@ fn add_task_agent(conn: &Connection) -> Result<(), CoreError> {
 /// The key of the claim that holds a task, so two sessions of one agent don't share a claim.
 fn add_task_agent_claim(conn: &Connection) -> Result<(), CoreError> {
     add_column(conn, "task", "agent_claim", "TEXT NOT NULL DEFAULT ''")
+}
+
+/// Comments on work items, oldest first per task. They go with their task.
+fn add_task_comments(conn: &Connection) -> Result<(), CoreError> {
+    conn.execute_batch(
+        r"
+        CREATE TABLE IF NOT EXISTS task_comment (
+            id         TEXT PRIMARY KEY,
+            task_id    TEXT NOT NULL REFERENCES task(id) ON DELETE CASCADE,
+            author     TEXT NOT NULL DEFAULT '',
+            body       TEXT NOT NULL,
+            created_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS task_comment_by_task ON task_comment (task_id, created_at);
+        ",
+    )?;
+    Ok(())
+}
+
+const COMMENT_COLUMNS: &str = "id, task_id, author, body, created_at";
+
+fn comment_from_row(row: &Row<'_>) -> rusqlite::Result<TaskComment> {
+    Ok(TaskComment {
+        id: row.get(0)?,
+        task_id: row.get(1)?,
+        author: row.get(2)?,
+        body: row.get(3)?,
+        created_at: row.get(4)?,
+    })
+}
+
+/// Comments of one task, or every comment in the store when `None`, oldest first.
+pub(crate) fn comments(conn: &Connection, task_id: Option<&str>) -> Result<Vec<TaskComment>, CoreError> {
+    let mut statement = conn.prepare_cached(&format!(
+        "SELECT {COMMENT_COLUMNS} FROM task_comment WHERE ?1 IS NULL OR task_id = ?1 ORDER BY created_at, rowid"
+    ))?;
+    let rows = statement.query_map([task_id], comment_from_row)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+pub(crate) fn comment(conn: &Connection, id: &str) -> Result<TaskComment, CoreError> {
+    conn.query_row(&format!("SELECT {COMMENT_COLUMNS} FROM task_comment WHERE id = ?1"), [id], comment_from_row)
+        .optional()?
+        .ok_or_else(|| CoreError::not_found(id))
+}
+
+/// Saves a comment and records it in the change feed (as `comment`, in its task's project).
+pub(crate) fn upsert_comment(conn: &Connection, comment: &TaskComment) -> Result<(), CoreError> {
+    in_write(conn, || {
+        let before = self::comment(conn, &comment.id).ok();
+        write_comment(conn, comment)?;
+        let project_id = task(conn, &comment.task_id)?.project_id;
+        let target = Target { entity: "comment", id: &comment.id, project_id: &project_id };
+        feed::record_row(conn, &target, before.as_ref(), comment, &[])
+    })
+}
+
+pub(crate) fn write_comment(conn: &Connection, comment: &TaskComment) -> Result<(), CoreError> {
+    conn.prepare_cached(&format!(
+        "INSERT INTO task_comment ({COMMENT_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT (id) DO UPDATE SET
+             task_id = excluded.task_id, author = excluded.author, body = excluded.body,
+             created_at = excluded.created_at"
+    ))?
+    .execute(params![comment.id, comment.task_id, comment.author, comment.body, comment.created_at])?;
+    Ok(())
 }
 
 /// Work item links: `blocks` and `relates` point at another task, `evidence` points at a URL or path.
@@ -1703,7 +1770,7 @@ pub(crate) fn set_pin_order(conn: &Connection, ordered_ids: &[String]) -> Result
 }
 
 /// Deletes one row of `entity` (`project`, `lane`, `label`, `cycle`, `module`, `task`, `pin`, or
-/// `link`, whose table is `item_link`), and records it. Returns how many rows went (0 or 1). What the database removes
+/// `link`, whose table is `item_link`, or `comment`, whose table is `task_comment`), and records it. Returns how many rows went (0 or 1). What the database removes
 /// with it (a project's lanes and tasks, a task's labels) goes the same way on every device.
 pub(crate) fn delete_row(conn: &Connection, entity: &str, id: &str) -> Result<usize, CoreError> {
     let (table, sql) = match entity {
@@ -1714,6 +1781,11 @@ pub(crate) fn delete_row(conn: &Connection, entity: &str, id: &str) -> Result<us
         "outside" => (
             "outside_link",
             "SELECT task.project_id FROM outside_link JOIN task ON task.id = outside_link.task_id WHERE outside_link.id = ?1"
+                .to_string(),
+        ),
+        "comment" => (
+            "task_comment",
+            "SELECT task.project_id FROM task_comment JOIN task ON task.id = task_comment.task_id WHERE task_comment.id = ?1"
                 .to_string(),
         ),
         // A link belongs to its source task's project.
@@ -1747,6 +1819,8 @@ fn keep_deleted(conn: &Connection, entity: &str, id: &str, project_id: &str) -> 
         "module" => module(conn, id).map(|row| (row.name.clone(), json(serde_json::to_value(row))))?,
         "task" => task(conn, id).map(|row| (row.title.clone(), json(serde_json::to_value(row))))?,
         "link" => item_link(conn, id).map(|row| (row.kind.as_str().to_string(), json(serde_json::to_value(row))))?,
+        // Shown as just "comment": the text stays in the kept row, not in what History lists.
+        "comment" => comment(conn, id).map(|row| ("comment".to_string(), json(serde_json::to_value(row))))?,
         "outside" => outside_link(conn, id)
             .map(|row| (format!("{} {}", row.connector, row.outside_id), json(serde_json::to_value(row))))?,
         _ => (String::new(), json(serde_json::to_value(pin(conn, id)?))),

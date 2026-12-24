@@ -229,6 +229,9 @@ fn dispatch(store: &ProjectStore, method: &str, args: &Value) -> Result<Result<V
             a.get("target_ref")?,
         )),
         "delete_item_link" => to_json(store.delete_item_link(a.get("id")?)),
+        "comments" => to_json(store.comments(a.get("task_id")?)),
+        "add_comment" => to_json(store.add_comment(a.get("task_id")?, a.get("body")?)),
+        "delete_comment" => to_json(store.delete_comment(a.get("id")?)),
         "blocked_task_ids" => to_json(store.blocked_task_ids(a.get("project_id")?)),
         "outside_links" => to_json(store.outside_links(a.get("task_id")?, a.get("connector")?)),
         "outside_link" => to_json(store.outside_link(a.get("connector")?, a.get("outside_id")?)),
@@ -564,5 +567,22 @@ mod tests {
         let labels = ok(call(&store, "labels", &json!({ "project_id": project["id"] })));
         let names: Vec<_> = labels.as_array().unwrap().iter().map(|label| label["name"].clone()).collect();
         assert_eq!(names, [json!("Defect"), json!("Design")]);
+    }
+
+    #[test]
+    fn adds_lists_and_deletes_comments() {
+        let store = store();
+        let project = ok(call(&store, "create_project", &json!({ "name": "Website" })));
+        let lanes = ok(call(&store, "lanes", &json!({ "project_id": project["id"] })));
+        let task =
+            ok(call(&store, "create_task", &json!({ "lane_id": lanes[1]["id"], "title": "A", "at_top": false })));
+        let comment = ok(call(&store, "add_comment", &json!({ "task_id": task["id"], "body": "Hi" })));
+        assert_eq!(ok(call(&store, "comments", &json!({ "task_id": task["id"] })))[0]["body"], "Hi");
+        assert_eq!(
+            call(&store, "add_comment", &json!({ "task_id": task["id"], "body": " " }))["error"]["kind"],
+            "invalid_input"
+        );
+        ok(call(&store, "delete_comment", &json!({ "id": comment["id"] })));
+        assert_eq!(ok(call(&store, "comments", &json!({ "task_id": null }))), json!([]));
     }
 }

@@ -389,6 +389,15 @@ private struct TaskAndErrorPrompts: ViewModifier {
             } message: { _ in
                 Text("You can’t undo this. Turn off this question in Settings > General.")
             }
+            .confirmationDialog(
+                "Delete this comment?",
+                isPresented: isPresent(model, \.commentPendingDeletion),
+                presenting: model.commentPendingDeletion
+            ) { comment in
+                Button("Delete Comment", role: .destructive) { model.deleteComment(comment) }
+            } message: { comment in
+                Text("The comment by \(AppModel.commentAuthor(comment)) is removed from this work item on every device.")
+            }
             .alert("Something Went Wrong", isPresented: isPresent(model, \.errorMessage), presenting: model.errorMessage) { _ in
                 Button("OK") {}
             } message: { message in

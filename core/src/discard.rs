@@ -60,7 +60,7 @@ pub(crate) fn discard(conn: &Connection, after: i64) -> Result<Discarded, CoreEr
                 "project" => {
                     projects.insert(line.entity_id.clone());
                 }
-                "task" | "pin" | "link" | "outside" => {
+                "task" | "pin" | "link" | "outside" | "comment" => {
                     items.insert((line.entity.clone(), line.entity_id.clone()));
                 }
                 _ => {
@@ -73,7 +73,7 @@ pub(crate) fn discard(conn: &Connection, after: i64) -> Result<Discarded, CoreEr
         for task in &tasks {
             let mut statement = conn.prepare(
                 "SELECT DISTINCT entity, entity_id FROM change_feed
-                 WHERE entity IN ('pin', 'link', 'outside') AND op = 'create' AND instr(new, ?1) > 0",
+                 WHERE entity IN ('pin', 'link', 'outside', 'comment') AND op = 'create' AND instr(new, ?1) > 0",
             )?;
             for row in statement.query_map([task], |row| Ok((row.get(0)?, row.get(1)?)))? {
                 items.insert(row?);
@@ -474,5 +474,20 @@ mod tests {
         let error = b.discard_changes(after).unwrap_err().to_string();
         assert!(error.contains("came in after"), "{error}");
         assert_eq!(b.discard_changes(end(&b)).unwrap().discarded, 0, "nothing after the end");
+    }
+
+    #[test]
+    fn a_comment_made_away_is_taken_back_and_a_deleted_one_comes_back() {
+        let (a, b, project) = shared();
+        let first = tasks(&a, &project)[0].id.clone();
+        let kept = a.add_comment(first.clone(), "Kept".into()).unwrap();
+        sync(&a, &b);
+        let after = end(&b);
+        tick();
+        b.add_comment(first.clone(), "Made away".into()).unwrap();
+        b.delete_comment(kept.id.clone()).unwrap();
+        b.discard_changes(after).unwrap();
+        assert_eq!(b.comments(None).unwrap(), vec![kept]);
+        assert_eq!(end(&b), after);
     }
 }

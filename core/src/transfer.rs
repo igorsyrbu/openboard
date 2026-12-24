@@ -7,19 +7,19 @@ use crate::db;
 use crate::error::CoreError;
 use crate::model::{
     AgentSession, Cycle, DEFAULT_PROJECT_ICON, ItemLink, Lane, LinkKind, Module, OutsideLink, PROJECT_COLORS, Pin,
-    Project, TaskChange, TaskItem, TaskLabel, TaskStatus, normalize_agent, normalized_key, normalized_theme_colors,
-    required_text, suggested_key, validate_cycle_dates, validate_date,
+    Project, TaskChange, TaskComment, TaskItem, TaskLabel, TaskStatus, normalize_agent, normalized_key,
+    normalized_theme_colors, required_text, suggested_key, validate_cycle_dates, validate_date,
 };
 
 const FORMAT: &str = "openboard";
 /// Version 2 added lanes, version 3 project keys, task numbers, labels, and five priorities,
 /// version 4 task types, cycles, and modules, version 5 project themes, version 6 sidebar pins, version 7 task history, version 8 archived tasks,
 /// version 9 the agent that holds a task, version 10 commit metadata, version 11 history actor, version 12 work item links,
-/// version 13 History outcomes and outside links, version 14 archived modules.
+/// version 13 History outcomes and outside links, version 14 archived modules, version 15 comments.
 /// Older files still import:
 /// tasks land in lanes by status and get keys and numbers on the way in, and projects get the
 /// default theme.
-const VERSION: u32 = 14;
+const VERSION: u32 = 15;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 #[serde(rename_all = "lowercase")]
@@ -60,6 +60,9 @@ struct ExportFile {
     /// Version 13: tasks' links to items outside OpenBoard, made by connectors.
     #[serde(default)]
     outside_links: Vec<OutsideLink>,
+    /// Version 15: comments on work items.
+    #[serde(default)]
+    comments: Vec<TaskComment>,
 }
 
 pub(crate) fn export(connection: &Connection) -> Result<String, CoreError> {
@@ -94,6 +97,10 @@ fn export_projects(connection: &Connection, only: Option<&str>) -> Result<String
         .into_iter()
         .filter(|l| exported_task_ids.contains(l.task_id.as_str()))
         .collect();
+    let comments = db::comments(connection, None)?
+        .into_iter()
+        .filter(|c| exported_task_ids.contains(c.task_id.as_str()))
+        .collect();
     let file = ExportFile {
         format: FORMAT.into(),
         version: VERSION,
@@ -108,6 +115,7 @@ fn export_projects(connection: &Connection, only: Option<&str>) -> Result<String
         history,
         links,
         outside_links,
+        comments,
     };
     serde_json::to_string_pretty(&file).map_err(|error| CoreError::Storage { message: error.to_string() })
 }
@@ -127,11 +135,16 @@ fn record_replaced(connection: &Connection, file: &ExportFile) -> Result<(), Cor
         .chain(file.pins.iter().map(|item| item.id.as_str()))
         .chain(file.links.iter().map(|item| item.id.as_str()))
         .chain(file.outside_links.iter().map(|item| item.id.as_str()))
+        .chain(file.comments.iter().map(|item| item.id.as_str()))
         .collect();
     let kept_projects: HashSet<&str> = file.projects.iter().map(|project| project.id.as_str()).collect();
-    for entity in ["project", "outside_link", "link", "pin", "task", "label", "cycle", "module", "lane"] {
+    for entity in ["project", "comment", "outside_link", "link", "pin", "task", "label", "cycle", "module", "lane"] {
         let sql = match entity {
             "project" => "SELECT id, id FROM project".to_string(),
+            "comment" => {
+                "SELECT task_comment.id, task.project_id FROM task_comment JOIN task ON task.id = task_comment.task_id"
+                    .to_string()
+            }
             "link" => {
                 "SELECT item_link.id, task.project_id FROM item_link JOIN task ON task.id = item_link.source_item"
                     .to_string()
@@ -164,7 +177,7 @@ pub(crate) fn import(connection: &mut Connection, json: &str, mode: ImportMode) 
     if mode == ImportMode::Replace {
         record_replaced(&transaction, &file)?;
         transaction.execute_batch(
-            "DELETE FROM outside_link; DELETE FROM item_link; DELETE FROM task_change; DELETE FROM pin; DELETE FROM task; DELETE FROM label; \
+            "DELETE FROM task_comment; DELETE FROM outside_link; DELETE FROM item_link; DELETE FROM task_change; DELETE FROM pin; DELETE FROM task; DELETE FROM label; \
              DELETE FROM cycle; DELETE FROM module; DELETE FROM lane; DELETE FROM project;",
         )?;
     }
@@ -301,6 +314,12 @@ pub(crate) fn import(connection: &mut Connection, json: &str, mode: ImportMode) 
         let clash = saved.is_some_and(|saved| saved.id != link.id);
         if !clash && !link.outside_id.trim().is_empty() && db::task(&transaction, &link.task_id).is_ok() {
             db::upsert_outside_link(&transaction, &link)?;
+        }
+    }
+    // A comment whose task is missing, or whose text is blank, is dropped, not an error.
+    for comment in &file.comments {
+        if crate::store::check_new_comment(&transaction, comment).is_ok() {
+            db::upsert_comment(&transaction, comment)?;
         }
     }
     transaction.commit()?;
@@ -664,5 +683,39 @@ mod tests {
         let legacy_history = legacy_store.task_history("t1".into()).unwrap();
         assert_eq!(legacy_history.len(), 1);
         assert_eq!(legacy_history[0].actor, "");
+    }
+
+    #[test]
+    fn comments_survive_export_and_import_and_old_files_still_load() {
+        let source = seeded_store();
+        let task = source.tasks(source.projects(false).unwrap()[0].id.clone()).unwrap().remove(0);
+        source.set_actor("claude");
+        let comment = source.add_comment(task.id.clone(), "Check the hero".into()).unwrap();
+        let file: serde_json::Value = serde_json::from_str(&source.export_json().unwrap()).unwrap();
+        assert_eq!(file["version"], VERSION);
+        assert_eq!(file["comments"][0]["body"], "Check the hero");
+
+        let target = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        target.import_json(source.export_json().unwrap(), ImportMode::Replace).unwrap();
+        assert_eq!(target.comments(None).unwrap(), vec![comment.clone()]);
+        target.import_json(source.export_json().unwrap(), ImportMode::Merge).unwrap();
+        assert_eq!(target.comments(None).unwrap(), vec![comment.clone()]);
+
+        // One project's export carries only its tasks' comments.
+        let other = source.projects(true).unwrap().into_iter().find(|p| p.id != task.project_id).unwrap();
+        let one: serde_json::Value = serde_json::from_str(&source.export_project_json(other.id).unwrap()).unwrap();
+        assert!(one["comments"].as_array().is_none_or(|comments| comments.is_empty()));
+
+        // A comment on a task the file doesn't have is dropped; a file without comments loads.
+        let mut orphan = file.clone();
+        orphan["comments"][0]["task_id"] = serde_json::json!("missing");
+        let fresh = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        fresh.import_json(orphan.to_string(), ImportMode::Replace).unwrap();
+        assert!(fresh.comments(None).unwrap().is_empty());
+        let mut older = file;
+        older["version"] = serde_json::json!(14);
+        older.as_object_mut().unwrap().remove("comments");
+        fresh.import_json(older.to_string(), ImportMode::Replace).unwrap();
+        assert_eq!(fresh.tasks(task.project_id).unwrap().len(), 1);
     }
 }

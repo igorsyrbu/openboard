@@ -23,14 +23,14 @@ in any app; every ❌ below is an absent feature, not a broken one.
 
 ## Summary
 
-Counts generated mechanically from the tables below (122 feature rows; a cell's first
+Counts generated mechanically from the tables below (124 feature rows; a cell's first
 symbol decides it, so "❌ GUI · ✅ CLI" counts as ❌).
 
 | Platform | ✅ Full | ◐ Partial | ❌ Missing in GUI | Rows |
 |---|---|---|---|---|
-| macOS | 99 | 11 | 13 | 123 |
-| Windows | 79 | 25 | 19 | 123 |
-| Linux | 28 | 49 | 46 | 123 |
+| macOS | 100 | 11 | 13 | 124 |
+| Windows | 79 | 25 | 20 | 124 |
+| Linux | 28 | 49 | 47 | 124 |
 
 Headline gaps:
 
@@ -115,7 +115,8 @@ Headline gaps:
 
 | Feature | macOS | Windows | Linux |
 |---|---|---|---|
-| Inspector panel with Details/History tabs | ✅ 330pt right-side panel, Board tab (Kanban or List) | ✅ 356px column, Board tab (Kanban or List) | ✅ 360px column beside the page |
+| Inspector panel with Details/History tabs | ✅ 330pt right-side panel, Board tab (Kanban or List); also a Comments tab | ✅ 356px column, Board tab (Kanban or List) | ✅ 360px column beside the page |
+| Comments on work items (add, read, delete) | ✅ Comments tab in the task panel: oldest first, author and time, Markdown composer (⌘↩ or Post), delete with confirmation, Task › Add Comment… (⇧⌘M) | ❌ CLI (`comment`, `show`; MCP `add_comment`); bridge has `comments`, `add_comment`, `delete_comment`, not wrapped in C# | ❌ CLI (`comment`, `show`; MCP `add_comment`) |
 | Expand panel to full edit sheet (⌘O) | ✅ | ✅ Ctrl+O | ❌ no expand sheet anywhere |
 | Title/notes autosave with dirty indicator | ✅ 2s pause, Return, blur, or ✓ | ✅ 2s pause, ✓ buttons, Return, blur | ◐ Return or focus-leave only (title, notes, due); no ✓, no timer |
 | Status/Type/Priority/Module editing in panel | ✅ status moves task to top of lane | ✅ status moves task to top of lane | ✅ status moves task to end of lane |
@@ -251,6 +252,9 @@ binary on all three platforms, and the GUIs above simply don't expose them.
 - **Sync feed:** `changes` (with `--follow`, `--connector`), `apply`, hybrid clocks and
   per-field last-writer-wins are `pub(crate)` in the core — CLI and connectors only. GUIs
   instead poll `data_version()` once a second.
+- **Comments:** `comments`, `add_comment`, `delete_comment` on the store (UniFFI and FFI); the
+  CLI and MCP add and read them (`comment`, `show`, `add_comment`) but never delete. Only the
+  macOS GUI shows them; Windows doesn't wrap them in C#, Linux doesn't call them.
 - **Batch:** `openboard batch` (one transaction, `$N.field` references) — CLI/connector only.
 - **Agent-only tools:** `claim_task`, `set_agent_session` (Working/Blocked). No shipped GUI
   calls them: macOS uses `claim_task` only in seed data and never calls
