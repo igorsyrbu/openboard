@@ -33,6 +33,8 @@ public sealed class ProjectStore : IDisposable
     public List<Project> Projects(bool includeArchived) => Call<List<Project>>("projects", new { include_archived = includeArchived });
     public Project CreateProject(string name) => Call<Project>("create_project", new { name });
     public Project CreateProjectFrom(NewProject draft) => Call<Project>("create_project_from", new { draft });
+    /// The key as it would be saved; throws with what's wrong with it.
+    public string CheckProjectKey(string key) => Call<string>("check_project_key", new { key });
     public string SuggestProjectKey(string name) => Call<string>("suggest_project_key", new { name });
     public Project RenameProject(string id, string name) => Call<Project>("rename_project", new { id, name });
     public Project UpdateProject(Project project) => Call<Project>("update_project", new { project });

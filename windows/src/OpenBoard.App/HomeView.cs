@@ -14,6 +14,7 @@ public sealed class HomeView
     private readonly TextBlock previewKey = new() { FontSize = 12 };
     private readonly Border previewIcon = new();
     private FrameworkElement? draftPreview;
+    private bool draftPreviewIsDark;
     private readonly ScrollViewer scroll = new() { HorizontalScrollMode = ScrollMode.Disabled };
     private readonly ContentControl host = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch };
 
@@ -103,7 +104,16 @@ public sealed class HomeView
         {
             if (Model.ProjectDraft is not null)
             {
-                host.Content = draftPreview ??= DraftPreview();
+                // Its colors are the theme's, so another theme draws it again.
+                if (draftPreview is null || draftPreviewIsDark != Ui.IsDark)
+                {
+                    host.Content = null;
+                    foreach (var part in new FrameworkElement[] { previewName, previewHint, previewKey, previewIcon })
+                        if (part.Parent is Panel panel) panel.Children.Remove(part);
+                    draftPreview = DraftPreview();
+                    draftPreviewIsDark = Ui.IsDark;
+                }
+                host.Content = draftPreview;
                 UpdateDraftPreview();
                 return;
             }

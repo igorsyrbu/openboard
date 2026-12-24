@@ -1021,10 +1021,12 @@ public sealed class AppModel : INotifyPropertyChanged
         get
         {
             if (!DraftKeyEdited || ProjectDraft is not { } draft) return null;
-            var key = draft.Key.Trim();
-            if (key.Length == 0 || !char.IsAsciiLetter(key[0])) return "Start the key with a letter.";
-            if (key.Length > 5 || !key.All(char.IsAsciiLetterOrDigit)) return "Use up to 5 letters or digits.";
-            return null;
+            try
+            {
+                Store.CheckProjectKey(draft.Key);
+                return null;
+            }
+            catch (CoreException error) { return error.UserMessage; }
         }
     }
 
