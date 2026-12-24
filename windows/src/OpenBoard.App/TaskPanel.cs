@@ -273,12 +273,16 @@ public sealed class TaskPanel
 
     public void ApplyLanguage()
     {
+        root.Id("task-panel", L10n.Get("Panel_AccessibleName"));
         detailsTab.Text = L10n.Get("Panel_Details");
         historyTab.Text = L10n.Get("Panel_History");
         breadcrumbChevron.Glyph = L10n.Chevron();
         notesHeading.Text = L10n.Get("Panel_Notes");
+        notes.Element.Id("panel-notes", L10n.Get("Panel_Notes"));
         linksHeading.Text = L10n.Get("Panel_Links");
         attachmentsHeading.Text = L10n.Get("Panel_Attachments");
+        attachmentsCard.Id("panel-attachments", L10n.Get("Panel_Attachments"));
+        historyScroll.Id("panel-history", L10n.Get("Panel_HistoryAccessible"));
         attachImage.Tip(L10n.Get("Panel_AttachImageTip"));
         addAttachment.Tip(L10n.Get("Panel_AttachFileTip"));
         title.PlaceholderText = L10n.Get("Panel_TitlePlaceholder");
@@ -308,6 +312,7 @@ public sealed class TaskPanel
     {
         due.Language = L10n.FormatCulture.Name;
         due.DateFormat = L10n.DatePickerFormat;
+        due.FirstDayOfWeek = (Windows.Globalization.DayOfWeek)(int)L10n.FormatCulture.DateTimeFormat.FirstDayOfWeek;
     }
 
     private void ApplyTheme()

@@ -221,11 +221,11 @@ public sealed class MainWindow : Window
         titleBar.Children.Add(icon);
         Grid.SetColumn(titleBarName, 2);
         titleBar.Children.Add(titleBarName);
-        Grid.SetColumn(sidebarToggleButton, 2);
+        Grid.SetColumn(sidebarToggleButton, 3);
         titleBar.Children.Add(sidebarToggleButton);
-        Grid.SetColumn(menuBar, 3);
+        Grid.SetColumn(menuBar, 4);
         titleBar.Children.Add(menuBar);
-        Grid.SetColumn(search, 4);
+        Grid.SetColumn(search, 5);
         search.HorizontalAlignment = HorizontalAlignment.Stretch;
         titleBar.Children.Add(search);
         Root.Children.Add(titleBar);
@@ -490,8 +490,11 @@ public sealed class MainWindow : Window
         if (scale <= 0) scale = 1.0;
         var left = AppWindow.TitleBar.LeftInset / scale;
         var right = AppWindow.TitleBar.RightInset / scale;
-        if (left <= 0 && right <= 0) right = 140;
         var rtl = Root.FlowDirection == FlowDirection.RightToLeft;
+        if (left <= 0 && right <= 0)
+        {
+            if (rtl) left = 140; else right = 140;
+        }
         titleBarStartInset.Width = new GridLength(rtl ? right : left);
         titleBarEndInset.Width = new GridLength(rtl ? left : right);
     }

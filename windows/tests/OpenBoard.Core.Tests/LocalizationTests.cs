@@ -197,7 +197,7 @@ public class LocalizationTests : IDisposable
             Assert.Equal(time, moment.ToString("t", L10n.FormatCulture).Replace('\u202f', ' '));
             Assert.Equal(date, moment.ToString("d", L10n.FormatCulture));
             Assert.Equal(picker, L10n.DatePickerFormat);
-            Assert.Contains("Dec", Day.ShortDate(moment, includeYearIfDifferent: false));
+            Assert.Equal(region == "en-US" ? "Dec 13, 2026" : "13 Dec 2026", Day.ShortDate(moment, includeYearIfDifferent: false));
             Assert.Equal(culture.DateTimeFormat.FirstDayOfWeek, L10n.FormatCulture.DateTimeFormat.FirstDayOfWeek);
             Assert.Equal(L10n.FormatCulture, CultureInfo.CurrentCulture);
         }
@@ -231,9 +231,17 @@ public class LocalizationTests : IDisposable
             Assert.StartsWith("13 ", Day.ShortDate(sample));
         }
 
-        L10n.ApplySetting("en");
+        if (Installed("zh-Hans"))
+        {
+            L10n.ApplySetting("zh-Hans");
+            Assert.Equal("已删除", Names.HistoryTitle("deleted"));
+        }
+
+        L10n.ApplySetting("en", CultureInfo.GetCultureInfo("en-US"), CultureInfo.GetCultureInfo("en-US"));
         Assert.Equal("High", Names.HistoryValue("priority", "High"));
+        Assert.Equal("Deleted", Names.HistoryTitle("deleted"));
         Assert.Equal("Dec 13", Day.ShortDate(sample));
+        L10n.ApplySetting("en");
     }
 
     [Fact]

@@ -461,7 +461,7 @@ public sealed class ProjectView
         if (hiddenOlder > 0)
         {
             var window = Settings.Choice(SettingKey.DoneWindow, DoneWindow.Month);
-            list.Children.Add(Ui.Caption(L10n.Format("Board_OlderHiddenFormat", hiddenOlder, window.Title().ToLower(L10n.Culture)), Ui.TextTertiary).Margin(8, 6, 8, 4));
+            list.Children.Add(Ui.Caption(L10n.Format("Board_OlderHidden", hiddenOlder, window.Title().ToLower(L10n.Culture)), Ui.TextTertiary).Margin(8, 6, 8, 4));
         }
 
         var viewport = Ui.Scroll(list);
@@ -787,12 +787,13 @@ public sealed class ProjectView
                 chevron.Width = 12;
                 chevron.Height = 12;
                 chevron.RenderTransformOrigin = new Point(0.5, 0.5);
-                var chevronRotate = new RotateTransform { Angle = collapsed ? 0 : 90 };
+                var expandedAngle = L10n.IsRtl ? -90.0 : 90.0;
+                var chevronRotate = new RotateTransform { Angle = collapsed ? 0 : expandedAngle };
                 chevron.RenderTransform = chevronRotate;
                 if (animateDone && ((collapsed && previousDone == DoneDisplay.Expanded) || (!collapsed && previousDone == DoneDisplay.Collapsed)))
                 {
-                    var fromA = collapsed ? 90.0 : 0.0;
-                    var toA = collapsed ? 0.0 : 90.0;
+                    var fromA = collapsed ? expandedAngle : 0.0;
+                    var toA = collapsed ? 0.0 : expandedAngle;
                     chevronRotate.Angle = fromA;
                     chevronRotations.Add((chevronRotate, fromA, toA));
                 }

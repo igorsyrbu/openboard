@@ -604,6 +604,10 @@
     <value>Agent</value>
     <comment>History field: agent</comment>
   </data>
+  <data name="History_Field_Deleted" xml:space="preserve">
+    <value>Deleted</value>
+    <comment>History field: deleted</comment>
+  </data>
   <data name="Tab_Overview" xml:space="preserve">
     <value>Overview</value>
     <comment>Project tab: Overview</comment>

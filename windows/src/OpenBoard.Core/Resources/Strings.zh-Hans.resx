@@ -604,6 +604,10 @@
     <value>智能体</value>
     <comment>History field: agent</comment>
   </data>
+  <data name="History_Field_Deleted" xml:space="preserve">
+    <value>已删除</value>
+    <comment>History field: deleted</comment>
+  </data>
   <data name="Tab_Overview" xml:space="preserve">
     <value>概览</value>
     <comment>Project tab: Overview</comment>

@@ -204,8 +204,11 @@ public sealed class SettingsWindow : Window
         if (scale <= 0) scale = 1.0;
         var left = AppWindow.TitleBar.LeftInset / scale;
         var right = AppWindow.TitleBar.RightInset / scale;
-        if (left <= 0 && right <= 0) right = 140;
         var rtl = root.FlowDirection == FlowDirection.RightToLeft;
+        if (left <= 0 && right <= 0)
+        {
+            if (rtl) left = 140; else right = 140;
+        }
         titleBarStartInset.Width = new GridLength(rtl ? right : left);
         titleBarEndInset.Width = new GridLength(rtl ? left : right);
     }
