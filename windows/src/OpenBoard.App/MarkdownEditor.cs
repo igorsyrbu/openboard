@@ -176,6 +176,17 @@ public sealed class MarkdownEditor
     }
 
 
+    /// Writes the toolbar and the text again after the app's language changed.
+    public void ApplyLanguage()
+    {
+        HideLinkBar();
+        toolbar.Children.Clear();
+        linkBar.Children.Clear();
+        linkBar.ColumnDefinitions.Clear();
+        BuildToolbar();
+        RefreshTheme();
+    }
+
     public void RefreshTheme()
     {
         if (editing || text.Length == 0) Restyle(force: true);
@@ -505,6 +516,9 @@ public sealed class MarkdownEditor
     {
         var images = MarkdownStyler.Images(text, line.Start, line.Start + line.Length);
         var from = line.Start + PrefixLength(line);
+        // A line reads the way its own text does; one without letters follows the app's language.
+        var isRtl = L10n.DetectRtlContent(text.AsSpan(from, Math.Max(0, line.Start + line.Length - from))) ?? L10n.IsRtl;
+        var lineFlow = isRtl ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
         FrameworkElement content = images.Count == 0
             ? TextLine(result, line, from, line.Start + line.Length)
             : LineWithImages(result, line, images, from);
@@ -561,11 +575,13 @@ public sealed class MarkdownEditor
             };
             content = ListRow(indent, hit, content);
         }
+        content.FlowDirection = lineFlow;
         if (line.IsQuote)
         {
             return new Border
             {
                 Child = content,
+                FlowDirection = lineFlow,
                 BorderBrush = Ui.ControlStrong,
                 BorderThickness = new Thickness(3, 0, 0, 0),
                 Padding = new Thickness(10, 2, 0, 2),
@@ -628,6 +644,7 @@ public sealed class MarkdownEditor
         var block = new TextBlock
         {
             TextWrapping = TextWrapping.Wrap,
+            TextReadingOrder = TextReadingOrder.DetectFromContent,
             FontSize = BodySize,
             LineHeight = 20,
             Foreground = line.IsQuote ? Ui.TextSecondary : Ui.TextPrimary,
@@ -752,7 +769,7 @@ public sealed class MarkdownEditor
 
     private FrameworkElement CodePanel(MdResult result, List<MdLine> lines, string language, string code)
     {
-        var body = new StackPanel();
+        var body = new StackPanel { FlowDirection = FlowDirection.LeftToRight };
         foreach (var line in lines)
         {
             var block = new TextBlock { FontFamily = Ui.Mono, FontSize = 13, Foreground = Ui.TextPrimary, TextWrapping = TextWrapping.Wrap };
@@ -762,21 +779,21 @@ public sealed class MarkdownEditor
         }
         var copy = new Button
         {
-            Content = Ui.Row(6, Ui.Icon("", 12), Ui.Text("Copy", 12)),
+            Content = Ui.Row(6, Ui.Icon("", 12), Ui.Text(L10n.Get("Common_Copy"), 12)),
             Padding = new Thickness(8, 3, 8, 3),
             Background = Ui.Transparent,
             BorderThickness = new Thickness(0),
-        }.Tip("Copy code").Id("notes-copy-code");
+        }.Tip(L10n.Get("Markdown_CopyCodeTip")).Id("notes-copy-code");
         copy.Click += async (_, _) =>
         {
             var package = new DataPackage();
             package.SetText(code);
             Clipboard.SetContent(package);
-            copy.Content = Ui.Row(6, Ui.Icon("", 12), Ui.Text("Copied", 12));
+            copy.Content = Ui.Row(6, Ui.Icon("", 12), Ui.Text(L10n.Get("Common_Copied"), 12));
             await Task.Delay(1500);
-            copy.Content = Ui.Row(6, Ui.Icon("", 12), Ui.Text("Copy", 12));
+            copy.Content = Ui.Row(6, Ui.Icon("", 12), Ui.Text(L10n.Get("Common_Copy"), 12));
         };
-        var header = Ui.Columns("*,auto", Ui.Caption(language.Length == 0 ? "code" : language, Ui.TextTertiary).Align(vertical: VerticalAlignment.Center), copy);
+        var header = Ui.Columns("*,auto", Ui.Caption(language.Length == 0 ? L10n.Get("Markdown_DefaultCodeLang") : language, Ui.TextTertiary).Align(vertical: VerticalAlignment.Center), copy);
         return new Border
         {
             Child = Ui.Column(4, header, body),
@@ -791,17 +808,17 @@ public sealed class MarkdownEditor
 
     private void BuildToolbar()
     {
-        toolbar.Children.Add(Tool("B", "Bold (Ctrl+B)", () => WrapSelection("**")));
-        toolbar.Children.Add(Tool("I", "Italic (Ctrl+I)", () => WrapSelection("*")));
+        toolbar.Children.Add(Tool("B", L10n.Get("Notes_BoldTip"), () => WrapSelection("**")));
+        toolbar.Children.Add(Tool("I", L10n.Get("Notes_ItalicTip"), () => WrapSelection("*")));
         var size = new Button
         {
-            Content = "Size",
+            Content = L10n.Get("Notes_Size"),
             Padding = new Thickness(8, 2, 8, 2),
             MinWidth = 0,
             MinHeight = 28,
-        }.Tip("Text size").Id("notes-size");
+        }.Tip(L10n.Get("Notes_SizeTip")).Id("notes-size");
         var menu = new MenuFlyout();
-        foreach (var (label, level) in new[] { ("Body", 0), ("Heading 1", 1), ("Heading 2", 2), ("Heading 3", 3) })
+        foreach (var (label, level) in new[] { (L10n.Get("Notes_Body"), 0), (L10n.Format("Notes_Heading", 1), 1), (L10n.Format("Notes_Heading", 2), 2), (L10n.Format("Notes_Heading", 3), 3) })
         {
             var item = new MenuFlyoutItem { Text = label };
             item.Click += (_, _) => ApplyHeading(level);
@@ -809,11 +826,11 @@ public sealed class MarkdownEditor
         }
         size.Flyout = menu;
         toolbar.Children.Add(size);
-        toolbar.Children.Add(Tool("•", "Bulleted list", () => ApplyList("- ")));
-        toolbar.Children.Add(Tool("1.", "Numbered list", () => ApplyList("1. ")));
-        linkButton = Tool("Link", "Add link (Ctrl+Shift+K)", ShowLinkBar);
+        toolbar.Children.Add(Tool("•", L10n.Get("Notes_BulletedList"), () => ApplyList("- ")));
+        toolbar.Children.Add(Tool("1.", L10n.Get("Notes_NumberedList"), () => ApplyList("1. ")));
+        linkButton = Tool(L10n.Get("Notes_Link"), L10n.Get("Notes_LinkTip"), ShowLinkBar);
         toolbar.Children.Add(linkButton);
-        toolbar.Children.Add(Tool("Image", "Add image", () => _ = InsertImage()));
+        toolbar.Children.Add(Tool(L10n.Get("Notes_Image"), L10n.Get("Notes_ImageTip"), () => _ = InsertImage()));
         BuildLinkBar();
     }
 
@@ -823,8 +840,8 @@ public sealed class MarkdownEditor
         linkBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         linkBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         linkUrl = new TextBox { PlaceholderText = "https://", Text = "https://" }.Id("notes-link-url");
-        var add = new Button { Content = "Add" }.Id("notes-link-add");
-        var cancel = new Button { Content = "Cancel" }.Id("notes-link-cancel");
+        var add = new Button { Content = L10n.Get("Common_Add") }.Id("notes-link-add");
+        var cancel = new Button { Content = L10n.Get("Common_Cancel") }.Id("notes-link-cancel");
         add.Click += (_, _) => ApplyLink();
         cancel.Click += (_, _) =>
         {
@@ -938,7 +955,7 @@ public sealed class MarkdownEditor
         EnsureEditing();
         if (notesTaskId() is not { } taskId)
         {
-            shell.ShowError("Create the work item before adding an image.");
+            shell.ShowError(L10n.Get("Notes_ImageNeedsTask"));
             return;
         }
         var picker = new FileOpenPicker();
@@ -949,7 +966,7 @@ public sealed class MarkdownEditor
         var local = await PickerPath.LocalAsync(file);
         if (local is null)
         {
-            shell.ShowError("Could not read the selected image.");
+            shell.ShowError(L10n.Get("Notes_ImageUnreadable"));
             return;
         }
         try
@@ -983,7 +1000,7 @@ public sealed class MarkdownEditor
 
     private FrameworkElement ImageView(string source, string alt)
     {
-        var caption = string.IsNullOrWhiteSpace(alt) ? "Image" : alt;
+        var caption = string.IsNullOrWhiteSpace(alt) ? L10n.Get("Notes_Image") : alt;
         if (AttachmentImagePath(source) is not { } path)
         {
             return Ui.Text(caption, 13, null, Ui.TextSecondary, wrap: true);

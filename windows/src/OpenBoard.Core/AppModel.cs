@@ -19,10 +19,10 @@ public static class ProjectTabs
 
     public static string Title(this ProjectTab tab) => tab switch
     {
-        ProjectTab.Overview => "Overview",
-        ProjectTab.WorkItems => "Board",
-        ProjectTab.Modules => "Modules",
-        _ => "Labels",
+        ProjectTab.Overview => L10n.Get("Tab_Overview"),
+        ProjectTab.WorkItems => L10n.Get("Tab_Board"),
+        ProjectTab.Modules => L10n.Get("Tab_Modules"),
+        _ => L10n.Get("Tab_Labels"),
     };
 
     public static string Glyph(this ProjectTab tab) => tab switch
