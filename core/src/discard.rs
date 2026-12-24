@@ -113,7 +113,7 @@ pub(crate) fn discard(conn: &Connection, after: i64) -> Result<Discarded, CoreEr
                     || (line.entity == "project" && projects.contains(&line.entity_id))
                     || items.contains(&(line.entity.clone(), line.entity_id.clone()))
             };
-            for (_, line) in ours.iter().rev().filter(|(_, line)| !rebuilt(line)) {
+            let take_back = |line: &Line, result: &mut Discarded| -> Result<(), CoreError> {
                 conn.execute_batch("SAVEPOINT discard_line")?;
                 match undo(conn, line) {
                     Ok(()) => conn.execute_batch("RELEASE discard_line")?,
@@ -123,6 +123,17 @@ pub(crate) fn discard(conn: &Connection, after: i64) -> Result<Discarded, CoreEr
                     }
                     Err(error) => return Err(error),
                 }
+                Ok(())
+            };
+            // A parent can be one of the items built again below, so parents wait for them.
+            let (parents, others): (Vec<_>, Vec<_>) = ours
+                .iter()
+                .rev()
+                .map(|(_, line)| line)
+                .filter(|line| !rebuilt(line))
+                .partition(|line| line.entity == "task" && line.op == "set" && line.field == "parent_id");
+            for line in others {
+                take_back(line, &mut result)?;
                 touched.insert((line.entity.clone(), line.entity_id.clone()));
             }
 
@@ -159,6 +170,10 @@ pub(crate) fn discard(conn: &Connection, after: i64) -> Result<Discarded, CoreEr
                     }
                     Err(error) => return Err(error),
                 }
+                touched.insert((line.entity.clone(), line.entity_id.clone()));
+            }
+            for line in parents {
+                take_back(line, &mut result)?;
                 touched.insert((line.entity.clone(), line.entity_id.clone()));
             }
             // A task built again on its own takes its place in its lane from the lane's last order.
@@ -404,6 +419,23 @@ mod tests {
         a.update_task(first).unwrap();
         let summary = sync(&a, &b);
         assert_eq!((summary.applied, summary.older), (1, 0), "{summary:?}");
+        assert_eq!(tasks(&a, &project), tasks(&b, &project));
+    }
+
+    #[test]
+    fn a_parent_deleted_away_comes_back_with_its_children() {
+        let (a, b, project) = shared();
+        let [first, second] = &tasks(&a, &project)[..] else { panic!() };
+        tick();
+        a.update_task(TaskItem { parent_id: Some(first.id.clone()), ..second.clone() }).unwrap();
+        sync(&a, &b);
+        let after = end(&b);
+        tick();
+        b.delete_task(first.id.clone()).unwrap();
+        assert_eq!(tasks(&b, &project)[0].parent_id, None);
+
+        let result = b.discard_changes(after).unwrap();
+        assert_eq!(result.not_restored, 0, "{result:?}");
         assert_eq!(tasks(&a, &project), tasks(&b, &project));
     }
 

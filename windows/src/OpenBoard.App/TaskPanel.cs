@@ -181,7 +181,7 @@ public sealed class TaskPanel
             if (syncing || Model.SelectedTask is not { } task || parent.SelectedItem is not ComboBoxItem item) return;
             var nextParent = item.Tag as string;
             if (nextParent == task.ParentId) return;
-            Model.Save(task with { ParentId = nextParent });
+            Model.Save(task with { ParentId = nextParent }, task);
         };
         newSubtask.Id("panel-new-subtask");
         newSubtask.KeyDown += (_, e) =>

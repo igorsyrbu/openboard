@@ -429,7 +429,8 @@ public sealed class BoardView
         {
             sb.Append(task.Id).Append(':').Append(task.Title).Append(':').Append(task.Kind).Append(':')
                 .Append(task.Priority).Append(':').Append(task.DueDate).Append(':').Append(task.ModuleId).Append(':')
-                .Append(task.Agent).Append(':').Append(task.AgentSession).Append(':').Append(Model.IsBlocked(task.Id)).Append(':');
+                .Append(task.Agent).Append(':').Append(task.AgentSession).Append(':').Append(Model.IsBlocked(task.Id)).Append(':')
+                .Append(Model.SubtaskProgress(task)).Append(':');
             foreach (var labelId in task.LabelIds) sb.Append(labelId).Append(',');
             sb.Append(';');
         }
@@ -1143,8 +1144,8 @@ public sealed class BoardView
         var showsLabels = Settings.Bool(SettingKey.ShowLabels) && labels.Count > 0;
         var showsModule = Settings.Bool(SettingKey.ShowModule) && module is not null;
         var isBlocked = Model.IsBlocked(task.Id);
-        var subtasks = Model.SubtasksOf(task);
-        var showsSubtasks = subtasks.Count > 0;
+        var subtasks = Model.SubtaskProgress(task);
+        var showsSubtasks = subtasks.Total > 0;
         var isDone = task.Status == TaskStatus.Done;
 
         var column = new StackPanel { Spacing = density.Spacing() };
@@ -1190,8 +1191,7 @@ public sealed class BoardView
             if (isBlocked) chips.Children.Add(Parts.BlockedChip());
             if (showsSubtasks)
             {
-                var doneCount = subtasks.Count(s => s.Status == TaskStatus.Done);
-                chips.Children.Add(Parts.Chip(Ui.Icon("\uE8FD", 11, Ui.TextSecondary), $"{doneCount}/{subtasks.Count}", tip: $"{doneCount} of {subtasks.Count} subtasks done"));
+                chips.Children.Add(Parts.Chip(Ui.Icon("\uE8FD", 11, Ui.TextSecondary), $"{subtasks.Done}/{subtasks.Total}", tip: $"{subtasks.Done} of {subtasks.Total} subtasks done"));
             }
             if (showsLabels)
             {

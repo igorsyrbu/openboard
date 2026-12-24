@@ -321,6 +321,21 @@ public sealed class AppModel : INotifyPropertyChanged
     public List<TaskItem> SubtasksOf(TaskItem task) =>
         TasksFor(task.ProjectId).Where(other => other.ParentId == task.Id).ToList();
 
+    private Dictionary<string, (int Done, int Total)> subtaskProgress = new();
+    private IReadOnlyList<TaskItem>? subtaskProgressOf;
+
+    /// How many subtasks of a loaded task are done; the board asks for every card, so it's counted once per list.
+    public (int Done, int Total) SubtaskProgress(TaskItem task)
+    {
+        if (!ReferenceEquals(subtaskProgressOf, Tasks))
+        {
+            subtaskProgress = Tasks.Where(item => item.ParentId is not null).GroupBy(item => item.ParentId!)
+                .ToDictionary(group => group.Key, group => (group.Count(item => item.Status == TaskStatus.Done), group.Count()));
+            subtaskProgressOf = Tasks;
+        }
+        return subtaskProgress.GetValueOrDefault(task.Id);
+    }
+
     public bool AddSubtask(TaskItem parent, string title)
     {
         var trimmed = title.Trim();

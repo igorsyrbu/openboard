@@ -11,10 +11,15 @@ public class ModelTests
         using var temp = new TempStore(seeded: true);
         var model = temp.Model();
         var parent = model.Tasks.First();
+        model.Open(parent);
         Assert.True(model.AddSubtask(parent, "  Write copy  "));
         var child = Assert.Single(model.SubtasksOf(parent));
         Assert.Equal("Write copy", child.Title);
         Assert.Equal(parent.Id, model.ParentOf(child)?.Id);
+        Assert.Equal((0, 1), model.SubtaskProgress(parent));
+        model.MoveTask(child.Id, model.Lanes.First(lane => lane.Status == TaskStatus.Done), 0);
+        Assert.Equal((1, 1), model.SubtaskProgress(parent));
+        Assert.Equal((0, 0), model.SubtaskProgress(child));
         var count = temp.Store.Tasks(parent.ProjectId).Count;
         Assert.False(model.AddSubtask(parent with { Id = "missing" }, "Orphan"));
         Assert.Equal(count, temp.Store.Tasks(parent.ProjectId).Count);
