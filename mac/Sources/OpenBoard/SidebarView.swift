@@ -226,6 +226,9 @@ private struct SpacePage: View {
                             ) {
                                 openFiltered { model.showWorkItems(label: label) }
                             }
+                            .contextMenu {
+                                Button("Delete Label…", role: .destructive) { model.labelPendingDeletion = label }
+                            }
                         }
                     }
                 }

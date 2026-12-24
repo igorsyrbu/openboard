@@ -207,6 +207,9 @@ final class AppModel {
     var projectPendingDeletion: Project? {
         didSet { if projectPendingDeletion != nil { opened(.projectDeletion) } }
     }
+    var labelPendingDeletion: TaskLabel? {
+        didSet { if labelPendingDeletion != nil { opened(.labelDeletion) } }
+    }
     var laneBeingRenamed: Lane? {
         didSet { if laneBeingRenamed != nil { opened(.laneRename) } }
     }
@@ -587,7 +590,7 @@ final class AppModel {
 
     enum Presentation {
         case commit, search, newTask, addLink, themeEditor, iconEditor, manageProjects, archive, projectSettings
-        case projectDeletion, laneRename, laneDeletion, taskDeletion, moduleEditor, newModule, projectList
+        case projectDeletion, labelDeletion, laneRename, laneDeletion, taskDeletion, moduleEditor, newModule, projectList
         case connectorQuestion
     }
 
@@ -609,6 +612,7 @@ final class AppModel {
         if kept != .archive { archiveProjectID = nil }
         if kept != .projectSettings { projectBeingEdited = nil }
         if kept != .projectDeletion { projectPendingDeletion = nil }
+        if kept != .labelDeletion { labelPendingDeletion = nil }
         if kept != .laneRename { laneBeingRenamed = nil }
         if kept != .laneDeletion { lanePendingDeletion = nil }
         if kept != .taskDeletion { taskPendingDeletion = nil }
@@ -623,7 +627,7 @@ final class AppModel {
     var isPresentingSomething: Bool {
         commitBeingViewed != nil || isSearching || taskDraft != nil || themeEditorProjectID != nil
             || iconEditorProjectID != nil || isManagingProjects || archiveProjectID != nil || projectBeingEdited != nil
-            || projectPendingDeletion != nil || laneBeingRenamed != nil || lanePendingDeletion != nil
+            || projectPendingDeletion != nil || labelPendingDeletion != nil || laneBeingRenamed != nil || lanePendingDeletion != nil
             || taskPendingDeletion != nil || moduleBeingEdited != nil || isCreatingModule || isShowingProjectList
             || connectorAsking != nil || errorMessage != nil
     }

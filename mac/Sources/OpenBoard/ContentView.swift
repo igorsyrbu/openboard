@@ -425,13 +425,22 @@ private struct ProjectPrompts: ViewModifier {
                 ArchivedTasksView(model: model, project: shown.project)
             }
             .confirmationDialog(
-                "Delete “\(model.projectPendingDeletion?.name ?? "")”?",
+                "Delete the “\(model.projectPendingDeletion?.name ?? "")” project?",
                 isPresented: isPresent(model, \.projectPendingDeletion),
                 presenting: model.projectPendingDeletion
             ) { project in
                 Button("Delete Project", role: .destructive) { model.deleteProject(project) }
             } message: { _ in
                 Text("Its lanes, labels, modules, and tasks are deleted too. You can’t undo this.")
+            }
+            .confirmationDialog(
+                "Delete the “\(model.labelPendingDeletion?.name ?? "")” label?",
+                isPresented: isPresent(model, \.labelPendingDeletion),
+                presenting: model.labelPendingDeletion
+            ) { label in
+                Button("Delete Label", role: .destructive) { model.deleteLabel(label) }
+            } message: { _ in
+                Text("This removes the label from all tasks. The tasks are kept.")
             }
     }
 }
