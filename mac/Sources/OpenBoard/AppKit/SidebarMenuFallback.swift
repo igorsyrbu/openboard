@@ -50,7 +50,15 @@ struct SidebarMenuFallback: NSViewRepresentable {
                     guard let self, !self.menuOpened, self.window != nil, let menu = self.makeMenu?() else { return }
                     NSMenu.popUpContextMenu(menu, with: event, for: self)
                 }
-                return event
+                // SwiftUI can skip the row menu on Control-click. Send it through
+                // the same hit testing as a right-click so the row's own menu takes priority.
+                guard event.type == .leftMouseDown else { return event }
+                return NSEvent.mouseEvent(
+                    with: .rightMouseDown, location: event.locationInWindow,
+                    modifierFlags: event.modifierFlags.subtracting(.control), timestamp: event.timestamp,
+                    windowNumber: event.windowNumber, context: nil, eventNumber: event.eventNumber,
+                    clickCount: event.clickCount, pressure: event.pressure
+                ) ?? event
             }
         }
 
