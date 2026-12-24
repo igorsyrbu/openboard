@@ -1636,6 +1636,10 @@ enum SnapshotRunner {
         try? await Task.sleep(for: .milliseconds(700))
         let composerFocused = (window.firstResponder as? NSTextView)?.isEditable == true
         check(composerFocused, "COMMENTS ⇧⌘M -> composer focused \(composerFocused)")
+        // Pressed again while the composer has the keyboard, the request still ends (it opens the tab next time).
+        sendKey("m", [.command, .shift], keyCode: 46, to: window)
+        try? await Task.sleep(for: .milliseconds(400))
+        check(model.commentComposerTaskID == nil, "COMMENTS ⇧⌘M while focused -> request ended \(model.commentComposerTaskID == nil)")
         for (mode, appearance) in modes {
             NSApp.appearance = NSAppearance(named: appearance)
             try? await Task.sleep(for: .milliseconds(600))

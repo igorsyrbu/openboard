@@ -700,6 +700,11 @@ mod tests {
         assert_eq!(target.comments(None).unwrap(), vec![comment.clone()]);
         target.import_json(source.export_json().unwrap(), ImportMode::Merge).unwrap();
         assert_eq!(target.comments(None).unwrap(), vec![comment.clone()]);
+        // A file with the same comment changed doesn't change it here: comments are never edited.
+        let mut edited = file.clone();
+        edited["comments"][0]["body"] = serde_json::json!("Edited elsewhere");
+        target.import_json(edited.to_string(), ImportMode::Merge).unwrap();
+        assert_eq!(target.comments(None).unwrap(), vec![comment.clone()]);
 
         // One project's export carries only its tasks' comments.
         let other = source.projects(true).unwrap().into_iter().find(|p| p.id != task.project_id).unwrap();

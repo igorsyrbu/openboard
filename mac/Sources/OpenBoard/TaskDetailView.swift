@@ -73,8 +73,8 @@ struct TaskPanel: View {
         .environment(\.colorScheme, model.spaceScheme(tint: tint) ?? systemScheme)
         .onExitCommand { model.selectedTaskID = nil }
         // Add Comment… (⇧⌘M) opens the Comments tab; its composer then takes the keyboard.
-        .onChange(of: model.commentComposerTaskID, initial: true) { _, id in
-            if id == task.id { tab = .comments }
+        .onChange(of: model.commentComposerRequest, initial: true) {
+            if model.commentComposerTaskID == task.id { tab = .comments }
         }
         #if TEST_TOOLS
         .onReceive(NotificationCenter.default.publisher(for: Notification.Name("OpenBoardTestSelectHistoryTab"))) { _ in

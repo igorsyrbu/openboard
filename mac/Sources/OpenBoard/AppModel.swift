@@ -217,6 +217,8 @@ final class AppModel {
     var commentDrafts: [String: String] = [:]
     /// The task whose Comments tab Add Comment… (⇧⌘M) opened; its composer takes the keyboard.
     var commentComposerTaskID: String?
+    /// Counts Add Comment… requests, so pressing it again opens the Comments tab again.
+    var commentComposerRequest: UInt64 = 0
     /// A connector whose last run asked a question, shown over the window until it's answered or
     /// put off (`AppModel+Connectors.swift`).
     var connectorAsking: ConnectorInfo? {

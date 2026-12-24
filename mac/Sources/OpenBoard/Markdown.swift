@@ -101,7 +101,15 @@ struct MarkdownEditor: NSViewRepresentable {
         view.placeholder = placeholder
         if view.isEditable != isEditable { view.isEditable = isEditable }
         view.wantsFocus = wantsFocus
-        if wantsFocus, !view.isFocused { view.takeFocusSoon() }
+        if wantsFocus {
+            if view.isFocused {
+                // Already has the keyboard: say so, so the caller's request ends here too.
+                let onFocusChange = onFocusChange
+                DispatchQueue.main.async { onFocusChange(true) }
+            } else {
+                view.takeFocusSoon()
+            }
+        }
         if !view.hasMarkedText(), view.string != text {
             let selection = view.selectedRanges
             // New text from outside (another work item, an agent): the old undo steps no longer fit it.
@@ -255,7 +263,9 @@ final class MarkdownTextView: NSTextView {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        guard isFocused, isEditable, event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command else {
+        // The keypad's Enter also carries .numericPad and .function.
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.numericPad, .function])
+        guard isFocused, isEditable, flags == .command else {
             return super.performKeyEquivalent(with: event)
         }
         // Return (36) or the keypad's Enter (76).

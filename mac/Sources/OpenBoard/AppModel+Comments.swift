@@ -37,6 +37,7 @@ extension AppModel {
     /// Task › Add Comment… (⇧⌘M): the selected task's Comments tab, with the keyboard in its composer.
     func startComment(on task: TaskItem) {
         commentComposerTaskID = task.id
+        commentComposerRequest &+= 1
     }
 
     /// Who wrote a comment: the app's own are "You"; agents and the command show their name.

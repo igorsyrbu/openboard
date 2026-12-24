@@ -362,11 +362,15 @@ pub(crate) fn comment(conn: &Connection, id: &str) -> Result<TaskComment, CoreEr
 /// Saves a comment and records it in the change feed (as `comment`, in its task's project).
 pub(crate) fn upsert_comment(conn: &Connection, comment: &TaskComment) -> Result<(), CoreError> {
     in_write(conn, || {
-        let before = self::comment(conn, &comment.id).ok();
+        // Comments are never changed: one that is already here stays as it is (an import with the
+        // same id included), so no device sends a change every other device would refuse.
+        if self::comment(conn, &comment.id).is_ok() {
+            return Ok(());
+        }
         write_comment(conn, comment)?;
         let project_id = task(conn, &comment.task_id)?.project_id;
         let target = Target { entity: "comment", id: &comment.id, project_id: &project_id };
-        feed::record_row(conn, &target, before.as_ref(), comment, &[])
+        feed::record_row(conn, &target, None, comment, &[])
     })
 }
 

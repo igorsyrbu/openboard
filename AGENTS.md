@@ -62,7 +62,7 @@ openboard restore-change t12                        set back the value that Hist
                                                     new edit (brings back an item deleted elsewhere)
 openboard link WEB-12 blocks WEB-15                 link items (`blocks`, `relates`) or add `evidence` (<url-or-path>)
 openboard unlink WEB-12 <link-id>                   remove a link by its id from `show`
-openboard comment WEB-12 "Looks good"            add a comment (Markdown); `show` lists the comments
+openboard comment WEB-12 "Looks good"               add a comment (Markdown); `show` lists the comments
 openboard connect WEB-12 github "o/r#24" [--url …]  for connectors (command only): tie an item to one
                                                     outside item per connector (again moves it)
 openboard connections [WEB-12] [--connector github] [--outside-id "o/r#24"]
