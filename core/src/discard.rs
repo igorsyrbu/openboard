@@ -132,6 +132,11 @@ pub(crate) fn discard(conn: &Connection, after: i64) -> Result<Discarded, CoreEr
                 .map(|(_, line)| line)
                 .filter(|line| !rebuilt(line))
                 .partition(|line| line.entity == "task" && line.op == "set" && line.field == "parent_id");
+            let removed_tasks: std::collections::HashSet<&str> = others
+                .iter()
+                .filter(|line| line.entity == "task" && line.op == "create")
+                .map(|line| line.entity_id.as_str())
+                .collect();
             for line in others {
                 take_back(line, &mut result)?;
                 touched.insert((line.entity.clone(), line.entity_id.clone()));
@@ -173,6 +178,9 @@ pub(crate) fn discard(conn: &Connection, after: i64) -> Result<Discarded, CoreEr
                 touched.insert((line.entity.clone(), line.entity_id.clone()));
             }
             for line in parents {
+                if removed_tasks.contains(line.entity_id.as_str()) {
+                    continue;
+                }
                 take_back(line, &mut result)?;
                 touched.insert((line.entity.clone(), line.entity_id.clone()));
             }
@@ -437,6 +445,23 @@ mod tests {
         let result = b.discard_changes(after).unwrap();
         assert_eq!(result.not_restored, 0, "{result:?}");
         assert_eq!(tasks(&a, &project), tasks(&b, &project));
+    }
+
+    #[test]
+    fn discarding_a_new_task_that_later_set_its_parent_leaves_no_unrestored_lines() {
+        let (a, b, project) = shared();
+        let parent = tasks(&b, &project)[0].clone();
+        let after = end(&b);
+        tick();
+        let child = b.create_task(parent.lane_id.clone(), "New child".into(), false).unwrap();
+        tick();
+        b.update_task(TaskItem { parent_id: Some(parent.id.clone()), ..child }).unwrap();
+
+        let result = b.discard_changes(after).unwrap();
+        assert_eq!(result.not_restored, 0, "{result:?}");
+        let remaining: Vec<_> = tasks(&b, &project).into_iter().map(|t| (t.id, t.title, t.parent_id)).collect();
+        let expected: Vec<_> = tasks(&a, &project).into_iter().map(|t| (t.id, t.title, t.parent_id)).collect();
+        assert_eq!(remaining, expected);
     }
 
     #[test]

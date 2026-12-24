@@ -678,12 +678,15 @@ impl ProjectStore {
     }
 
     pub fn delete_task(&self, id: String) -> Result<(), CoreError> {
+        let actor = self.current_actor();
         let keys = {
             let mut connection = self.connection();
             let transaction = db::write(&mut connection)?;
-            // Its children stay, without a parent; written as an edit so other devices hear of it.
+            // Its children stay, without a parent; written as an edit so other devices and History hear of it.
             for child in db::children_of(&transaction, &id)? {
-                db::upsert_task(&transaction, &TaskItem { parent_id: None, ..child })?;
+                let cleared = TaskItem { parent_id: None, ..child.clone() };
+                db::upsert_task(&transaction, &cleared)?;
+                record_edits(&transaction, &child, &cleared, &actor)?;
             }
             let keys = db::attachment_keys_for_task(&transaction, &id)?;
             let deleted = db::delete_row(&transaction, "task", &id)?;
@@ -3866,5 +3869,15 @@ mod tests {
         let copy = ProjectStore::open(IN_MEMORY.into()).unwrap();
         copy.import_json(store.export_json().unwrap(), ImportMode::Replace).unwrap();
         assert_eq!(copy.subtasks(parent.id.clone()).unwrap().len(), 1);
+
+        // Deleting a parent clears its child's parent_id and records that edit in the child's History.
+        store.delete_task(parent.id.clone()).unwrap();
+        let updated_child = store.task(child.id.clone()).unwrap().unwrap();
+        assert_eq!(updated_child.parent_id, None);
+        let history = store.task_history(child.id.clone()).unwrap();
+        assert!(
+            history.iter().any(|h| h.field == "parent" && !h.old_value.is_empty() && h.new_value.is_empty()),
+            "expected parent-clear history entry, got: {history:?}"
+        );
     }
 }
