@@ -229,6 +229,13 @@ fn set_field(store: &ProjectStore, entity: &str, id: &str, field: &str, value: &
             drop(connection);
             store.update_module(module).map(drop)
         }
+        "time" => {
+            let entry: TimeEntry = with_field(&db::time_entry(&connection, id)?, field, value, "time")?;
+            if entry.ended_at.is_none() || entry.seconds <= 0 {
+                return Err(CoreError::invalid("Time entry must be finished with positive duration."));
+            }
+            db::upsert_time_entry(&connection, &entry)
+        }
         other => Err(CoreError::invalid(format!("A {other}'s '{field}' has nothing to restore."))),
     }
 }
@@ -544,5 +551,44 @@ mod tests {
         crate::agent::call(&a, "restore_change", &json!({ "change": deleted })).unwrap();
         assert_eq!(a.labels(project.id.clone()).unwrap()[0].name, "Defect");
         assert!(a.restore_change(deleted).is_err(), "it is here already");
+    }
+
+    #[test]
+    fn an_edited_time_entry_field_comes_back() {
+        let (a, b) = (store(), store());
+        let project = a.create_project("Web".into()).unwrap();
+        let todo = lane(&a, &project, TaskStatus::Todo);
+        let task = a.create_task(todo.id, "Work".into(), false).unwrap();
+        let _entry = a.log_time(task.id.clone(), 600, "Initial note".into()).unwrap();
+        sync(&a, &b);
+
+        // Overwrite the note via a merge import on b, then sync to a so a records an entity_change for `note`.
+        let mut exported: serde_json::Value = serde_json::from_str(&b.export_json().unwrap()).unwrap();
+        exported["time_entries"][0]["note"] = json!("Changed note");
+        tick();
+        b.import_json(exported.to_string(), crate::ImportMode::Merge).unwrap();
+        sync(&b, &a);
+        assert_eq!(a.time_entries(task.id.clone()).unwrap()[0].note, "Changed note");
+
+        let history = crate::agent::call(&a, "get_history", &json!({ "id": project.key })).unwrap();
+        let note_edit = history["history"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["item"] == "time" && row["field"] == "note")
+            .unwrap()["change"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        // Change note again on b and sync to a, then restore the earlier History entry on a.
+        exported["time_entries"][0]["note"] = json!("Latest note");
+        tick();
+        b.import_json(exported.to_string(), crate::ImportMode::Merge).unwrap();
+        sync(&b, &a);
+        assert_eq!(a.time_entries(task.id.clone()).unwrap()[0].note, "Latest note");
+
+        crate::agent::call(&a, "restore_change", &json!({ "change": note_edit })).unwrap();
+        assert_eq!(a.time_entries(task.id).unwrap()[0].note, "Changed note");
     }
 }

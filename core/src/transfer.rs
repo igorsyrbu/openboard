@@ -346,6 +346,7 @@ fn imported_time(file: &ExportFile) -> impl Iterator<Item = &TimeEntry> {
 }
 
 fn record_replaced(connection: &Connection, file: &ExportFile) -> Result<(), CoreError> {
+    let kept_tasks: HashSet<&str> = file.tasks.iter().map(|item| item.id.as_str()).collect();
     let kept: HashSet<&str> = file
         .projects
         .iter()
@@ -354,11 +355,15 @@ fn record_replaced(connection: &Connection, file: &ExportFile) -> Result<(), Cor
         .chain(file.labels.iter().map(|item| item.id.as_str()))
         .chain(file.cycles.iter().map(|item| item.id.as_str()))
         .chain(file.modules.iter().map(|item| item.id.as_str()))
-        .chain(file.tasks.iter().map(|item| item.id.as_str()))
+        .chain(kept_tasks.iter().copied())
         .chain(file.pins.iter().map(|item| item.id.as_str()))
         .chain(file.links.iter().map(|item| item.id.as_str()))
         .chain(file.outside_links.iter().map(|item| item.id.as_str()))
-        .chain(imported_time(file).map(|item| item.id.as_str()))
+        .chain(
+            imported_time(file)
+                .filter(|item| kept_tasks.contains(item.task_id.as_str()))
+                .map(|item| item.id.as_str()),
+        )
         .collect();
     let kept_projects: HashSet<&str> = file.projects.iter().map(|project| project.id.as_str()).collect();
     for entity in ["project", "outside_link", "time", "link", "pin", "task", "label", "cycle", "module", "lane"] {
@@ -835,6 +840,39 @@ mod tests {
         target.import_json(file.to_string(), ImportMode::Merge).unwrap();
         assert_eq!(target.time_entries(task.id.clone()).unwrap().len(), 3);
         assert!(target.time_entries(task.id).unwrap().iter().all(|entry| entry.ended_at.is_some()));
+    }
+
+    #[test]
+    fn replace_import_emits_delete_for_time_entry_whose_task_is_missing() {
+        let source = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        let project = source.create_project("Web".into()).unwrap();
+        let todo = lane(&source, &project.id, TaskStatus::Todo);
+        let kept_task = source.create_task(todo.id.clone(), "Keep".into(), false).unwrap();
+        let gone_task = source.create_task(todo.id, "Drop".into(), false).unwrap();
+        let entry = source.log_time(kept_task.id.clone(), 300, "Logged".into()).unwrap();
+
+        let peer = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        let peer_id = peer.device().unwrap();
+        let initial = source.changes_for(0, 100_000, &peer_id, "").unwrap();
+        let before_seq = initial.last().and_then(|line| line["seq"].as_i64()).unwrap_or(0);
+        peer.apply_changes(&initial).unwrap();
+        assert_eq!(peer.time_entries(kept_task.id.clone()).unwrap().len(), 1);
+
+        // Replace import keeps the project and entry ID, but points the entry at a task absent from the file.
+        let mut file: serde_json::Value = serde_json::from_str(&source.export_json().unwrap()).unwrap();
+        file["tasks"].as_array_mut().unwrap().retain(|t| t["id"] != *gone_task.id);
+        file["time_entries"][0]["task_id"] = serde_json::Value::String(gone_task.id);
+
+        source.import_json(file.to_string(), ImportMode::Replace).unwrap();
+        assert!(source.time_entries(kept_task.id.clone()).unwrap().is_empty());
+
+        let delta = source.changes_for(before_seq, 100_000, &peer_id, "").unwrap();
+        assert!(
+            delta.iter().any(|line| line["entity"] == "time" && line["entity_id"] == entry.id && line["op"] == "delete"),
+            "expected delete line for dropped entry in change feed: {delta:?}"
+        );
+        peer.apply_changes(&delta).unwrap();
+        assert!(peer.time_entries(kept_task.id).unwrap().is_empty());
     }
 
     #[test]
