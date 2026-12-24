@@ -251,6 +251,9 @@ binary on all three platforms, and the GUIs above simply don't expose them.
 - **Sync feed:** `changes` (with `--follow`, `--connector`), `apply`, hybrid clocks and
   per-field last-writer-wins are `pub(crate)` in the core — CLI and connectors only. GUIs
   instead poll `data_version()` once a second.
+- **Time tracking:** logged time and one running timer per device (`log_time`, `start_timer`,
+  `stop_timer`, `list_time` in the CLI, MCP, and C ABI). Deleting an entry (`time-delete`) is on the
+  command only. Entries sync, export, and can be restored; no GUI shows or starts them.
 - **Batch:** `openboard batch` (one transaction, `$N.field` references) — CLI/connector only.
 - **Agent-only tools:** `claim_task`, `set_agent_session` (Working/Blocked). No shipped GUI
   calls them: macOS uses `claim_task` only in seed data and never calls

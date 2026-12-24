@@ -340,6 +340,11 @@ pub(crate) fn stage_bundle_attachments(
 
 /// Before a replace empties the store: everything the file doesn't have is deleted, so the change feed
 /// says so. A project's deletion covers its lanes, labels, cycles, modules, tasks, and pins.
+/// Time entries a file brings in; one whose task isn't in it, that still runs, or that has no time is dropped.
+fn imported_time(file: &ExportFile) -> impl Iterator<Item = &TimeEntry> {
+    file.time_entries.iter().filter(|entry| entry.ended_at.is_some() && entry.seconds > 0)
+}
+
 fn record_replaced(connection: &Connection, file: &ExportFile) -> Result<(), CoreError> {
     let kept: HashSet<&str> = file
         .projects
@@ -353,7 +358,7 @@ fn record_replaced(connection: &Connection, file: &ExportFile) -> Result<(), Cor
         .chain(file.pins.iter().map(|item| item.id.as_str()))
         .chain(file.links.iter().map(|item| item.id.as_str()))
         .chain(file.outside_links.iter().map(|item| item.id.as_str()))
-        .chain(file.time_entries.iter().map(|item| item.id.as_str()))
+        .chain(imported_time(file).map(|item| item.id.as_str()))
         .collect();
     let kept_projects: HashSet<&str> = file.projects.iter().map(|project| project.id.as_str()).collect();
     for entity in ["project", "outside_link", "time", "link", "pin", "task", "label", "cycle", "module", "lane"] {
@@ -485,9 +490,9 @@ pub(crate) fn import(connection: &mut Connection, json: &str, mode: ImportMode) 
             db::stop_timer(&transaction, None)?;
         }
     }
-    // Time entries come in by id; one whose task is missing, or that still runs or has no time, is dropped.
-    for entry in &file.time_entries {
-        if entry.ended_at.is_some() && entry.seconds > 0 && db::task(&transaction, &entry.task_id).is_ok() {
+    // Time entries come in by id; one whose task is missing is dropped too.
+    for entry in imported_time(&file) {
+        if db::task(&transaction, &entry.task_id).is_ok() {
             db::upsert_time_entry(&transaction, entry)?;
         }
     }

@@ -1141,7 +1141,7 @@ mod tests {
         assert_eq!(sync(&b, &a).refused, 0);
         assert_eq!(times(&a), times(&b));
 
-        // An edit (a file brought in again) and a delete go over too; a deleted one can come back.
+        // An edit (a file brought in again) and a delete go over too.
         let mut file: Value = serde_json::from_str(&a.export_json().unwrap()).unwrap();
         for item in file["time_entries"].as_array_mut().unwrap() {
             item["note"] = json!("Fixed");
@@ -1152,6 +1152,34 @@ mod tests {
         assert_eq!(sync(&a, &b).refused, 0);
         assert_eq!(times(&a), times(&b));
         assert!(times(&b).iter().all(|item| item.note == "Fixed" && item.id != entry.id));
+
+        // Bringing the deleted one back, from the copy History kept, goes over as well.
+        tick();
+        let deleted: i64 = a
+            .connection()
+            .query_row(
+                "SELECT seq FROM entity_change WHERE entity = 'time' AND entity_id = ?1 AND field = 'deleted'",
+                [&entry.id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        a.restore_change(format!("e{deleted}")).unwrap();
+        assert_eq!(sync(&a, &b).refused, 0);
+        assert!(times(&a).iter().any(|item| item.id == entry.id && item.seconds == 90));
+        assert_eq!(times(&a), times(&b));
+
+        // A replacing file with an entry nobody can use deletes that entry on both.
+        let mut file: Value = serde_json::from_str(&a.export_json().unwrap()).unwrap();
+        for item in file["time_entries"].as_array_mut().unwrap() {
+            if item["id"] == *entry.id {
+                item["seconds"] = json!(0);
+            }
+        }
+        tick();
+        a.import_json(file.to_string(), crate::transfer::ImportMode::Replace).unwrap();
+        assert_eq!(sync(&a, &b).refused, 0);
+        assert!(times(&a).iter().all(|item| item.id != entry.id));
+        assert_eq!(times(&a), times(&b));
 
         // No line starts a timer here, empties an entry, or moves it to another item.
         for (field, new, reason) in [
