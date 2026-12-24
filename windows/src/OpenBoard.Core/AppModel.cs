@@ -316,7 +316,8 @@ public sealed class AppModel : INotifyPropertyChanged
     public List<TaskItem> TasksInModule(Module module) => Tasks.Where(task => task.ModuleId == module.Id).ToList();
 
     public TaskItem? ParentOf(TaskItem task) =>
-        task.ParentId is { } id ? TasksFor(task.ProjectId).FirstOrDefault(other => other.Id == id) : null;
+        task.ParentId is not { } id ? null
+            : TasksFor(task.ProjectId).FirstOrDefault(other => other.Id == id) ?? ArchivedTasks(task.ProjectId).FirstOrDefault(other => other.Id == id);
 
     public List<TaskItem> SubtasksOf(TaskItem task) =>
         TasksFor(task.ProjectId).Where(other => other.ParentId == task.Id).ToList();

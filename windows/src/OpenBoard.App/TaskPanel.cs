@@ -430,6 +430,13 @@ public sealed class TaskPanel
                 parent.Items.Add(item);
                 if (candidate.Id == task.ParentId) parent.SelectedItem = item;
             }
+            // An archived parent stays the parent, so it's shown; others can't be picked.
+            if (task.ParentId is not null && ReferenceEquals(parent.SelectedItem, noParent) && Model.ParentOf(task) is { } archivedParent)
+            {
+                var item = new ComboBoxItem { Content = $"{Model.Identifier(archivedParent)} · {archivedParent.Title} (archived)", Tag = archivedParent.Id };
+                parent.Items.Add(item);
+                parent.SelectedItem = item;
+            }
             due.Date = Day.Date(task.DueDate) is { } date ? new DateTimeOffset(date) : null;
             clearDue.Visibility = task.DueDate is null ? Visibility.Collapsed : Visibility.Visible;
             GitDialogs.RenderCommit(shell, commit, task);
@@ -562,7 +569,7 @@ public sealed class TaskPanel
                 Background = Ui.Transparent,
                 BorderBrush = Ui.Transparent,
                 Padding = new Thickness(4, 2, 4, 2),
-            };
+            }.Id($"panel-subtask-{Model.Identifier(child)}", $"{Model.Identifier(child)} {child.Title}");
             row.Click += (_, _) => Model.Open(captured);
             subtasks.Children.Add(row);
         }

@@ -925,16 +925,38 @@ fn list_tasks(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
         .filter(|s| !s.trim().is_empty())
         .map(|id| find_task(store, &id).map(|(_, t)| t.id))
         .transpose()?;
+    let has_parent = |task: &TaskItem| parent.as_ref().is_none_or(|id| task.parent_id.as_ref() == Some(id));
+    // An item keeps its parent when either is archived.
+    let show_parent = |item: &mut Value, task: &TaskItem, all: [&[TaskItem]; 2]| {
+        if let Some(id) = &task.parent_id
+            && let Some(parent) = all.into_iter().flatten().find(|other| &other.id == id)
+        {
+            item["parent"] = json!(format!("{}-{}", context.project.key, parent.number));
+        }
+    };
     let include_done = args.flag("include_done")
         || lanes.as_ref().is_some_and(|ids| {
             context.lanes.iter().any(|lane| ids.contains(&lane.id) && lane.status == TaskStatus::Done)
         });
     if args.flag("archived") {
         let archived = store.archived_tasks(context.project.id.clone())?;
-        return Ok(json!(archived.iter().filter(held).map(|task| context.task_json(task, false)).collect::<Vec<_>>()));
+        let active = store.tasks(context.project.id.clone())?;
+        let listed = archived.iter().filter(held).filter(|task| has_parent(task)).map(|task| {
+            let mut item = context.task_json(task, false);
+            show_parent(&mut item, task, [&archived, &active]);
+            item
+        });
+        return Ok(json!(listed.collect::<Vec<_>>()));
     }
     // Board order: lane by lane, then each lane's order.
     let mut tasks = store.tasks(context.project.id.clone())?;
+    // Read only when a parent isn't on the board.
+    let ids: HashSet<&str> = tasks.iter().map(|task| task.id.as_str()).collect();
+    let archived = if tasks.iter().filter_map(|task| task.parent_id.as_deref()).any(|id| !ids.contains(id)) {
+        store.archived_tasks(context.project.id.clone())?
+    } else {
+        Vec::new()
+    };
     let blocked_ids: HashSet<String> = store.blocked_task_ids(Some(context.project.id.clone()))?.into_iter().collect();
     let only_blocked = args.flag("blocked");
     tasks.sort_by_key(|task| {
@@ -948,17 +970,13 @@ fn list_tasks(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
         .filter(|task| label.as_ref().is_none_or(|ids| ids.iter().all(|id| task.label_ids.contains(id))))
         .filter(|task| module.as_ref().is_none_or(|id| task.module_id.as_ref() == Some(id)))
         .filter(held)
-        .filter(|task| parent.as_ref().is_none_or(|id| task.parent_id.as_ref() == Some(id)))
+        .filter(|task| has_parent(task))
         .map(|task| {
             let mut item = context.task_json(task, false);
             if blocked_ids.contains(&task.id) {
                 item["blocked"] = json!(true);
             }
-            if let Some(pid) = &task.parent_id
-                && let Some(p) = tasks.iter().find(|t| &t.id == pid)
-            {
-                item["parent"] = json!(format!("{}-{}", context.project.key, p.number));
-            }
+            show_parent(&mut item, task, [&tasks, &archived]);
             item
         })
         .collect();
@@ -3239,6 +3257,18 @@ mod tests {
         let children = run(&store, "list_tasks", json!({ "project": "WEB", "parent": "WEB-1" })).unwrap();
         assert_eq!(children.as_array().unwrap().len(), 1);
         assert_eq!(children[0]["parent"], "WEB-1");
+
+        // Archiving either one keeps the parent in the lists.
+        run(&store, "archive_task", json!({ "id": "WEB-1" })).unwrap();
+        assert_eq!(run(&store, "list_tasks", json!({ "project": "WEB" })).unwrap()[0]["parent"], "WEB-1");
+        run(&store, "restore_task", json!({ "id": "WEB-1" })).unwrap();
+        run(&store, "archive_task", json!({ "id": "WEB-2" })).unwrap();
+        let archived = |parent: &str| {
+            run(&store, "list_tasks", json!({ "project": "WEB", "archived": true, "parent": parent })).unwrap()
+        };
+        assert_eq!(archived("WEB-1")[0]["parent"], "WEB-1");
+        assert_eq!(archived("WEB-2"), json!([]));
+        run(&store, "restore_task", json!({ "id": "WEB-2" })).unwrap();
 
         run(&store, "update_task", json!({ "id": "WEB-2", "parent": "" })).unwrap();
         let after = run(&store, "get_task", json!({ "id": "WEB-1" })).unwrap();

@@ -20,6 +20,17 @@ public class ModelTests
         model.MoveTask(child.Id, model.Lanes.First(lane => lane.Status == TaskStatus.Done), 0);
         Assert.Equal((1, 1), model.SubtaskProgress(parent));
         Assert.Equal((0, 0), model.SubtaskProgress(child));
+        // A parent changed in the panel, not by a reload, counts at once.
+        var second = model.Tasks.First(item => item.Id != parent.Id && item.Id != child.Id && item.Status != TaskStatus.Done);
+        model.Save(second with { ParentId = parent.Id }, second);
+        Assert.Equal((1, 2), model.SubtaskProgress(parent));
+        var linked = model.Tasks.First(item => item.Id == second.Id);
+        model.Save(linked with { ParentId = null }, linked);
+        Assert.Equal((1, 1), model.SubtaskProgress(parent));
+
+        model.ArchiveTask(parent);
+        Assert.Equal(parent.Id, model.ParentOf(model.Tasks.First(item => item.Id == child.Id))?.Id);
+        model.RestoreTask(parent);
         var count = temp.Store.Tasks(parent.ProjectId).Count;
         Assert.False(model.AddSubtask(parent with { Id = "missing" }, "Orphan"));
         Assert.Equal(count, temp.Store.Tasks(parent.ProjectId).Count);
