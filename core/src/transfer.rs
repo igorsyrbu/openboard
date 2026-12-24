@@ -360,9 +360,7 @@ fn record_replaced(connection: &Connection, file: &ExportFile) -> Result<(), Cor
         .chain(file.links.iter().map(|item| item.id.as_str()))
         .chain(file.outside_links.iter().map(|item| item.id.as_str()))
         .chain(
-            imported_time(file)
-                .filter(|item| kept_tasks.contains(item.task_id.as_str()))
-                .map(|item| item.id.as_str()),
+            imported_time(file).filter(|item| kept_tasks.contains(item.task_id.as_str())).map(|item| item.id.as_str()),
         )
         .collect();
     let kept_projects: HashSet<&str> = file.projects.iter().map(|project| project.id.as_str()).collect();
@@ -868,7 +866,9 @@ mod tests {
 
         let delta = source.changes_for(before_seq, 100_000, &peer_id, "").unwrap();
         assert!(
-            delta.iter().any(|line| line["entity"] == "time" && line["entity_id"] == entry.id && line["op"] == "delete"),
+            delta
+                .iter()
+                .any(|line| line["entity"] == "time" && line["entity_id"] == entry.id && line["op"] == "delete"),
             "expected delete line for dropped entry in change feed: {delta:?}"
         );
         peer.apply_changes(&delta).unwrap();
