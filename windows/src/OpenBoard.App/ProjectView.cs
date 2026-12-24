@@ -990,9 +990,8 @@ public sealed class ProjectView
             card.ContextFlyout = Parts.ModuleMenu(shell, module);
             grid.Children.Add(card);
         }
-        grid.Id("modules-page", "Project modules");
         var archived = Model.Modules.Where(module => module.Archived).ToList();
-        if (archived.Count == 0) return grid;
+        if (archived.Count == 0) return grid.Id("modules-page", "Project modules");
         var section = Ui.Column(8, Ui.Subtitle("Archived"));
         section.Margin = new Thickness(24, 0, 24, 24);
         foreach (var module in archived)
@@ -1001,7 +1000,7 @@ public sealed class ProjectView
                 .Id($"module-restore-{module.Name}", $"Restore {module.Name}");
             section.Children.Add(Ui.Card(Ui.Columns("*,auto", Ui.Text(module.Name, wrap: true), restore)));
         }
-        return Ui.Column(0, grid.Children.Count > 0 ? grid : null, section);
+        return Ui.Column(0, grid.Children.Count > 0 ? grid : null, section).Id("modules-page", "Project modules");
     }
 
 
