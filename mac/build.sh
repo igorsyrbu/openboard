@@ -46,7 +46,7 @@ generated=$(mktemp -d)
 # core/uniffi.toml only when run from inside core/.
 (
   cd "$root/core"
-  cargo build --release --lib --quiet
+  cargo build --release --quiet --features uniffi-cli --lib
   cargo run --release --quiet --features uniffi-cli --bin uniffi-bindgen -- \
     generate --library "$rust_lib.dylib" --language swift --out-dir "$generated" > /dev/null
 )
