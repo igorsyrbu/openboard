@@ -15,6 +15,10 @@ name = "openboard"
 path = "src/bin/openboard.rs"
 
 [[bin]]
+name = "openboard-thin"
+path = "src/bin/openboard_thin.rs"
+
+[[bin]]
 name = "uniffi-bindgen"
 path = "src/bin/uniffi-bindgen.rs"
 

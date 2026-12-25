@@ -112,6 +112,13 @@ pub unsafe extern "C" fn ob_store_call(
     owned(answer.to_string())
 }
 
+/// Thin CLI entry point exported for `openboard-thin.exe` so the Windows bundle shares one
+/// copy of `openboard_core.dll` and SQLite between the desktop app and `bin/openboard.exe`.
+#[unsafe(no_mangle)]
+pub extern "C" fn ob_cli_run() -> i32 {
+    catch_unwind(|| crate::cli::run(std::env::args().skip(1).collect())).unwrap_or(1)
+}
+
 /// Frees a string this library returned. Null is ignored.
 ///
 /// # Safety
