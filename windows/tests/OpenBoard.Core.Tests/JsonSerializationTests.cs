@@ -116,8 +116,18 @@ public sealed class JsonSerializationTests
             Assert.False(Directory.Exists(dir));
 
             settings.Set(SettingKey.SidebarWidth, 280);
+            settings.Set(SettingKey.ShowDueDate, false);
+            settings.Set(SettingKey.LastProjectId, "proj-1");
+            settings.UseBoardProject("proj-1");
+            settings.Set(SettingKey.WorkLayout, WorkLayout.List);
             Assert.True(File.Exists(file));
-            Assert.Equal(280, AppSettings.Load(file).Double(SettingKey.SidebarWidth));
+
+            var reloaded = AppSettings.Load(file);
+            Assert.Equal(280, reloaded.Double(SettingKey.SidebarWidth));
+            Assert.False(reloaded.Bool(SettingKey.ShowDueDate));
+            Assert.Equal("proj-1", reloaded.String(SettingKey.LastProjectId));
+            reloaded.UseBoardProject("proj-1");
+            Assert.Equal(WorkLayout.List, reloaded.Choice(SettingKey.WorkLayout, WorkLayout.Kanban));
         }
         finally
         {

@@ -35,7 +35,6 @@
     <TrimMode>full</TrimMode>
     <CsWinRTAotOptimizerEnabled>true</CsWinRTAotOptimizerEnabled>
     <TrimmerRemoveSymbols>true</TrimmerRemoveSymbols>
-    <SuppressTrimAnalysisWarnings>true</SuppressTrimAnalysisWarnings>
     <DebuggerSupport>false</DebuggerSupport>
     <EnableUnsafeBinaryFormatterSerialization>false</EnableUnsafeBinaryFormatterSerialization>
     <EventSourceSupport>false</EventSourceSupport>
