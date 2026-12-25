@@ -22,14 +22,14 @@ in any app; every ❌ below is an absent feature, not a broken one.
 
 ## Summary
 
-Counts generated mechanically from the tables below (127 feature rows; a cell's first
+Counts generated mechanically from the tables below (128 feature rows; a cell's first
 symbol decides it, so "❌ GUI · ✅ CLI" counts as ❌).
 
 | Platform | ✅ Full | ◐ Partial | ❌ Missing in GUI | Rows |
 |---|---|---|---|---|
-| macOS | 104 | 11 | 12 | 127 |
-| Windows | 88 | 27 | 12 | 127 |
-| Linux | 41 | 52 | 34 | 127 |
+| macOS | 104 | 11 | 13 | 128 |
+| Windows | 89 | 27 | 12 | 128 |
+| Linux | 41 | 52 | 35 | 128 |
 
 Headline gaps:
 
@@ -171,6 +171,7 @@ Headline gaps:
 
 | Feature | macOS | Windows | Linux |
 |---|---|---|---|
+| Parent and child work items | ❌ | ✅ Parent picker, inline subtasks and board progress | ❌ |
 | Internal links blocks/relates/evidence in GUI | ✅ Add Link sheet (⌘L), Links section, badges, open target, http evidence, remove | ✅ Add Link dialog (Ctrl+L), badges, open target, launch http evidence, remove | ◐ Links dialog (Ctrl+L), add, navigate and remove, evidence copy only |
 | Blocked chip on board (unfinished blocker) | ✅ board cards only | ✅ board cards only | ✅ board cards and list rows |
 | Outside (connector) links shown on a task | ✅ read-only chips; click opens URL (disabled without one), copy ID/URL | ❌ | ✅ read-only references, copy ID and open or copy HTTP(S) URLs |
@@ -278,7 +279,7 @@ binary on all three platforms, and the GUIs above simply don't expose them.
 
 ## Appendix B — Windows implementation and checks
 
-- All three apps use [JSON export format 14](core/src/transfer.rs) and can import older exports.
+- All three apps use [JSON export format 16](core/src/transfer.rs) and can import older exports.
 - The window opens at 1320×840 scaled to the display, with an 800×560 minimum.
   It responds to fullscreen changes but has no F11 toggle. Store errors appear in an InfoBar.
 - The sidebar pager switches projects past 30% or on a flick. Folding a section affects

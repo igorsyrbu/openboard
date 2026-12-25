@@ -315,6 +315,40 @@ public sealed class AppModel : INotifyPropertyChanged
 
     public List<TaskItem> TasksInModule(Module module) => Tasks.Where(task => task.ModuleId == module.Id).ToList();
 
+    public TaskItem? ParentOf(TaskItem task) =>
+        task.ParentId is not { } id ? null
+            : TasksFor(task.ProjectId).FirstOrDefault(other => other.Id == id) ?? ArchivedTasks(task.ProjectId).FirstOrDefault(other => other.Id == id);
+
+    public List<TaskItem> SubtasksOf(TaskItem task) =>
+        TasksFor(task.ProjectId).Where(other => other.ParentId == task.Id).ToList();
+
+    private Dictionary<string, (int Done, int Total)> subtaskProgress = new();
+    private IReadOnlyList<TaskItem>? subtaskProgressOf;
+
+    /// How many subtasks of a loaded task are done; the board asks for every card, so it's counted once per list.
+    public (int Done, int Total) SubtaskProgress(TaskItem task)
+    {
+        if (!ReferenceEquals(subtaskProgressOf, Tasks))
+        {
+            subtaskProgress = Tasks.Where(item => item.ParentId is not null).GroupBy(item => item.ParentId!)
+                .ToDictionary(group => group.Key, group => (group.Count(item => item.Status == TaskStatus.Done), group.Count()));
+            subtaskProgressOf = Tasks;
+        }
+        return subtaskProgress.GetValueOrDefault(task.Id);
+    }
+
+    public bool AddSubtask(TaskItem parent, string title)
+    {
+        var trimmed = title.Trim();
+        if (trimmed.Length == 0) return false;
+        var lanes = LanesFor(parent.ProjectId);
+        var lane = lanes.FirstOrDefault(l => l.Status == TaskStatus.Todo) ?? lanes.FirstOrDefault();
+        if (lane is null) return false;
+        if (Attempt(() => Store.CreateTask(lane.Id, trimmed, false, parent.Id)) is null) return false;
+        ReloadTasks();
+        return true;
+    }
+
     public List<TaskChange> History(TaskItem task)
     {
         try { return Store.TaskHistory(task.Id); }
