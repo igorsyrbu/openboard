@@ -109,6 +109,7 @@ public sealed record Module
     public string Name { get; set; } = "";
     public string Description { get; set; } = "";
     public long SortOrder { get; set; }
+    public bool Archived { get; set; }
 }
 
 public sealed record TaskLabel

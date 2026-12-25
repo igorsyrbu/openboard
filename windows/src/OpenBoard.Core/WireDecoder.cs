@@ -231,8 +231,9 @@ internal static class WireDecoder
             var projectId = r.ReadInterned(table);
             var name = r.ReadString();
             var description = (flags & 1) != 0 ? r.ReadString() : "";
+            var archived = (flags & 2) != 0;
             var sortOrder = r.ReadSVarint();
-            list.Add(new Module { Id = id, ProjectId = projectId, Name = name, Description = description, SortOrder = sortOrder });
+            list.Add(new Module { Id = id, ProjectId = projectId, Name = name, Description = description, SortOrder = sortOrder, Archived = archived });
         }
         return list;
     }

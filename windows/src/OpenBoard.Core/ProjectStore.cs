@@ -36,8 +36,8 @@ public sealed class ProjectStore : IDisposable
     public ProjectSnapshot ProjectSnapshot(string projectId, string? selectedTaskId = null) =>
         Native.SnapshotBin(handle, 1, projectId, selectedTaskId, WireDecoder.DecodeProject);
 
-    public HomeSnapshot HomeSnapshot() =>
-        Native.SnapshotBin(handle, 2, null, null, WireDecoder.DecodeHome);
+    public HomeSnapshot HomeSnapshot(string? selectedTaskId = null) =>
+        Native.SnapshotBin(handle, 2, null, selectedTaskId, WireDecoder.DecodeHome);
 
     public List<Pin> AllPins() =>
         Native.SnapshotBin(handle, 3, null, null, WireDecoder.DecodePins);

@@ -598,7 +598,7 @@ public sealed class AppModel : INotifyPropertyChanged
         }
         else
         {
-            var snap = Attempt(() => Store.HomeSnapshot());
+            var snap = Attempt(() => Store.HomeSnapshot(selectedTaskId));
             if (snap is null) return;
             Lanes = Array.Empty<Lane>();
             Labels = Array.Empty<TaskLabel>();
@@ -616,6 +616,7 @@ public sealed class AppModel : INotifyPropertyChanged
             }
             tasksByProject = byProject;
             Tasks = snap.Tasks;
+            if (selectedTaskId is { } sel && Tasks.Any(t => t.Id == sel)) hydratedTaskIds.Add(sel);
             FinishTaskIndexes(snap.BlockedTaskIds, dataVersion: null, notify: true);
         }
     }

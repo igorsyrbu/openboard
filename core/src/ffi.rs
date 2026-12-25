@@ -187,7 +187,7 @@ pub unsafe extern "C" fn ob_store_snapshot_bin(
                 },
                 None => crate::wire::encode_error(4, "Missing argument 'project_id'."),
             },
-            2 => match store.home_snapshot() {
+            2 => match store.home_snapshot(selected_task_id.as_deref()) {
                 Ok(snap) => crate::wire::encode_home_snapshot(&snap),
                 Err(err) => crate::wire::encode_core_error(&err),
             },
@@ -857,14 +857,59 @@ mod tests {
 
         let store = unsafe { &(*handle).store };
         let project = store.create_project("Alpha".into()).unwrap();
-        let lane = store.lanes(project.id.clone()).unwrap()[0].clone();
-        let mut task = store.create_task(lane.id.clone(), "Binary wire".into(), false).unwrap();
-        task.notes = "Long markdown notes".into();
-        let task = store.update_task(task).unwrap();
+        let archived_project = store.create_project("ArchivedProj".into()).unwrap();
+        let lane = store.lanes(project.id.clone()).unwrap()[1].clone();
+        let archived_lane = store.lanes(archived_project.id.clone()).unwrap()[1].clone();
 
-        // Single task hydration via JSON dispatch returns full notes, and missing ID returns null.
-        let hydrated = ok(call(store, "task", &json!({ "id": task.id })));
-        assert_eq!(hydrated["notes"], "Long markdown notes");
+        let mut task1 = store.create_task(lane.id.clone(), "Binary wire".into(), false).unwrap();
+        task1.notes = "SecretNoteToken111".into();
+        let task1 = store.update_task(task1).unwrap();
+
+        let mut task2 = store.create_task(lane.id.clone(), "Second task".into(), false).unwrap();
+        task2.notes = "SecretNoteToken222".into();
+        let task2 = store.update_task(task2).unwrap();
+
+        let mut archived_task = store.create_task(archived_lane.id.clone(), "Hidden task".into(), false).unwrap();
+        archived_task.notes = "SecretNoteToken333".into();
+        let archived_task = store.update_task(archived_task).unwrap();
+
+        store.pin_item(PinKind::Task, task1.id.clone()).unwrap();
+        store.pin_item(PinKind::Task, archived_task.id.clone()).unwrap();
+        store.set_project_archived(archived_project.id.clone(), true).unwrap();
+
+        // Direct store rules: snapshots omit non-selected notes, hydrate selected task, and skip archived projects.
+        let ws = store.workspace_snapshot(Some(&project.id), Some(&task1.id)).unwrap();
+        assert_eq!(ws.active_project_id.as_deref(), Some(project.id.as_str()));
+        assert_eq!(ws.projects.len(), 1);
+        assert_eq!(ws.pins.len(), 1);
+        assert_eq!(ws.pins[0].item_id, task1.id);
+        assert_eq!(ws.tasks.iter().find(|t| t.id == task1.id).unwrap().notes, "SecretNoteToken111");
+        assert_eq!(ws.tasks.iter().find(|t| t.id == task2.id).unwrap().notes, "");
+
+        let ps = store.project_snapshot(&project.id, Some(&task2.id)).unwrap();
+        assert_eq!(ps.tasks.iter().find(|t| t.id == task1.id).unwrap().notes, "");
+        assert_eq!(ps.tasks.iter().find(|t| t.id == task2.id).unwrap().notes, "SecretNoteToken222");
+
+        let home = store.home_snapshot(Some(&task1.id)).unwrap();
+        assert_eq!(home.tasks.len(), 2);
+        assert_eq!(home.tasks.iter().find(|t| t.id == task1.id).unwrap().notes, "SecretNoteToken111");
+        assert_eq!(home.tasks.iter().find(|t| t.id == task2.id).unwrap().notes, "");
+
+        let active_pins = store.all_active_pins().unwrap();
+        assert_eq!(active_pins.len(), 1);
+        assert_eq!(active_pins[0].item_id, task1.id);
+
+        // search_summary matches words inside notes while returning empty notes.
+        let summary_search = store.search_summary("SecretNoteToken222", 10).unwrap();
+        assert_eq!(summary_search.tasks.len(), 1);
+        assert_eq!(summary_search.tasks[0].id, task2.id);
+        assert_eq!(summary_search.tasks[0].notes, "");
+
+        // task_optional & JSON dispatch return full notes when found and None/null when missing.
+        assert_eq!(store.task_optional(&task1.id).unwrap().unwrap().notes, "SecretNoteToken111");
+        assert!(store.task_optional("missing-id").unwrap().is_none());
+        let hydrated = ok(call(store, "task", &json!({ "id": task1.id })));
+        assert_eq!(hydrated["notes"], "SecretNoteToken111");
         assert!(ok(call(store, "task", &json!({ "id": "missing-id" }))).is_null());
 
         // Null out_len safely returns null without allocating.
@@ -877,14 +922,14 @@ mod tests {
                 .is_null()
         );
 
-        // Workspace, project, home, pins, and search binary buffers all start with [WIRE_VERSION, 0 (ok)].
+        // Binary snapshots: selected task's notes are encoded, non-selected notes are absent from the wire buffer.
         let pid_c = CString::new(project.id.clone()).unwrap();
-        let tid_c = CString::new(task.id.clone()).unwrap();
-        for (kind, pid, tid) in [
-            (0u32, pid_c.as_ptr(), tid_c.as_ptr()),
-            (1u32, pid_c.as_ptr(), std::ptr::null()),
-            (2u32, std::ptr::null(), std::ptr::null()),
-            (3u32, std::ptr::null(), std::ptr::null()),
+        let tid_c = CString::new(task1.id.clone()).unwrap();
+        for (kind, pid, tid, expect_present, expect_absent) in [
+            (0u32, pid_c.as_ptr(), tid_c.as_ptr(), Some("SecretNoteToken111"), Some("SecretNoteToken222")),
+            (1u32, pid_c.as_ptr(), std::ptr::null(), None, Some("SecretNoteToken111")),
+            (2u32, std::ptr::null(), tid_c.as_ptr(), Some("SecretNoteToken111"), Some("SecretNoteToken222")),
+            (3u32, std::ptr::null(), std::ptr::null(), None, None),
         ] {
             let mut len = 0usize;
             let ptr = unsafe { ob_store_snapshot_bin(handle, kind, pid, tid, &mut len) };
@@ -893,6 +938,12 @@ mod tests {
             let slice = unsafe { std::slice::from_raw_parts(ptr, len) };
             assert_eq!(slice[0], crate::wire::WIRE_VERSION);
             assert_eq!(slice[1], 0);
+            if let Some(needle) = expect_present {
+                assert!(slice.windows(needle.len()).any(|w| w == needle.as_bytes()));
+            }
+            if let Some(needle) = expect_absent {
+                assert!(!slice.windows(needle.len()).any(|w| w == needle.as_bytes()));
+            }
             unsafe { ob_bytes_free(ptr, len) };
         }
 
@@ -904,13 +955,15 @@ mod tests {
         assert_eq!(&err_slice[..3], &[crate::wire::WIRE_VERSION, 1, 4]);
         unsafe { ob_bytes_free(err_ptr, err_len) };
 
-        // Binary search buffer succeeds and omits task notes in summary results.
+        // Binary search matches the note body yet omits the note bytes from the encoded wire buffer.
         let mut search_len = 0usize;
-        let query_c = CString::new("Binary").unwrap();
+        let query_c = CString::new("SecretNoteToken222").unwrap();
         let search_ptr = unsafe { ob_store_search_bin(handle, query_c.as_ptr(), 20, &mut search_len) };
         assert!(!search_ptr.is_null());
         let search_slice = unsafe { std::slice::from_raw_parts(search_ptr, search_len) };
         assert_eq!(&search_slice[..2], &[crate::wire::WIRE_VERSION, 0]);
+        assert!(search_slice.windows(b"Second task".len()).any(|w| w == b"Second task"));
+        assert!(!search_slice.windows(b"SecretNoteToken222".len()).any(|w| w == b"SecretNoteToken222"));
         unsafe { ob_bytes_free(search_ptr, search_len) };
 
         unsafe { ob_store_close(handle) };

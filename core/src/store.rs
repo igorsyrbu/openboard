@@ -1494,36 +1494,34 @@ impl ProjectStore {
         requested_project_id: Option<&str>,
         selected_task_id: Option<&str>,
     ) -> Result<WorkspaceSnapshot, CoreError> {
-        let conn = self.connection();
-        let projects = db::projects(&conn, false)?;
-        let pins = db::all_active_pins(&conn)?;
+        let mut conn = self.connection();
+        // Read data_version before acquiring the deferred read snapshot so an external commit
+        // arriving mid-snapshot can never advance seenDataVersion past the returned data.
+        let data_version: i64 = conn.prepare_cached("PRAGMA data_version")?.query_row([], |row| row.get(0))?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Deferred)?;
+        let projects = db::projects(&tx, false)?;
+        let pins = db::all_active_pins(&tx)?;
         let active_project_id = requested_project_id
             .filter(|id| !id.is_empty() && projects.iter().any(|p| p.id == *id))
             .map(str::to_string);
         let (lanes, labels, modules, mut tasks, blocked_task_ids) = if let Some(ref pid) = active_project_id {
             (
-                db::lanes(&conn, pid)?,
-                db::labels(&conn, pid)?,
-                db::modules(&conn, Some(pid))?,
-                db::tasks_in_project_summary(&conn, pid)?,
-                db::blocked_task_ids(&conn, Some(pid))?,
+                db::lanes(&tx, pid)?,
+                db::labels(&tx, pid)?,
+                db::modules(&tx, Some(pid))?,
+                db::tasks_in_project_summary(&tx, pid)?,
+                db::blocked_task_ids(&tx, Some(pid))?,
             )
         } else {
-            (
-                Vec::new(),
-                Vec::new(),
-                Vec::new(),
-                db::all_active_tasks_summary(&conn)?,
-                db::blocked_task_ids(&conn, None)?,
-            )
+            (Vec::new(), Vec::new(), Vec::new(), db::all_active_tasks_summary(&tx)?, db::blocked_task_ids(&tx, None)?)
         };
         if let Some(tid) = selected_task_id
             && let Some(slot) = tasks.iter_mut().find(|t| t.id == tid)
-            && let Ok(full) = db::task(&conn, tid)
+            && let Ok(full) = db::task(&tx, tid)
         {
             slot.notes = full.notes;
         }
-        let data_version: i64 = conn.prepare_cached("PRAGMA data_version")?.query_row([], |row| row.get(0))?;
+        tx.commit()?;
         Ok(WorkspaceSnapshot {
             projects,
             pins,
@@ -1542,27 +1540,37 @@ impl ProjectStore {
         project_id: &str,
         selected_task_id: Option<&str>,
     ) -> Result<ProjectSnapshot, CoreError> {
-        let conn = self.connection();
-        let lanes = db::lanes(&conn, project_id)?;
-        let labels = db::labels(&conn, project_id)?;
-        let modules = db::modules(&conn, Some(project_id))?;
-        let mut tasks = db::tasks_in_project_summary(&conn, project_id)?;
+        let mut conn = self.connection();
+        let data_version: i64 = conn.prepare_cached("PRAGMA data_version")?.query_row([], |row| row.get(0))?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Deferred)?;
+        let lanes = db::lanes(&tx, project_id)?;
+        let labels = db::labels(&tx, project_id)?;
+        let modules = db::modules(&tx, Some(project_id))?;
+        let mut tasks = db::tasks_in_project_summary(&tx, project_id)?;
         if let Some(tid) = selected_task_id
             && let Some(slot) = tasks.iter_mut().find(|t| t.id == tid)
-            && let Ok(full) = db::task(&conn, tid)
+            && let Ok(full) = db::task(&tx, tid)
         {
             slot.notes = full.notes;
         }
-        let blocked_task_ids = db::blocked_task_ids(&conn, Some(project_id))?;
-        let data_version: i64 = conn.prepare_cached("PRAGMA data_version")?.query_row([], |row| row.get(0))?;
+        let blocked_task_ids = db::blocked_task_ids(&tx, Some(project_id))?;
+        tx.commit()?;
         Ok(ProjectSnapshot { lanes, labels, modules, tasks, blocked_task_ids, data_version })
     }
 
-    pub(crate) fn home_snapshot(&self) -> Result<HomeSnapshot, CoreError> {
-        let conn = self.connection();
-        let tasks = db::all_active_tasks_summary(&conn)?;
-        let blocked_task_ids = db::blocked_task_ids(&conn, None)?;
+    pub(crate) fn home_snapshot(&self, selected_task_id: Option<&str>) -> Result<HomeSnapshot, CoreError> {
+        let mut conn = self.connection();
         let data_version: i64 = conn.prepare_cached("PRAGMA data_version")?.query_row([], |row| row.get(0))?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Deferred)?;
+        let mut tasks = db::all_active_tasks_summary(&tx)?;
+        if let Some(tid) = selected_task_id
+            && let Some(slot) = tasks.iter_mut().find(|t| t.id == tid)
+            && let Ok(full) = db::task(&tx, tid)
+        {
+            slot.notes = full.notes;
+        }
+        let blocked_task_ids = db::blocked_task_ids(&tx, None)?;
+        tx.commit()?;
         Ok(HomeSnapshot { tasks, blocked_task_ids, data_version })
     }
 

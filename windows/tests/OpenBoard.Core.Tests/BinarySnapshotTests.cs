@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using OpenBoard.Core;
 using Xunit;
 using TaskStatus = OpenBoard.Core.TaskStatus;
@@ -16,6 +17,12 @@ public sealed class BinarySnapshotTests
         var p2Lanes = store.Lanes(p2.Id);
         var label = store.CreateLabel(p1.Id, "Perf", "orange");
         var module = store.CreateModule(p1.Id, "Wire", "Binary encoding");
+        var archivedMod = store.CreateModule(p1.Id, "OldMod", "Archived");
+        // Mark OldMod archived via export/import (matching a store archived by macOS or the CLI).
+        var doc = JsonNode.Parse(store.ExportJson())!.AsObject();
+        var modNode = doc["modules"]!.AsArray().Single(m => m!["id"]!.GetValue<string>() == archivedMod.Id)!.AsObject();
+        modNode["archived"] = true;
+        store.ImportJson(doc.ToJsonString(), ImportMode.Replace);
 
         var t1 = store.CreateTask(p1Lanes[1].Id, "First item", false);
         t1 = store.UpdateTask(t1 with
@@ -45,7 +52,9 @@ public sealed class BinarySnapshotTests
         Assert.Equal(2, ws.Pins.Count);
         Assert.Equal(p1Lanes.Count, ws.Lanes.Count);
         Assert.Single(ws.Labels);
-        Assert.Single(ws.Modules);
+        Assert.Equal(2, ws.Modules.Count);
+        Assert.False(ws.Modules.Single(m => m.Id == module.Id).Archived);
+        Assert.True(ws.Modules.Single(m => m.Id == archivedMod.Id).Archived);
         Assert.Equal(2, ws.Tasks.Count);
         Assert.Single(ws.BlockedTaskIds);
         Assert.Contains(t2.Id, ws.BlockedTaskIds);
@@ -150,6 +159,13 @@ public sealed class BinarySnapshotTests
         var otherTask = store.CreateTask(store.Lanes(p2.Id)[1].Id, "Other project", false);
         Assert.Equal("Other project", model.FindTaskById(otherTask.Id)?.Title);
         Assert.Null(model.FindTaskById("nonexistent-id"));
+
+        // Selecting a task while on Home and calling ReloadTasks preserves its hydrated notes.
+        model.Destination = Destination.Home;
+        model.SelectedTaskId = created.Id;
+        Assert.Equal(expectedNotes, model.SelectedTask?.Notes);
+        model.ReloadTasks();
+        Assert.Equal(expectedNotes, model.SelectedTask?.Notes);
     }
 
     [Fact]
