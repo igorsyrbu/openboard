@@ -57,6 +57,19 @@ public sealed class JsonSerializationTests
     }
 
     [Fact]
+    public void EnumConvertersRejectUndefinedValuesOnWrite()
+    {
+        Assert.Throws<JsonException>(() => JsonSerializer.Serialize((TaskStatus)99, Json.Options));
+        Assert.Throws<JsonException>(() => JsonSerializer.Serialize((Priority)99, Json.Options));
+        Assert.Throws<JsonException>(() => JsonSerializer.Serialize((TaskKind)99, Json.Options));
+        Assert.Throws<JsonException>(() => JsonSerializer.Serialize((ThemeMode)99, Json.Options));
+        Assert.Throws<JsonException>(() => JsonSerializer.Serialize((PinKind)99, Json.Options));
+        Assert.Throws<JsonException>(() => JsonSerializer.Serialize((LinkKind)99, Json.Options));
+        Assert.Throws<JsonException>(() => JsonSerializer.Serialize((ImportMode)99, Json.Options));
+        Assert.Throws<JsonException>(() => JsonSerializer.Serialize((AgentSession)99, Json.Options));
+    }
+
+    [Fact]
     public void ProjectAndTaskDirectEqualityMatchJsonSemantics()
     {
         var projectA = new Project

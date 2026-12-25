@@ -49,7 +49,8 @@ public sealed class TaskStatusConverter : JsonConverter<TaskStatus>
             TaskStatus.Backlog => "backlog"u8,
             TaskStatus.Todo => "todo"u8,
             TaskStatus.Doing => "doing"u8,
-            _ => "done"u8,
+            TaskStatus.Done => "done"u8,
+            _ => throw new JsonException($"Unknown TaskStatus '{value}'."),
         });
 }
 
@@ -70,11 +71,12 @@ public sealed class PriorityConverter : JsonConverter<Priority>
     public override void Write(Utf8JsonWriter writer, Priority value, JsonSerializerOptions options) =>
         writer.WriteStringValue(value switch
         {
+            Priority.None => "none"u8,
             Priority.Low => "low"u8,
             Priority.Medium => "medium"u8,
             Priority.High => "high"u8,
             Priority.Urgent => "urgent"u8,
-            _ => "none"u8,
+            _ => throw new JsonException($"Unknown Priority '{value}'."),
         });
 }
 
@@ -94,10 +96,11 @@ public sealed class TaskKindConverter : JsonConverter<TaskKind>
     public override void Write(Utf8JsonWriter writer, TaskKind value, JsonSerializerOptions options) =>
         writer.WriteStringValue(value switch
         {
+            TaskKind.Task => "task"u8,
             TaskKind.Bug => "bug"u8,
             TaskKind.Feature => "feature"u8,
             TaskKind.Improvement => "improvement"u8,
-            _ => "task"u8,
+            _ => throw new JsonException($"Unknown TaskKind '{value}'."),
         });
 }
 
@@ -116,9 +119,10 @@ public sealed class ThemeModeConverter : JsonConverter<ThemeMode>
     public override void Write(Utf8JsonWriter writer, ThemeMode value, JsonSerializerOptions options) =>
         writer.WriteStringValue(value switch
         {
+            ThemeMode.Auto => "auto"u8,
             ThemeMode.Light => "light"u8,
             ThemeMode.Dark => "dark"u8,
-            _ => "auto"u8,
+            _ => throw new JsonException($"Unknown ThemeMode '{value}'."),
         });
 }
 
@@ -137,9 +141,10 @@ public sealed class PinKindConverter : JsonConverter<PinKind>
     public override void Write(Utf8JsonWriter writer, PinKind value, JsonSerializerOptions options) =>
         writer.WriteStringValue(value switch
         {
+            PinKind.Task => "task"u8,
             PinKind.Cycle => "cycle"u8,
             PinKind.Module => "module"u8,
-            _ => "task"u8,
+            _ => throw new JsonException($"Unknown PinKind '{value}'."),
         });
 }
 
@@ -158,9 +163,10 @@ public sealed class LinkKindConverter : JsonConverter<LinkKind>
     public override void Write(Utf8JsonWriter writer, LinkKind value, JsonSerializerOptions options) =>
         writer.WriteStringValue(value switch
         {
+            LinkKind.Blocks => "blocks"u8,
             LinkKind.Relates => "relates"u8,
             LinkKind.Evidence => "evidence"u8,
-            _ => "blocks"u8,
+            _ => throw new JsonException($"Unknown LinkKind '{value}'."),
         });
 }
 
@@ -176,7 +182,12 @@ public sealed class ImportModeConverter : JsonConverter<ImportMode>
     }
 
     public override void Write(Utf8JsonWriter writer, ImportMode value, JsonSerializerOptions options) =>
-        writer.WriteStringValue(value == ImportMode.Replace ? "replace"u8 : "merge"u8);
+        writer.WriteStringValue(value switch
+        {
+            ImportMode.Replace => "replace"u8,
+            ImportMode.Merge => "merge"u8,
+            _ => throw new JsonException($"Unknown ImportMode '{value}'."),
+        });
 }
 
 public sealed class AgentSessionConverter : JsonConverter<AgentSession>
@@ -195,10 +206,11 @@ public sealed class AgentSessionConverter : JsonConverter<AgentSession>
     public override void Write(Utf8JsonWriter writer, AgentSession value, JsonSerializerOptions options) =>
         writer.WriteStringValue(value switch
         {
+            AgentSession.None => ""u8,
             AgentSession.Working => "working"u8,
             AgentSession.Blocked => "blocked"u8,
             AgentSession.Idle => "idle"u8,
-            _ => ""u8,
+            _ => throw new JsonException($"Unknown AgentSession '{value}'."),
         });
 }
 
