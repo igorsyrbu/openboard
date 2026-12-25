@@ -18,14 +18,12 @@ use crate::model::{
 use crate::store::ProjectStore;
 use crate::transfer::ImportMode;
 
-const AGENTS_MD: &str = include_str!("../../AGENTS.md");
-/// Where the guide ends in `AGENTS.md`; what follows is for people and agents changing OpenBoard's code.
-const GUIDE_END: &str = "<!-- The app's built-in guide";
+const AGENT_GUIDE: &str = include_str!(concat!(env!("OUT_DIR"), "/agent_guide.txt"));
 
 /// The guide for agents, shown by `openboard help` and sent to MCP clients when they connect: the
-/// first part of `AGENTS.md`, up to its marker line.
+/// first part of `AGENTS.md`, extracted at build time by `core/build.rs`.
 pub fn guide() -> &'static str {
-    AGENTS_MD.split(GUIDE_END).next().unwrap_or(AGENTS_MD).trim_end()
+    AGENT_GUIDE
 }
 
 /// One tool: its name, what it does, and its JSON Schema, for `tools/list`.

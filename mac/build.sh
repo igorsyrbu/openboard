@@ -47,7 +47,7 @@ generated=$(mktemp -d)
 (
   cd "$root/core"
   cargo build --release --lib --quiet
-  cargo run --release --quiet --bin uniffi-bindgen -- \
+  cargo run --release --quiet --features uniffi-cli --bin uniffi-bindgen -- \
     generate --library "$rust_lib.dylib" --language swift --out-dir "$generated" > /dev/null
 )
 copy_if_changed "$generated/OpenBoardCore.swift" Sources/OpenBoardCore/OpenBoardCore.swift

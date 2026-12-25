@@ -5,6 +5,12 @@ edition = "2024"
 rust-version = "1.91"
 publish = false
 license = "MIT"
+build = "build.rs"
+
+[features]
+default = ["uniffi"]
+uniffi = ["dep:uniffi"]
+uniffi-cli = ["uniffi", "uniffi/cli"]
 
 [lib]
 name = "openboard_core"
@@ -17,6 +23,7 @@ path = "src/bin/openboard.rs"
 [[bin]]
 name = "uniffi-bindgen"
 path = "src/bin/uniffi-bindgen.rs"
+required-features = ["uniffi-cli"]
 
 [dependencies]
 # macOS ships SQLite (3.43 or later on macOS 15), so the app links the system library instead of
@@ -25,7 +32,7 @@ rusqlite = "0.43"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
-uniffi = { version = "0.32", features = ["cli"] }
+uniffi = { version = "0.32", optional = true }
 uuid = { version = "1", features = ["v4"] }
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
@@ -46,6 +53,7 @@ keyring = { version = "3.6", features = ["sync-secret-service", "crypto-rust", "
 codegen-units = 1
 opt-level = "s"
 lto = true
+strip = "symbols"
 
 # Proc-macro dylibs are built during a release build and loaded by rustc. Stripped, they have a
 # mis-aligned LINKEDIT that macOS 27 refuses to load, so only the final binary is stripped.
