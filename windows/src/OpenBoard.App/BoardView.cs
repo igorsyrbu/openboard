@@ -14,7 +14,7 @@ using Windows.System;
 
 namespace OpenBoard.App;
 
-public sealed class BoardView
+public sealed partial class BoardView
 {
     public const double LaneSpacing = 12;
     public const double MinLaneWidth = 240;
@@ -1253,14 +1253,14 @@ public sealed class BoardView
         return card;
     }
 
-    private sealed class WorkItemCard : Grid
+    private sealed partial class WorkItemCard : Grid
     {
         public Action? Activate { get; set; }
 
         protected override AutomationPeer OnCreateAutomationPeer() =>
             Activate is null ? base.OnCreateAutomationPeer() : new CardPeer(this);
 
-        private sealed class CardPeer(WorkItemCard card) : FrameworkElementAutomationPeer(card), IInvokeProvider
+        private sealed partial class CardPeer(WorkItemCard card) : FrameworkElementAutomationPeer(card), IInvokeProvider
         {
             protected override AutomationControlType GetAutomationControlTypeCore() => AutomationControlType.Button;
 
@@ -1715,7 +1715,7 @@ public sealed class BoardView
     }
 }
 
-public sealed class FlowPanel : Panel
+public sealed partial class FlowPanel : Panel
 {
     public double Spacing { get; set; } = 4;
 

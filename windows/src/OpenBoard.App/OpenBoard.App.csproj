@@ -2,6 +2,7 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net8.0-windows10.0.22621.0</TargetFramework>
+    <WindowsSdkPackageVersion>10.0.22621.57</WindowsSdkPackageVersion>
     <TargetPlatformMinVersion>10.0.19041.0</TargetPlatformMinVersion>
     <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
     <RootNamespace>OpenBoard.App</RootNamespace>
@@ -20,7 +21,28 @@
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <EnableCoreMrtTooling>false</EnableCoreMrtTooling>
+    <SatelliteResourceLanguages>en-US</SatelliteResourceLanguages>
     <CoreLibraryDir Condition="'$(CoreLibraryDir)' == ''">$(MSBuildThisFileDirectory)../../../core/target/release/</CoreLibraryDir>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <DebugSymbols>false</DebugSymbols>
+    <DebugType>none</DebugType>
+    <PublishAot>true</PublishAot>
+    <OptimizationPreference>Size</OptimizationPreference>
+    <StackTraceSupport>false</StackTraceSupport>
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <PublishTrimmed>true</PublishTrimmed>
+    <TrimMode>full</TrimMode>
+    <CsWinRTAotOptimizerEnabled>true</CsWinRTAotOptimizerEnabled>
+    <TrimmerRemoveSymbols>true</TrimmerRemoveSymbols>
+    <SuppressTrimAnalysisWarnings>true</SuppressTrimAnalysisWarnings>
+    <DebuggerSupport>false</DebuggerSupport>
+    <EnableUnsafeBinaryFormatterSerialization>false</EnableUnsafeBinaryFormatterSerialization>
+    <EventSourceSupport>false</EventSourceSupport>
+    <HttpActivityPropagationSupport>false</HttpActivityPropagationSupport>
+    <MetadataUpdaterSupport>false</MetadataUpdaterSupport>
+    <UseSystemResourceKeys>true</UseSystemResourceKeys>
+    <EnableCppCLIHostActivation>false</EnableCppCLIHostActivation>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.6.250602001" GeneratePathProperty="true" />
@@ -38,6 +60,36 @@
     <None Include="$(CoreLibraryDir)openboard_core.dll" Condition="Exists('$(CoreLibraryDir)openboard_core.dll')" Link="openboard_core.dll" CopyToOutputDirectory="PreserveNewest" Visible="false" />
     <None Include="$(CoreLibraryDir)openboard.exe" Condition="Exists('$(CoreLibraryDir)openboard.exe')" Link="bin/openboard.exe" CopyToOutputDirectory="PreserveNewest" Visible="false" />
   </ItemGroup>
+  <Target Name="PruneUnusedPublishPayload" AfterTargets="ComputeResolvedFilesToPublishList" Condition="'$(Configuration)' == 'Release'">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
+        Condition="'%(Extension)' == '.pdb' or '%(Extension)' == '.winmd' or '%(Extension)' == '.xml'
+          or ('%(Extension)' == '.mui' and !$([System.String]::Copy('%(RelativePath)').ToLowerInvariant().StartsWith('en-us')))
+          or '%(Filename)' == 'createdump'
+          or '%(Filename)' == 'mscordbi'
+          or '%(Filename)' == 'msquic'
+          or '%(Filename)' == 'RestartAgent'
+          or $([System.String]::Copy('%(Filename)').StartsWith('Microsoft.DiaSymReader.Native'))
+          or '%(Filename)' == 'Microsoft.UI.Xaml.Phone'
+          or '%(Filename)' == 'Microsoft.WindowsAppRuntime.Bootstrap'
+          or $([System.String]::Copy('%(Filename)').StartsWith('mscordaccore'))
+          or $([System.String]::Copy('%(Filename)').StartsWith('WindowsAppSdk.AppxDeploymentExtensions'))
+          or $([System.String]::Copy('%(Filename)').StartsWith('WindowsAppRuntime.DeploymentExtensions'))
+          or $([System.String]::Copy('%(Filename)').StartsWith('PushNotificationsLongRunningTask'))
+          or $([System.String]::Copy('%(Filename)').StartsWith('Microsoft.Windows.Widgets'))
+          or $([System.String]::Copy('%(Filename)').StartsWith('Microsoft.Web.WebView2'))
+          or '%(Filename)' == 'WebView2Loader'
+          or $([System.String]::Copy('%(Filename)').StartsWith('Microsoft.Windows.PushNotifications'))
+          or $([System.String]::Copy('%(Filename)').StartsWith('Microsoft.Windows.AppNotifications'))
+          or $([System.String]::Copy('%(Filename)').StartsWith('Microsoft.Windows.Security.AccessControl'))
+          or $([System.String]::Copy('%(Filename)').StartsWith('Microsoft.Windows.AppLifecycle'))
+          or $([System.String]::Copy('%(Filename)').StartsWith('Microsoft.Windows.BadgeNotifications'))
+          or $([System.String]::Copy('%(Filename)').StartsWith('Microsoft.Windows.Storage'))
+          or $([System.String]::Copy('%(Filename)').StartsWith('Microsoft.Windows.Workloads'))
+          or $([System.String]::Copy('%(Filename)').StartsWith('Microsoft.Windows.AI'))
+          or $([System.String]::Copy('%(Filename)').StartsWith('Microsoft.Windows.Vision'))" />
+    </ItemGroup>
+  </Target>
   <Target Name="IncludeWinUIResources" BeforeTargets="AssignTargetPaths"
           DependsOnTargets="GetExtractMicrosoftWindowsAppSDKMsixFilesInputs"
           Condition="$([MSBuild]::IsOSPlatform('Windows'))">

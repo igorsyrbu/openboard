@@ -7,7 +7,7 @@ using Windows.Graphics;
 
 namespace OpenBoard.App;
 
-internal sealed class RecoveryWindow : Window
+internal sealed partial class RecoveryWindow : Window
 {
     private readonly ScrollViewer page = Ui.Scroll(new Grid());
 

@@ -295,21 +295,45 @@ public sealed class AppSettings
         Changed?.Invoke(key);
     }
 
+    private static readonly JsonSerializerOptions IndentedJson = new() { WriteIndented = true };
+    private bool dirEnsured;
+
     private void Save()
     {
         if (path is null) return;
         string text;
-        lock (gate) text = values.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+        lock (gate) text = values.ToJsonString(IndentedJson);
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            var temporary = path + ".tmp";
-            File.WriteAllText(temporary, text);
-            File.Move(temporary, path, overwrite: true);
+            WriteAtomic(text);
+        }
+        catch (DirectoryNotFoundException)
+        {
+            dirEnsured = false;
+            try
+            {
+                WriteAtomic(text);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+            }
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
         }
+    }
+
+    private void WriteAtomic(string text)
+    {
+        if (!dirEnsured)
+        {
+            var dir = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            dirEnsured = true;
+        }
+        var temporary = path + ".tmp";
+        File.WriteAllText(temporary, text);
+        File.Move(temporary, path!, overwrite: true);
     }
 }
 
