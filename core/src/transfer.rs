@@ -873,6 +873,13 @@ mod tests {
         let tasks = store.tasks(app.id.clone()).unwrap();
         assert!(tasks.iter().any(|t| t.kind == crate::model::TaskKind::Bug));
         assert!(tasks.iter().filter(|t| t.cycle_id.is_some()).count() >= 5);
+        let japanese = store.projects(false).unwrap().into_iter().find(|p| p.key == "JP").unwrap();
+        let items = store.tasks(japanese.id).unwrap();
+        let mock_test = items.iter().find(|t| t.number == 5).unwrap();
+        let mut steps: Vec<_> =
+            items.iter().filter(|t| t.parent_id.as_ref() == Some(&mock_test.id)).map(|t| t.number).collect();
+        steps.sort();
+        assert_eq!(steps, [3, 4, 7]);
         let next = store.create_task(store.lanes(app.id).unwrap()[1].id.clone(), "New".into(), true).unwrap();
         assert_eq!(next.number, 23);
     }
