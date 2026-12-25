@@ -53,7 +53,7 @@ mod launcher {
         fn GetLastError() -> u32;
     }
 
-    fn load_dll(path: &Path) -> (*mut core::ffi::c_void, u32) {
+    pub(super) fn load_dll(path: &Path) -> (*mut core::ffi::c_void, u32) {
         let wide: Vec<u16> = OsStr::new(path).encode_wide().chain(Some(0)).collect();
         // SAFETY: `wide` is NUL-terminated UTF-16 and `hFile` is reserved (must be null).
         // `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS` resolves
@@ -173,5 +173,14 @@ mod tests {
         assert_eq!(exit_byte(1), 1);
         assert_eq!(exit_byte(-1), 1);
         assert_eq!(exit_byte(256), 1);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn load_dll_reports_win32_error_when_missing() {
+        let missing = std::env::temp_dir().join("openboard-missing-does-not-exist.dll");
+        let (module, err) = launcher::load_dll(&missing);
+        assert!(module.is_null());
+        assert_ne!(err, 0);
     }
 }
