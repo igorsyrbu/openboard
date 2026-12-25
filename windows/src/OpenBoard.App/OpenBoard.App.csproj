@@ -59,6 +59,7 @@
     <None Include="$(CoreLibraryDir)openboard_core.dll" Condition="Exists('$(CoreLibraryDir)openboard_core.dll')" Link="openboard_core.dll" CopyToOutputDirectory="PreserveNewest" Visible="false" />
     <None Include="$(CoreLibraryDir)openboard.exe" Condition="Exists('$(CoreLibraryDir)openboard.exe')" Link="bin/openboard.exe" CopyToOutputDirectory="PreserveNewest" Visible="false" />
   </ItemGroup>
+  <!-- Keep Microsoft.UI.Xaml.Phone.dll: WinUI 3 loads it dynamically for ToggleSwitch and picker controls. -->
   <Target Name="PruneUnusedPublishPayload" AfterTargets="ComputeResolvedFilesToPublishList" Condition="'$(Configuration)' == 'Release'">
     <ItemGroup>
       <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
@@ -69,7 +70,6 @@
           or '%(Filename)' == 'msquic'
           or '%(Filename)' == 'RestartAgent'
           or $([System.String]::Copy('%(Filename)').StartsWith('Microsoft.DiaSymReader.Native'))
-          or '%(Filename)' == 'Microsoft.UI.Xaml.Phone'
           or '%(Filename)' == 'Microsoft.WindowsAppRuntime.Bootstrap'
           or $([System.String]::Copy('%(Filename)').StartsWith('mscordaccore'))
           or $([System.String]::Copy('%(Filename)').StartsWith('WindowsAppSdk.AppxDeploymentExtensions'))
