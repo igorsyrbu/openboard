@@ -22,14 +22,14 @@ in any app; every ❌ below is an absent feature, not a broken one.
 
 ## Summary
 
-Counts generated mechanically from the tables below (127 feature rows; a cell's first
+Counts generated mechanically from the tables below (128 feature rows; a cell's first
 symbol decides it, so "❌ GUI · ✅ CLI" counts as ❌).
 
 | Platform | ✅ Full | ◐ Partial | ❌ Missing in GUI | Rows |
 |---|---|---|---|---|
-| macOS | 104 | 11 | 12 | 127 |
-| Windows | 88 | 27 | 12 | 127 |
-| Linux | 41 | 52 | 34 | 127 |
+| macOS | 104 | 11 | 13 | 128 |
+| Windows | 88 | 27 | 13 | 128 |
+| Linux | 41 | 52 | 35 | 128 |
 
 Headline gaps:
 
@@ -180,6 +180,7 @@ Headline gaps:
 | Commit details (full `git show`, open on GitHub/GitNav) | ✅ local sheet + external destinations (setting), Open Commit ⌥⌘O | ✅ dialog with the full text, open on GitHub | ❌ |
 | History tab per task | ✅ actor + sync outcome (applied/older/refused) | ✅ actor + relative time | ✅ actor and sync outcome when recorded |
 | Restore a single history change in GUI | ◐ task changes (`t<seq>`) only; no project-level (`e<seq>`) | ◐ task changes (`t<seq>`) only; no project-level (`e<seq>`) | ❌ CLI (`restore-change`) |
+| Time tracking (log time, one running timer, delete an entry) | ❌ GUI · ✅ CLI (`time…`) | ❌ GUI · ✅ CLI (`time…`) | ❌ GUI · ✅ CLI (`time…`) |
 | Archive/restore task + archived-items view | ✅ sheet per project | ✅ dialog per project | ✅ page per project (rows cannot be opened) |
 | Delete archived task for good | ✅ always confirms (ignores the delete setting) | ✅ inline confirm | ✅ confirms |
 | Agent chip / held-by display | ✅ card, row, panel (blocked highlighted on card/row) | ✅ card, row, panel | ✅ card, row, panel |
@@ -250,6 +251,9 @@ binary on all three platforms, and the GUIs above simply don't expose them.
 - **Sync feed:** `changes` (with `--follow`, `--connector`), `apply`, hybrid clocks and
   per-field last-writer-wins are `pub(crate)` in the core — CLI and connectors only. GUIs
   instead poll `data_version()` once a second.
+- **Time tracking:** logged time and one running timer per device (`log_time`, `start_timer`,
+  `stop_timer`, `list_time` in the CLI, MCP, and C ABI). Deleting an entry (`time-delete`) is on the
+  command only. Entries sync, export, and can be restored; no GUI shows or starts them.
 - **Batch:** `openboard batch` (one transaction, `$N.field` references) — CLI/connector only.
 - **Agent-only tools:** `claim_task`, `set_agent_session` (Working/Blocked). No shipped GUI
   calls them: macOS uses `claim_task` only in seed data and never calls
@@ -278,7 +282,7 @@ binary on all three platforms, and the GUIs above simply don't expose them.
 
 ## Appendix B — Windows implementation and checks
 
-- All three apps use [JSON export format 14](core/src/transfer.rs) and can import older exports.
+- All three apps use [JSON export format 16](core/src/transfer.rs) and can import older exports.
 - The window opens at 1320×840 scaled to the display, with an 800×560 minimum.
   It responds to fullscreen changes but has no F11 toggle. Store errors appear in an InfoBar.
 - The sidebar pager switches projects past 30% or on a flick. Folding a section affects

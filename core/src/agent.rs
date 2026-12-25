@@ -252,6 +252,45 @@ pub const TOOLS: &[Tool] = &[
         schema: || json!({ "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] }),
     },
     Tool {
+        name: "log_time",
+        description: "Log time spent on a work item (e.g. duration '30m', '1h30m', '90s', or integer minutes).",
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description": "Task id, like WEB-12" },
+                    "duration": { "type": "string", "description": "Duration such as 30m, 1h30m, 45s" },
+                    "note": { "type": "string" }
+                },
+                "required": ["id", "duration"]
+            })
+        },
+    },
+    Tool {
+        name: "start_timer",
+        description: "Start a timer on a work item. Only one runs at a time: one already running, on any item, stops first and keeps its time. Finishing or archiving the item stops it.",
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description": "Task id, like WEB-12" },
+                    "note": { "type": "string" }
+                },
+                "required": ["id"]
+            })
+        },
+    },
+    Tool {
+        name: "stop_timer",
+        description: "Stop the timer running on a work item and log its time. `entry` is null when none was running.",
+        schema: || json!({ "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] }),
+    },
+    Tool {
+        name: "list_time",
+        description: "List logged time entries and total seconds for a work item.",
+        schema: || json!({ "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] }),
+    },
+    Tool {
         name: "restore_task",
         description: "Bring an archived work item back to the board, in the lane it left.",
         schema: || json!({ "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] }),
@@ -387,7 +426,8 @@ fn batch_call(
         .get("tool")
         .and_then(Value::as_str)
         .ok_or_else(|| CoreError::invalid("Each line is {\"tool\": …, \"args\": {…}}."))?;
-    if ["delete_task", "remove_attachment", "export_data", "import_data", "import_file"].contains(&tool) {
+    if ["delete_task", "delete_time", "remove_attachment", "export_data", "import_data", "import_file"].contains(&tool)
+    {
         return Err(CoreError::invalid(format!(
             "'{tool}' isn't batched: archive instead of deleting, and detach, export, or import on their own."
         )));
@@ -424,7 +464,7 @@ fn fill_references(value: &mut Value, answers: &[Value]) -> Result<(), CoreError
     }
 }
 
-/// Runs one tool. `delete_task` is here too, for the command; MCP clients don't see it.
+/// Runs one tool. `delete_task` and `delete_time` are here too, for the command; MCP clients don't see it.
 pub fn call(store: &Arc<ProjectStore>, tool: &str, args: &Value) -> Result<Value, CoreError> {
     let args = Args(args.as_object().cloned().unwrap_or_default());
     match tool {
@@ -491,6 +531,11 @@ pub fn call(store: &Arc<ProjectStore>, tool: &str, args: &Value) -> Result<Value
             store.restore_change(change.clone())?;
             Ok(json!({ "restored": change }))
         }
+        "log_time" => log_time(store, &args),
+        "list_time" => list_time(store, &args),
+        "start_timer" => start_timer(store, &args),
+        "stop_timer" => stop_timer(store, &args),
+        "delete_time" => delete_time(store, &args),
         "delete_task" => delete_task(store, &args),
         "export_data" => export_data(store, &args),
         "import_data" => import_data(store, &args),
@@ -1549,6 +1594,84 @@ fn import_file(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     Ok(json!({ "project": project.key, "imported": imported }))
 }
 
+fn parse_duration_seconds(raw: &str) -> Result<i64, CoreError> {
+    let text = raw.trim().to_lowercase();
+    if text.is_empty() {
+        return Err(CoreError::invalid("Duration is required (e.g. 30m, 1h30m, 90s)."));
+    }
+    let too_long = || CoreError::invalid("Duration is too large.");
+    let mut total = 0_i64;
+    let mut num = String::new();
+    for ch in text.chars() {
+        if ch.is_ascii_digit() {
+            num.push(ch);
+        } else if matches!(ch, 'h' | 'm' | 's') {
+            let value: i64 = num.parse().map_err(|_| CoreError::invalid(format!("Invalid duration '{raw}'.")))?;
+            num.clear();
+            let unit = match ch {
+                'h' => 3600,
+                'm' => 60,
+                _ => 1,
+            };
+            total = total.checked_add(value.checked_mul(unit).ok_or_else(too_long)?).ok_or_else(too_long)?;
+        } else if !ch.is_whitespace() {
+            return Err(CoreError::invalid(format!("Invalid duration '{raw}'. Use formats like 30m, 1h30m, 45s.")));
+        }
+    }
+    if !num.is_empty() {
+        let value: i64 = num.parse().map_err(|_| CoreError::invalid(format!("Invalid duration '{raw}'.")))?;
+        total = total.checked_add(value.checked_mul(60).ok_or_else(too_long)?).ok_or_else(too_long)?;
+    }
+    if total <= 0 {
+        return Err(CoreError::invalid("Duration must be greater than zero."));
+    }
+    Ok(total)
+}
+
+fn log_time(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
+    let (context, task) = find_task(store, &args.required("id")?)?;
+    let seconds = parse_duration_seconds(&args.required("duration")?)?;
+    let note = args.text("note").unwrap_or_default();
+    let entry = store.log_time(task.id, seconds, note)?;
+    Ok(json!({ "task": format!("{}-{}", context.project.key, task.number), "entry": entry }))
+}
+
+fn list_time(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
+    let (context, task) = find_task(store, &args.required("id")?)?;
+    let entries = store.time_entries(task.id)?;
+    let total_seconds = entries
+        .iter()
+        .try_fold(0_i64, |sum, entry| sum.checked_add(entry.seconds))
+        .ok_or_else(|| CoreError::invalid("Total time is too large."))?;
+    Ok(
+        json!({ "task": format!("{}-{}", context.project.key, task.number), "total_seconds": total_seconds, "entries": entries }),
+    )
+}
+
+fn start_timer(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
+    let (context, task) = find_task(store, &args.required("id")?)?;
+    let note = args.text("note").unwrap_or_default();
+    let entry = store.start_timer(task.id, note)?;
+    Ok(json!({ "task": format!("{}-{}", context.project.key, task.number), "entry": entry }))
+}
+
+fn delete_time(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
+    let (context, task) = find_task(store, &args.required("id")?)?;
+    let name = format!("{}-{}", context.project.key, task.number);
+    let entry_id = args.required("entry_id")?;
+    if !store.time_entries(task.id)?.iter().any(|entry| entry.id == entry_id) {
+        return Err(CoreError::invalid(format!("{name} has no time entry '{entry_id}'. `time {name}` lists them.")));
+    }
+    store.delete_time_entry(entry_id.clone())?;
+    Ok(json!({ "task": name, "deleted": entry_id }))
+}
+
+fn stop_timer(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
+    let (context, task) = find_task(store, &args.required("id")?)?;
+    let entry = store.stop_timer(task.id)?;
+    Ok(json!({ "task": format!("{}-{}", context.project.key, task.number), "entry": entry }))
+}
+
 fn delete_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     let (context, task) = find_task(store, &args.required("id")?)?;
     let id = format!("{}-{}", context.project.key, task.number);
@@ -1904,6 +2027,33 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
             exactly(1, "release <ID> [--agent <NAME> --claim <KEY>]")?;
             options.insert("id".into(), json!(positional[0]));
             "release_task"
+        }
+        "time" => {
+            need(1, "time <ID>")?;
+            options.insert("id".into(), json!(positional[0]));
+            "list_time"
+        }
+        "time-log" => {
+            need(2, "time-log <ID> <DURATION> [--note …]")?;
+            options.insert("id".into(), json!(positional[0]));
+            options.insert("duration".into(), json!(positional[1]));
+            "log_time"
+        }
+        "time-start" => {
+            need(1, "time-start <ID> [--note …]")?;
+            options.insert("id".into(), json!(positional[0]));
+            "start_timer"
+        }
+        "time-stop" => {
+            need(1, "time-stop <ID>")?;
+            options.insert("id".into(), json!(positional[0]));
+            "stop_timer"
+        }
+        "time-delete" => {
+            need(2, "time-delete <ID> <ENTRY-ID>")?;
+            options.insert("id".into(), json!(positional[0]));
+            options.insert("entry_id".into(), json!(positional[1]));
+            "delete_time"
         }
         "archive" | "restore" => {
             exactly(1, &format!("{command} <ID>"))?;
@@ -2787,6 +2937,10 @@ mod tests {
                 "claim_task",
                 "release_task",
                 "archive_task",
+                "log_time",
+                "start_timer",
+                "stop_timer",
+                "list_time",
                 "restore_task",
                 "link_task",
                 "unlink_task",
@@ -3175,5 +3329,82 @@ mod tests {
 
         drop(store);
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn oversized_durations_are_rejected_without_writing_entries() {
+        let store = ProjectStore::open(":memory:".into()).unwrap();
+        store.create_project("Web".into()).unwrap();
+        call(&store, "create_task", &json!({ "project": "WEB", "title": "Profile" })).unwrap();
+        for duration in
+            ["9223372036854775807", "9223372036854775807h", "9223372036854775807s1s", "9223372036854775807s"]
+        {
+            assert!(call(&store, "log_time", &json!({ "id": "WEB-1", "duration": duration })).is_err());
+        }
+        assert_eq!(call(&store, "list_time", &json!({ "id": "WEB-1" })).unwrap()["entries"], json!([]));
+        assert_eq!(parse_duration_seconds("30").unwrap(), 1800);
+    }
+
+    #[test]
+    fn mcp_clients_time_work_and_batches_can_too() {
+        let store = store();
+        for title in ["One", "Two"] {
+            run(&store, "create_task", json!({ "project": "WEB", "title": title })).unwrap();
+        }
+        let mcp = |name: &str, arguments: Value| {
+            let message = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                  "params": { "name": name, "arguments": arguments } });
+            let result = handle_mcp(&store, &message).unwrap()["result"].clone();
+            assert_eq!(result["isError"], false, "{result}");
+            serde_json::from_str::<Value>(result["content"][0]["text"].as_str().unwrap()).unwrap()
+        };
+        assert!(mcp("start_timer", json!({ "id": "WEB-1", "note": "Fix" }))["entry"]["ended_at"].is_null());
+        assert!(mcp("stop_timer", json!({ "id": "WEB-1" }))["entry"]["ended_at"].is_number());
+        assert!(mcp("stop_timer", json!({ "id": "WEB-1" }))["entry"].is_null());
+
+        // A batch is one transaction already; timers start and stop inside it, or not at all.
+        let calls = |last: &str| {
+            [
+                json!({ "tool": "start_timer", "args": { "id": "WEB-1" } }),
+                json!({ "tool": "start_timer", "args": { "id": "WEB-2" } }),
+                json!({ "tool": "stop_timer", "args": { "id": last } }),
+            ]
+        };
+        assert!(run_batch(&store, &calls("WEB-9")).is_err());
+        assert_eq!(mcp("list_time", json!({ "id": "WEB-2" }))["entries"], json!([]));
+        assert_eq!(run_batch(&store, &calls("WEB-2")).unwrap().len(), 3);
+        assert_eq!(mcp("list_time", json!({ "id": "WEB-1" }))["entries"].as_array().unwrap().len(), 2);
+
+        // Deleting is for the command: on the entry's own item, and only outside a batch.
+        let entry = mcp("list_time", json!({ "id": "WEB-2" }))["entries"][0]["id"].clone();
+        let Command::Tool(tool, args) =
+            parse_command(&["time-delete".into(), "WEB-2".into(), entry.as_str().unwrap().into()]).unwrap()
+        else {
+            panic!()
+        };
+        assert!(!TOOLS.iter().any(|listed| listed.name == tool));
+        assert!(run_batch(&store, &[json!({ "tool": tool, "args": args })]).is_err());
+        assert!(run(&store, tool, json!({ "id": "WEB-1", "entry_id": entry })).is_err());
+        run(&store, tool, args).unwrap();
+        assert_eq!(mcp("list_time", json!({ "id": "WEB-2" }))["total_seconds"], 0);
+    }
+
+    #[test]
+    fn time_tracking_logs_starts_and_stops_locally() {
+        let store = ProjectStore::open(":memory:".into()).unwrap();
+        store.create_project("Web".into()).unwrap();
+        call(&store, "create_task", &json!({ "project": "WEB", "title": "Profile" })).unwrap();
+
+        let logged =
+            call(&store, "log_time", &json!({ "id": "WEB-1", "duration": "1h30m", "note": "Deep dive" })).unwrap();
+        assert_eq!(logged["entry"]["seconds"], 5400);
+
+        call(&store, "start_timer", &json!({ "id": "WEB-1", "note": "Fix" })).unwrap();
+        let stopped = call(&store, "stop_timer", &json!({ "id": "WEB-1" })).unwrap();
+        assert!(stopped["entry"]["seconds"].as_i64().unwrap() >= 1);
+
+        let listed = call(&store, "list_time", &json!({ "id": "WEB-1" })).unwrap();
+        assert_eq!(listed["entries"].as_array().unwrap().len(), 2);
+        assert!(listed["total_seconds"].as_i64().unwrap() >= 5401);
     }
 }

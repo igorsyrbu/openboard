@@ -18,7 +18,7 @@ use crate::error::CoreError;
 use crate::feed;
 use crate::model::{
     Cycle, ItemLink, Lane, Module, OutsideLink, Pin, PinKind, Priority, Project, TaskItem, TaskKind, TaskLabel,
-    TaskStatus, normalize_agent,
+    TaskStatus, TimeEntry, normalize_agent,
 };
 
 thread_local! {
@@ -86,7 +86,7 @@ impl Line {
             Some(clock) if clock.device == line.device => {}
             _ => return Err(format!("'{}' is not a clock of device {}.", line.clock, line.device)),
         }
-        if !["project", "lane", "label", "cycle", "module", "task", "pin", "link", "outside"]
+        if !["project", "lane", "label", "cycle", "module", "task", "pin", "link", "outside", "time"]
             .contains(&line.entity.as_str())
         {
             return Err(format!("Unknown kind of item '{}'.", line.entity));
@@ -256,6 +256,7 @@ pub(crate) fn table(entity: &str) -> Result<&'static str, CoreError> {
         "pin" => "pin",
         "link" => "item_link",
         "outside" => "outside_link",
+        "time" => "task_time_entry",
         other => return Err(CoreError::invalid(format!("Unknown kind of item '{other}'."))),
     })
 }
@@ -296,6 +297,17 @@ pub(crate) fn check_outside(conn: &Connection, link: &OutsideLink) -> Result<(),
     let same_task = db::outside_links(conn, Some(&link.task_id), Some(&link.connector))?;
     if same_task.iter().any(|other| other.id != link.id) {
         return Err(CoreError::invalid(format!("This item has a {} link already.", link.connector)));
+    }
+    Ok(())
+}
+
+/// Logged time is over and took some; a running timer stays on the device that started it.
+fn check_time(entry: &TimeEntry) -> Result<(), CoreError> {
+    if entry.ended_at.is_none() {
+        return Err(CoreError::invalid("A running timer stays on its device."));
+    }
+    if entry.seconds <= 0 {
+        return Err(CoreError::invalid("Logged time must be greater than zero."));
     }
     Ok(())
 }
@@ -368,6 +380,12 @@ fn create(conn: &Connection, line: &Line, summary: &mut Summary) -> Result<(), C
             db::task(conn, &link.task_id)?;
             check_outside(conn, &link)?;
             db::write_outside_link(conn, &link)?;
+        }
+        "time" => {
+            let entry: TimeEntry = from_value(Value::Object(row), "time entry")?;
+            db::task(conn, &entry.task_id)?;
+            check_time(&entry)?;
+            db::write_time_entry(conn, &entry)?;
         }
         "pin" => {
             let pin: Pin = from_value(Value::Object(row), "pin")?;
@@ -512,6 +530,15 @@ pub(crate) fn set(conn: &Connection, line: &Line, summary: &mut Summary) -> Resu
             }
             check_outside(conn, &link)?;
             db::write_outside_link(conn, &link)?;
+        }
+        "time" => {
+            let saved = db::time_entry(conn, &line.entity_id)?;
+            let entry: TimeEntry = with_field(&saved, &line.field, &line.new, "time entry")?;
+            if entry.task_id != saved.task_id {
+                return Err(CoreError::invalid("A time entry stays with its item."));
+            }
+            check_time(&entry)?;
+            db::write_time_entry(conn, &entry)?;
         }
         other => return Err(CoreError::invalid(format!("Unknown kind of item '{other}'."))),
     }
@@ -753,6 +780,7 @@ fn row_map(conn: &Connection, entity: &str, id: &str) -> Result<Map<String, Valu
         "task" => to_map(&db::task(conn, id)?),
         "link" => to_map(&db::item_link(conn, id)?),
         "outside" => to_map(&db::outside_link(conn, id)?),
+        "time" => to_map(&db::time_entry(conn, id)?),
         _ => Map::new(),
     })
 }
@@ -1085,6 +1113,89 @@ mod tests {
         let summary = c.apply_changes(&[loop_back]).unwrap();
         assert_eq!(summary.refused, 1, "{summary:?}");
         assert!(summary.refusals[0].reason.contains("cycle"), "{summary:?}");
+    }
+
+    #[test]
+    fn logged_time_syncs_and_a_running_timer_stays_home() {
+        let (a, b) = (store(), store());
+        let project = a.create_project("Web".into()).unwrap();
+        let task = a.create_task(lane(&a, &project, TaskStatus::Todo).id, "Task".into(), false).unwrap();
+        let entry = a.log_time(task.id.clone(), 90, "Hero".into()).unwrap();
+        sync(&a, &b);
+        let times = |store: &ProjectStore| store.time_entries(task.id.clone()).unwrap();
+        assert_eq!(times(&b), std::slice::from_ref(&entry));
+
+        // Both devices can time the same task; each hears of the other's time once it's over.
+        a.start_timer(task.id.clone(), String::new()).unwrap();
+        b.start_timer(task.id.clone(), String::new()).unwrap();
+        assert_eq!(sync(&a, &b).applied, 0);
+        a.stop_timer(task.id.clone()).unwrap();
+        assert_eq!(sync(&a, &b).applied, 1);
+        assert_eq!((times(&a).len(), times(&b).len()), (2, 3));
+
+        // Finishing the task there stops the timer here, and that time goes back.
+        tick();
+        a.move_task(task.id.clone(), lane(&a, &project, TaskStatus::Done).id, 0).unwrap();
+        sync(&a, &b);
+        assert!(times(&b).iter().all(|entry| entry.ended_at.is_some()));
+        assert_eq!(sync(&b, &a).refused, 0);
+        assert_eq!(times(&a), times(&b));
+
+        // An edit (a file brought in again) and a delete go over too.
+        let mut file: Value = serde_json::from_str(&a.export_json().unwrap()).unwrap();
+        for item in file["time_entries"].as_array_mut().unwrap() {
+            item["note"] = json!("Fixed");
+        }
+        tick();
+        a.import_json(file.to_string(), crate::transfer::ImportMode::Merge).unwrap();
+        a.delete_time_entry(entry.id.clone()).unwrap();
+        assert_eq!(sync(&a, &b).refused, 0);
+        assert_eq!(times(&a), times(&b));
+        assert!(times(&b).iter().all(|item| item.note == "Fixed" && item.id != entry.id));
+
+        // Bringing the deleted one back, from the copy History kept, goes over as well.
+        tick();
+        let deleted: i64 = a
+            .connection()
+            .query_row(
+                "SELECT seq FROM entity_change WHERE entity = 'time' AND entity_id = ?1 AND field = 'deleted'",
+                [&entry.id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        a.restore_change(format!("e{deleted}")).unwrap();
+        assert_eq!(sync(&a, &b).refused, 0);
+        assert!(times(&a).iter().any(|item| item.id == entry.id && item.seconds == 90));
+        assert_eq!(times(&a), times(&b));
+
+        // A replacing file with an entry nobody can use deletes that entry on both.
+        let mut file: Value = serde_json::from_str(&a.export_json().unwrap()).unwrap();
+        for item in file["time_entries"].as_array_mut().unwrap() {
+            if item["id"] == *entry.id {
+                item["seconds"] = json!(0);
+            }
+        }
+        tick();
+        a.import_json(file.to_string(), crate::transfer::ImportMode::Replace).unwrap();
+        assert_eq!(sync(&a, &b).refused, 0);
+        assert!(times(&a).iter().all(|item| item.id != entry.id));
+        assert_eq!(times(&a), times(&b));
+
+        // No line starts a timer here, empties an entry, or moves it to another item.
+        for (field, new, reason) in [
+            ("ended_at", Value::Null, "running timer"),
+            ("seconds", json!(0), "greater than zero"),
+            ("task_id", json!("other"), "stays with its item"),
+        ] {
+            let clock = Clock { wall: db::now_millis() + 1000, counter: 0, device: "dddddddddddddddd".into() };
+            let line = json!({
+                "id": format!("dddddddddddddddd:{field}"), "clock": clock.to_string(), "at": 0, "device": "dddddddddddddddd",
+                "actor": "test", "entity": "time", "entity_id": times(&b)[0].id, "project_id": project.id,
+                "op": "set", "field": field, "old": null, "new": new,
+            });
+            let summary = b.apply_changes(&[line]).unwrap();
+            assert!(summary.refusals[0].reason.contains(reason), "{field}: {summary:?}");
+        }
     }
 
     #[test]

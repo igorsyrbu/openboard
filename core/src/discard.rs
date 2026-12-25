@@ -5,7 +5,7 @@
 //! reset) and the person would rather keep the shared board than send what they did here meanwhile.
 //! The lines leave the feed, so they're never sent and no clock counts them. What they changed is
 //! put back: a field gets its old value, a new item goes, an archive is undone. What they deleted
-//! is built again from the feed's other lines: a task with its pins and links, or, for a project,
+//! is built again from the feed's other lines: a task with its pins, links, and logged time, or, for a project,
 //! lane, label, module, or cycle, the whole project (the database took more than one row with it).
 //! Each discarded change stays in History as `discarded`.
 
@@ -60,7 +60,7 @@ pub(crate) fn discard(conn: &Connection, after: i64) -> Result<Discarded, CoreEr
                 "project" => {
                     projects.insert(line.entity_id.clone());
                 }
-                "task" | "pin" | "link" | "outside" => {
+                "task" | "pin" | "link" | "outside" | "time" => {
                     items.insert((line.entity.clone(), line.entity_id.clone()));
                 }
                 _ => {
@@ -73,7 +73,7 @@ pub(crate) fn discard(conn: &Connection, after: i64) -> Result<Discarded, CoreEr
         for task in &tasks {
             let mut statement = conn.prepare(
                 "SELECT DISTINCT entity, entity_id FROM change_feed
-                 WHERE entity IN ('pin', 'link', 'outside') AND op = 'create' AND instr(new, ?1) > 0",
+                 WHERE entity IN ('pin', 'link', 'outside', 'time') AND op = 'create' AND instr(new, ?1) > 0",
             )?;
             for row in statement.query_map([task], |row| Ok((row.get(0)?, row.get(1)?)))? {
                 items.insert(row?);
@@ -88,10 +88,12 @@ pub(crate) fn discard(conn: &Connection, after: i64) -> Result<Discarded, CoreEr
             }
         }
 
-        // A project that's still here is built again whole: keep its tasks' History for after.
+        // A project that's still here is built again whole: keep its tasks' History, files, and running
+        // timer (which the feed doesn't have) for after.
         conn.execute_batch(
             "DROP TABLE IF EXISTS temp.rebuilt; CREATE TEMP TABLE rebuilt (id TEXT PRIMARY KEY);
-             DROP TABLE IF EXISTS temp.kept_history; DROP TABLE IF EXISTS temp.kept_attachments;",
+             DROP TABLE IF EXISTS temp.kept_history; DROP TABLE IF EXISTS temp.kept_attachments;
+             DROP TABLE IF EXISTS temp.kept_timer;",
         )?;
         for project in &projects {
             conn.execute("INSERT OR IGNORE INTO temp.rebuilt (id) VALUES (?1)", [project])?;
@@ -99,6 +101,8 @@ pub(crate) fn discard(conn: &Connection, after: i64) -> Result<Discarded, CoreEr
         conn.execute_batch(
             "CREATE TEMP TABLE kept_history AS SELECT * FROM task_change
              WHERE task_id IN (SELECT id FROM task WHERE project_id IN (SELECT id FROM temp.rebuilt));
+             CREATE TEMP TABLE kept_timer AS SELECT * FROM task_time_entry WHERE ended_at IS NULL
+             AND task_id IN (SELECT id FROM task WHERE project_id IN (SELECT id FROM temp.rebuilt));
              CREATE TEMP TABLE kept_attachments AS SELECT * FROM attachment
              WHERE task_id IN (SELECT id FROM task WHERE project_id IN (SELECT id FROM temp.rebuilt));",
         )?;
@@ -190,7 +194,9 @@ pub(crate) fn discard(conn: &Connection, after: i64) -> Result<Discarded, CoreEr
              INSERT INTO task_change SELECT * FROM temp.kept_history WHERE task_id IN (SELECT id FROM task);
              DELETE FROM attachment WHERE task_id IN (SELECT task_id FROM temp.kept_attachments);
              INSERT INTO attachment SELECT * FROM temp.kept_attachments WHERE task_id IN (SELECT id FROM task);
-             DROP TABLE temp.kept_attachments; DROP TABLE temp.kept_history; DROP TABLE temp.rebuilt;",
+             INSERT INTO task_time_entry SELECT * FROM temp.kept_timer WHERE task_id IN
+             (SELECT id FROM task WHERE status != 'done' AND archived_at IS NULL);
+             DROP TABLE temp.kept_timer; DROP TABLE temp.kept_attachments; DROP TABLE temp.kept_history; DROP TABLE temp.rebuilt;",
         )?;
 
         // Every clock the discarded lines moved goes back to what the feed still holds.
@@ -405,6 +411,26 @@ mod tests {
         let summary = sync(&a, &b);
         assert_eq!((summary.applied, summary.older), (1, 0), "{summary:?}");
         assert_eq!(tasks(&a, &project), tasks(&b, &project));
+    }
+
+    #[test]
+    fn logged_time_goes_and_comes_back_with_its_task() {
+        let (a, b, project) = shared();
+        let ids: Vec<String> = tasks(&a, &project).into_iter().map(|task| task.id).collect();
+        a.log_time(ids[0].clone(), 60, String::new()).unwrap();
+        sync(&a, &b);
+        let after = end(&b);
+        let kept = b.time_entries(ids[0].clone()).unwrap();
+        tick();
+        b.start_timer(ids[1].clone(), String::new()).unwrap();
+        b.log_time(ids[0].clone(), 5, String::new()).unwrap();
+        b.delete_task(ids[0].clone()).unwrap();
+        // Deleting a label too builds the whole project again, under the running timer.
+        b.delete_label(b.labels(project.clone()).unwrap()[0].id.clone()).unwrap();
+
+        b.discard_changes(after).unwrap();
+        assert_eq!(b.time_entries(ids[0].clone()).unwrap(), kept);
+        assert!(b.time_entries(ids[1].clone()).unwrap()[0].ended_at.is_none());
     }
 
     #[test]

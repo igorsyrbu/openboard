@@ -302,6 +302,11 @@ fn dispatch(store: &ProjectStore, method: &str, args: &Value) -> Result<Result<V
         "export_project_bundle" => to_json(store.export_project_bundle(a.get("project_id")?, a.get("destination")?)),
         "import_bundle" => to_json(store.import_bundle(a.get("source")?, a.get::<ImportMode>("mode")?)),
         "import_external" => to_json(store.import_external(a.get("project_id")?, a.get("content")?)),
+        "start_timer" => to_json(store.start_timer(a.get("task_id")?, a.get("note")?)),
+        "stop_timer" => to_json(store.stop_timer(a.get("task_id")?)),
+        "log_time" => to_json(store.log_time(a.get("task_id")?, a.get("seconds")?, a.get("note")?)),
+        "time_entries" => to_json(store.time_entries(a.get("task_id")?)),
+        "delete_time_entry" => to_json(store.delete_time_entry(a.get("id")?)),
         _ => return Err(format!("Unknown store method '{method}'.")),
     })
 }

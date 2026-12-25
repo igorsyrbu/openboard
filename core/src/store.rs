@@ -10,9 +10,9 @@ use crate::db;
 use crate::error::CoreError;
 use crate::model::{
     AgentSession, Attachment, Cycle, ItemLink, Lane, LinkKind, Module, NewProject, OutsideLink, PROJECT_COLORS, Pin,
-    PinKind, Priority, Project, SwimlaneMove, TaskChange, TaskItem, TaskKind, TaskLabel, TaskStatus, normalize_agent,
-    normalize_claim_key, normalized_key, normalized_theme_colors, required_text, suggested_key, validate_cycle_dates,
-    validate_date,
+    PinKind, Priority, Project, SwimlaneMove, TaskChange, TaskItem, TaskKind, TaskLabel, TaskStatus, TimeEntry,
+    normalize_agent, normalize_claim_key, normalized_key, normalized_theme_colors, required_text, suggested_key,
+    validate_cycle_dates, validate_date,
 };
 use crate::search::{SearchIndex, SearchResults};
 use crate::transfer::{self, BundleSummary, ImportMode, ImportSummary};
@@ -1354,6 +1354,82 @@ impl ProjectStore {
     pub fn import_external(&self, project_id: String, content: String) -> Result<i64, CoreError> {
         crate::external_import::import_external(self, &project_id, &content)
     }
+
+    /// Starts a timer on a task. Only one runs at a time: another one stops first and keeps its time.
+    pub fn start_timer(&self, task_id: String, note: String) -> Result<TimeEntry, CoreError> {
+        let mut connection = self.connection();
+        let transaction = db::write(&mut connection)?;
+        let task = db::task(&transaction, &task_id)?;
+        if is_finished(&task) {
+            return Err(CoreError::invalid(format!(
+                "{} is done or archived. Move it to an open lane first, or log the time.",
+                task_name(&transaction, &task)
+            )));
+        }
+        db::stop_timer(&transaction, None)?;
+        let entry = TimeEntry {
+            id: db::new_id(),
+            task_id,
+            started_at: db::now_millis(),
+            ended_at: None,
+            seconds: 0,
+            note: note.trim().to_string(),
+        };
+        db::upsert_time_entry(&transaction, &entry)?;
+        transaction.commit()?;
+        Ok(entry)
+    }
+
+    /// Stops the timer running on a task; `None` when none is.
+    pub fn stop_timer(&self, task_id: String) -> Result<Option<TimeEntry>, CoreError> {
+        let mut connection = self.connection();
+        let transaction = db::write(&mut connection)?;
+        db::task(&transaction, &task_id)?;
+        let stopped = db::stop_timer(&transaction, Some(&task_id))?;
+        transaction.commit()?;
+        Ok(stopped)
+    }
+
+    pub fn log_time(&self, task_id: String, seconds: i64, note: String) -> Result<TimeEntry, CoreError> {
+        if seconds <= 0 {
+            return Err(CoreError::invalid("Logged duration must be greater than zero."));
+        }
+        let millis = seconds.checked_mul(1000).ok_or_else(|| CoreError::invalid("Duration is too large."))?;
+        let mut connection = self.connection();
+        let transaction = db::write(&mut connection)?;
+        db::task(&transaction, &task_id)?;
+        let now = db::now_millis();
+        let entry = TimeEntry {
+            id: db::new_id(),
+            task_id,
+            started_at: now.saturating_sub(millis),
+            ended_at: Some(now),
+            seconds,
+            note: note.trim().to_string(),
+        };
+        db::upsert_time_entry(&transaction, &entry)?;
+        transaction.commit()?;
+        Ok(entry)
+    }
+
+    /// A task's time entries, newest first. The one without an end is the running timer.
+    pub fn time_entries(&self, task_id: String) -> Result<Vec<TimeEntry>, CoreError> {
+        db::time_entries(&self.connection(), Some(&task_id))
+    }
+
+    /// Deletes a time entry, or drops the running timer without logging it.
+    pub fn delete_time_entry(&self, id: String) -> Result<(), CoreError> {
+        let mut connection = self.connection();
+        let transaction = db::write(&mut connection)?;
+        if db::time_entry(&transaction, &id)?.ended_at.is_some() {
+            db::delete_row(&transaction, "time", &id)?;
+        } else {
+            // The feed never heard of a running one.
+            transaction.execute("DELETE FROM task_time_entry WHERE id = ?1", [&id])?;
+        }
+        transaction.commit()?;
+        Ok(())
+    }
 }
 
 impl ProjectStore {
@@ -1781,11 +1857,19 @@ fn check_holder(
     Ok(())
 }
 
-/// A done or archived task has no one working on it: its claim ends, and the agent stays as the one
-/// who had it. Every path that finishes or archives a task calls this. Returns whether it ended one.
+fn is_finished(task: &TaskItem) -> bool {
+    task.status == TaskStatus::Done || task.archived_at.is_some()
+}
+
+/// A done or archived task has no one working on it: its timer stops, its claim ends, and the agent
+/// stays as the one who had it. Every path that finishes or archives a task calls this. Returns
+/// whether it ended a claim.
 pub(crate) fn end_claim_if_finished(connection: &Connection, task: &TaskItem, actor: &str) -> Result<bool, CoreError> {
-    let finished = task.status == TaskStatus::Done || task.archived_at.is_some();
-    if !finished || task.agent_session == AgentSession::None {
+    if !is_finished(task) {
+        return Ok(false);
+    }
+    db::stop_timer(connection, Some(&task.id))?;
+    if task.agent_session == AgentSession::None {
         return Ok(false);
     }
     set_agent(connection, task, &task.agent, AgentSession::None, "", actor)?;
@@ -3641,6 +3725,38 @@ mod tests {
         let history_fields: Vec<String> =
             store.task_history(a.id.clone()).unwrap().into_iter().map(|h| h.field).collect();
         assert!(history_fields.iter().any(|f| f == "links"));
+    }
+
+    #[test]
+    fn one_timer_runs_at_a_time_and_stops_with_its_task() {
+        let store = store();
+        let project = store.create_project("Website".into()).unwrap();
+        let todo = lane(&store, &project, TaskStatus::Todo).id;
+        let done = lane(&store, &project, TaskStatus::Done);
+        let make = |title: &str| store.create_task(todo.clone(), title.into(), false).unwrap().id;
+        let (one, two, three) = (make("One"), make("Two"), make("Three"));
+        let running = |id: &str| store.time_entries(id.into()).unwrap().iter().any(|entry| entry.ended_at.is_none());
+
+        store.start_timer(one.clone(), String::new()).unwrap();
+        let feed = store.latest_change().unwrap();
+        store.start_timer(two.clone(), String::new()).unwrap();
+        assert!(!running(&one) && running(&two));
+        assert!(store.time_entries(one.clone()).unwrap()[0].seconds >= 1);
+        assert_eq!(store.latest_change().unwrap(), feed + 1, "the one that stopped, and not the one that runs");
+
+        store.move_task(two.clone(), done.id.clone(), 0).unwrap();
+        assert!(!running(&two));
+        assert!(store.start_timer(two, String::new()).is_err(), "it's done");
+        store.start_timer(three.clone(), String::new()).unwrap();
+        store.archive_task(three.clone()).unwrap();
+        assert!(!running(&three));
+
+        // Dropping a running timer logs nothing.
+        store.start_timer(one.clone(), String::new()).unwrap();
+        let feed = store.latest_change().unwrap();
+        store.delete_time_entry(store.time_entries(one.clone()).unwrap()[0].id.clone()).unwrap();
+        assert_eq!((store.time_entries(one).unwrap().len(), store.latest_change().unwrap()), (1, feed));
+        assert!(store.delete_time_entry("missing".into()).is_err());
     }
 
     #[test]
