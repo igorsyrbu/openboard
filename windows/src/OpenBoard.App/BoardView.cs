@@ -1010,8 +1010,8 @@ public sealed class BoardView
         countsAs.Items.Add(Ui.Header(L10n.Get("Board_CountsAsLine2")));
         menu.Items.Add(countsAs);
         menu.Items.Add(Ui.Separator());
-        menu.Items.Add(Ui.Item(L10n.Get("Board_MoveLaneBackward"), () => Model.MoveLane(lane, -1), L10n.Arrow(forward: false), "lane-move-left", Model.CanMoveLane(lane, -1)));
-        menu.Items.Add(Ui.Item(L10n.Get("Board_MoveLaneForward"), () => Model.MoveLane(lane, 1), L10n.Arrow(forward: true), "lane-move-right", Model.CanMoveLane(lane, 1)));
+        menu.Items.Add(Ui.Item(L10n.MoveLaneLabel(forward: false), () => Model.MoveLane(lane, -1), L10n.Arrow(forward: false), "lane-move-left", Model.CanMoveLane(lane, -1)));
+        menu.Items.Add(Ui.Item(L10n.MoveLaneLabel(forward: true), () => Model.MoveLane(lane, 1), L10n.Arrow(forward: true), "lane-move-right", Model.CanMoveLane(lane, 1)));
         menu.Items.Add(Ui.Separator());
         menu.Items.Add(Ui.Item(L10n.Get("Board_DeleteLane"), () => Model.LanePendingDeletion = lane, "", "lane-delete"));
         return menu;

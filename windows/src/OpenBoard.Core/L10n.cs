@@ -65,6 +65,11 @@ public static class L10n
     public static string Arrow(bool forward = true) =>
         (forward ^ IsRtl) ? "\uE72A" : "\uE72B";
 
+    /// Move-lane labels match the visual direction: real RTL locales translate Backward/Forward as
+    /// right/left themselves, while pseudo-RTL reuses English strings and needs them swapped.
+    public static string MoveLaneLabel(bool forward) =>
+        Get((forward ^ (IsRtl && IsPseudo)) ? "Board_MoveLaneForward" : "Board_MoveLaneBackward");
+
     public static string OptionLabel(AppLanguageOption option) =>
         option.Tag == SystemTag ? Get("Setting_Language_System") : option.NativeName;
 

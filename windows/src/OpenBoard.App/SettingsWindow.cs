@@ -215,7 +215,9 @@ public sealed class SettingsWindow : Window
 
     public void ApplyLanguage()
     {
-        Title = L10n.Get("Settings_WindowTitle");
+        var windowTitle = L10n.Get("Settings_WindowTitle");
+        Title = windowTitle;
+        root.Id("settings-window", windowTitle);
         caption.Text = L10n.Get("Settings_Caption");
         searchBox.PlaceholderText = L10n.Get("Settings_SearchPlaceholder");
         searchBox.Id("settings-search", L10n.Get("Settings_SearchPlaceholder"));

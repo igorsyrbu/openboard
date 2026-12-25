@@ -581,6 +581,8 @@ public sealed class MarkdownEditor
             return new Border
             {
                 Child = content,
+                // WinUI mirrors BorderThickness and Padding according to FlowDirection, so a
+                // right-to-left quote draws its stripe and inset on the right in both LTR and RTL windows.
                 FlowDirection = lineFlow,
                 BorderBrush = Ui.ControlStrong,
                 BorderThickness = new Thickness(3, 0, 0, 0),

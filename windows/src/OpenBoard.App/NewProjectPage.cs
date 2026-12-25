@@ -47,7 +47,13 @@ public static class NewProjectPage
         name.Loaded += (_, _) => name.Focus(FocusState.Programmatic);
 
         var keyLabel = Ui.Text(L10n.Get("NewProject_KeyHeader"), 14, null, shell.Sidebar.PrimaryInk);
-        keyBox = new TextBox { MaxLength = 10, CharacterCasing = CharacterCasing.Upper, FlowDirection = FlowDirection.LeftToRight }.Id("new-project-key");
+        keyBox = new TextBox
+        {
+            MaxLength = 10,
+            CharacterCasing = CharacterCasing.Upper,
+            FlowDirection = FlowDirection.LeftToRight,
+            Text = model.DraftKeyEdited ? draft.Key : "",
+        }.Id("new-project-key");
         keyBox.TextChanged += (_, _) =>
         {
             if (keyBox.FocusState == FocusState.Unfocused) return;

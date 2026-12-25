@@ -270,4 +270,28 @@ public class LocalizationTests : IDisposable
         Assert.Equal(true, L10n.DetectRtlContent("١٢٣ مرحبا"));
         Assert.Null(L10n.DetectRtlContent("١٢٣ ٤٥٦ ،؟"));
     }
+
+    [Fact]
+    public void MoveLaneLabelsMatchVisualDirectionInPseudoRtl()
+    {
+        L10n.ApplySetting("en");
+        Assert.Equal("Move Left", L10n.MoveLaneLabel(forward: false));
+        Assert.Equal("Move Right", L10n.MoveLaneLabel(forward: true));
+
+        L10n.ApplySetting(L10n.PseudoLtrTag);
+        Assert.Equal(L10n.Get("Board_MoveLaneBackward"), L10n.MoveLaneLabel(forward: false));
+        Assert.Equal(L10n.Get("Board_MoveLaneForward"), L10n.MoveLaneLabel(forward: true));
+
+        L10n.ApplySetting(L10n.PseudoRtlTag);
+        Assert.Equal(L10n.Get("Board_MoveLaneForward"), L10n.MoveLaneLabel(forward: false));
+        Assert.Equal(L10n.Get("Board_MoveLaneBackward"), L10n.MoveLaneLabel(forward: true));
+
+        if (Installed("ar"))
+        {
+            L10n.ApplySetting("ar");
+            Assert.Equal(L10n.Get("Board_MoveLaneBackward"), L10n.MoveLaneLabel(forward: false));
+            Assert.Equal(L10n.Get("Board_MoveLaneForward"), L10n.MoveLaneLabel(forward: true));
+        }
+        L10n.ApplySetting("en");
+    }
 }
