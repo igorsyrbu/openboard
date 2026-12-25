@@ -18,6 +18,7 @@ mod restore;
 mod search;
 mod store;
 mod transfer;
+mod wire;
 
 pub use attachments::AttachmentCopies;
 pub use error::CoreError;

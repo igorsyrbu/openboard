@@ -56,6 +56,10 @@ const TASK_COLUMNS: &str = "t.id, t.project_id, t.lane_id, t.title, t.notes, t.s
      t.sort_order, t.created_at, t.completed_at, t.number, \
      (SELECT group_concat(tl.label_id, ',') FROM task_label tl WHERE tl.task_id = t.id), \
      t.kind, t.cycle_id, t.module_id, t.archived_at, t.agent, t.agent_session, t.agent_claim, t.commit_id, t.commit_date";
+const TASK_COLUMNS_SUMMARY: &str = "t.id, t.project_id, t.lane_id, t.title, '', t.status, t.priority, t.due_date, \
+     t.sort_order, t.created_at, t.completed_at, t.number, \
+     (SELECT group_concat(tl.label_id, ',') FROM task_label tl WHERE tl.task_id = t.id), \
+     t.kind, t.cycle_id, t.module_id, t.archived_at, t.agent, t.agent_session, t.agent_claim, t.commit_id, t.commit_date";
 
 pub(crate) fn prepare(conn: &Connection) -> Result<(), CoreError> {
     // The app and the `openboard` command can write at once; wait for the other instead of failing.
@@ -1024,6 +1028,18 @@ pub(crate) fn pins(conn: &Connection, project_id: Option<&str>) -> Result<Vec<Pi
     Ok(pins)
 }
 
+pub(crate) fn all_active_pins(conn: &Connection) -> Result<Vec<Pin>, CoreError> {
+    let pins = conn
+        .prepare_cached(
+            "SELECT p.id, p.project_id, p.task_id, p.cycle_id, p.module_id, p.sort_order \
+             FROM pin p JOIN project pr ON pr.id = p.project_id \
+             WHERE pr.archived = 0 ORDER BY p.project_id, p.sort_order, p.id",
+        )?
+        .query_map([], pin_from_row)?
+        .collect::<Result<_, _>>()?;
+    Ok(pins)
+}
+
 pub(crate) fn pin_for_item(conn: &Connection, kind: PinKind, item_id: &str) -> Result<Option<Pin>, CoreError> {
     let column = pin_column(kind);
     let sql = format!("SELECT {PIN_COLUMNS} FROM pin WHERE {column} = ?1");
@@ -1477,6 +1493,29 @@ pub(crate) fn tasks_in_project(conn: &Connection, project_id: &str) -> Result<Ve
     );
     let mut statement = conn.prepare_cached(&sql)?;
     let rows = statement.query_map([project_id], task_from_row)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Active tasks in a project without reading multi-KB markdown notes (for board/list snapshots).
+pub(crate) fn tasks_in_project_summary(conn: &Connection, project_id: &str) -> Result<Vec<TaskItem>, CoreError> {
+    let sql = format!(
+        "SELECT {TASK_COLUMNS_SUMMARY} FROM task t WHERE t.project_id = ?1 AND t.archived_at IS NULL ORDER BY t.sort_order"
+    );
+    let mut statement = conn.prepare_cached(&sql)?;
+    let rows = statement.query_map([project_id], task_from_row)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Active tasks across all non-archived projects without reading notes (for Home snapshots).
+pub(crate) fn all_active_tasks_summary(conn: &Connection) -> Result<Vec<TaskItem>, CoreError> {
+    let sql = format!(
+        "SELECT {TASK_COLUMNS_SUMMARY} FROM task t \
+         JOIN project p ON p.id = t.project_id \
+         WHERE p.archived = 0 AND t.archived_at IS NULL \
+         ORDER BY p.sort_order, p.created_at, t.sort_order"
+    );
+    let mut statement = conn.prepare_cached(&sql)?;
+    let rows = statement.query_map([], task_from_row)?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
 

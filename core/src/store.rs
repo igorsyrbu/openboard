@@ -19,6 +19,36 @@ use crate::transfer::{self, BundleSummary, ImportMode, ImportSummary};
 
 pub const IN_MEMORY: &str = ":memory:";
 
+#[derive(Debug, Clone)]
+pub struct WorkspaceSnapshot {
+    pub projects: Vec<Project>,
+    pub pins: Vec<Pin>,
+    pub active_project_id: Option<String>,
+    pub lanes: Vec<Lane>,
+    pub labels: Vec<TaskLabel>,
+    pub modules: Vec<Module>,
+    pub tasks: Vec<TaskItem>,
+    pub blocked_task_ids: Vec<String>,
+    pub data_version: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct ProjectSnapshot {
+    pub lanes: Vec<Lane>,
+    pub labels: Vec<TaskLabel>,
+    pub modules: Vec<Module>,
+    pub tasks: Vec<TaskItem>,
+    pub blocked_task_ids: Vec<String>,
+    pub data_version: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct HomeSnapshot {
+    pub tasks: Vec<TaskItem>,
+    pub blocked_task_ids: Vec<String>,
+    pub data_version: i64,
+}
+
 #[derive(uniffi::Object)]
 pub struct ProjectStore {
     connection: Mutex<Connection>,
@@ -1243,7 +1273,7 @@ impl ProjectStore {
     /// Changes whenever another connection (the `openboard` command, an agent) commits to the store,
     /// so the app knows to reload. Its own writes don't change it.
     pub fn data_version(&self) -> Result<i64, CoreError> {
-        Ok(self.connection().query_row("PRAGMA data_version", [], |row| row.get(0))?)
+        Ok(self.connection().prepare_cached("PRAGMA data_version")?.query_row([], |row| row.get(0))?)
     }
 
     pub fn export_json(&self) -> Result<String, CoreError> {
@@ -1446,6 +1476,103 @@ impl ProjectStore {
         let edited = write_task_edit(&transaction, &saved, task, update_commit, &self.current_actor())?;
         transaction.commit()?;
         Ok(edited)
+    }
+
+    pub(crate) fn task_optional(&self, id: &str) -> Result<Option<TaskItem>, CoreError> {
+        match db::task(&self.connection(), id) {
+            Ok(task) => Ok(Some(task)),
+            Err(CoreError::NotFound { .. }) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Loads the initial app state (projects, active pins, active project's lanes/labels/modules
+    /// and summary tasks — or all projects' summary tasks on Home — blocked IDs, and data_version)
+    /// in one lock acquisition.
+    pub(crate) fn workspace_snapshot(
+        &self,
+        requested_project_id: Option<&str>,
+        selected_task_id: Option<&str>,
+    ) -> Result<WorkspaceSnapshot, CoreError> {
+        let conn = self.connection();
+        let projects = db::projects(&conn, false)?;
+        let pins = db::all_active_pins(&conn)?;
+        let active_project_id = requested_project_id
+            .filter(|id| !id.is_empty() && projects.iter().any(|p| p.id == *id))
+            .map(str::to_string);
+        let (lanes, labels, modules, mut tasks, blocked_task_ids) = if let Some(ref pid) = active_project_id {
+            (
+                db::lanes(&conn, pid)?,
+                db::labels(&conn, pid)?,
+                db::modules(&conn, Some(pid))?,
+                db::tasks_in_project_summary(&conn, pid)?,
+                db::blocked_task_ids(&conn, Some(pid))?,
+            )
+        } else {
+            (
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                db::all_active_tasks_summary(&conn)?,
+                db::blocked_task_ids(&conn, None)?,
+            )
+        };
+        if let Some(tid) = selected_task_id
+            && let Some(slot) = tasks.iter_mut().find(|t| t.id == tid)
+            && let Ok(full) = db::task(&conn, tid)
+        {
+            slot.notes = full.notes;
+        }
+        let data_version: i64 = conn.prepare_cached("PRAGMA data_version")?.query_row([], |row| row.get(0))?;
+        Ok(WorkspaceSnapshot {
+            projects,
+            pins,
+            active_project_id,
+            lanes,
+            labels,
+            modules,
+            tasks,
+            blocked_task_ids,
+            data_version,
+        })
+    }
+
+    pub(crate) fn project_snapshot(
+        &self,
+        project_id: &str,
+        selected_task_id: Option<&str>,
+    ) -> Result<ProjectSnapshot, CoreError> {
+        let conn = self.connection();
+        let lanes = db::lanes(&conn, project_id)?;
+        let labels = db::labels(&conn, project_id)?;
+        let modules = db::modules(&conn, Some(project_id))?;
+        let mut tasks = db::tasks_in_project_summary(&conn, project_id)?;
+        if let Some(tid) = selected_task_id
+            && let Some(slot) = tasks.iter_mut().find(|t| t.id == tid)
+            && let Ok(full) = db::task(&conn, tid)
+        {
+            slot.notes = full.notes;
+        }
+        let blocked_task_ids = db::blocked_task_ids(&conn, Some(project_id))?;
+        let data_version: i64 = conn.prepare_cached("PRAGMA data_version")?.query_row([], |row| row.get(0))?;
+        Ok(ProjectSnapshot { lanes, labels, modules, tasks, blocked_task_ids, data_version })
+    }
+
+    pub(crate) fn home_snapshot(&self) -> Result<HomeSnapshot, CoreError> {
+        let conn = self.connection();
+        let tasks = db::all_active_tasks_summary(&conn)?;
+        let blocked_task_ids = db::blocked_task_ids(&conn, None)?;
+        let data_version: i64 = conn.prepare_cached("PRAGMA data_version")?.query_row([], |row| row.get(0))?;
+        Ok(HomeSnapshot { tasks, blocked_task_ids, data_version })
+    }
+
+    pub(crate) fn all_active_pins(&self) -> Result<Vec<Pin>, CoreError> {
+        db::all_active_pins(&self.connection())
+    }
+
+    pub(crate) fn search_summary(&self, query: &str, limit: u32) -> Result<SearchResults, CoreError> {
+        let connection = self.connection();
+        self.search_index.lock().unwrap_or_else(|error| error.into_inner()).search_summary(&connection, query, limit)
     }
 
     pub fn set_actor(&self, actor: impl Into<String>) {

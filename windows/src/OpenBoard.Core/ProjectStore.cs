@@ -30,6 +30,19 @@ public sealed class ProjectStore : IDisposable
     public void Dispose() => handle.Dispose();
 
 
+    public WorkspaceSnapshot WorkspaceSnapshot(string? projectId, string? selectedTaskId = null) =>
+        Native.SnapshotBin(handle, 0, projectId, selectedTaskId, WireDecoder.DecodeWorkspace);
+
+    public ProjectSnapshot ProjectSnapshot(string projectId, string? selectedTaskId = null) =>
+        Native.SnapshotBin(handle, 1, projectId, selectedTaskId, WireDecoder.DecodeProject);
+
+    public HomeSnapshot HomeSnapshot() =>
+        Native.SnapshotBin(handle, 2, null, null, WireDecoder.DecodeHome);
+
+    public List<Pin> AllPins() =>
+        Native.SnapshotBin(handle, 3, null, null, WireDecoder.DecodePins);
+
+
     public List<Project> Projects(bool includeArchived) => Call<List<Project>>("projects", new { include_archived = includeArchived });
     public Project CreateProject(string name) => Call<Project>("create_project", new { name });
     public Project CreateProjectFrom(NewProject draft) => Call<Project>("create_project_from", new { draft });
@@ -59,6 +72,7 @@ public sealed class ProjectStore : IDisposable
 
 
     public List<TaskItem> Tasks(string projectId) => Call<List<TaskItem>>("tasks", new { project_id = projectId });
+    public TaskItem? Task(string id) => CallOptional<TaskItem>("task", new { id });
     public TaskItem CreateTask(string laneId, string title, bool atTop) => Call<TaskItem>("create_task", new { lane_id = laneId, title, at_top = atTop });
     public TaskItem UpdateTask(TaskItem task) => Call<TaskItem>("update_task_preserving_commit", new { task });
     public string Repository(string projectId) => Call<string>("project_repository", new { project_id = projectId });
@@ -95,7 +109,8 @@ public sealed class ProjectStore : IDisposable
     public string AttachmentPath(string id) => NoteImages.NormalizeDisplayPath(Call<string>("attachment_path", new { id }));
 
 
-    public SearchResults Search(string query, int limit) => Call<SearchResults>("search", new { query, limit = Index(limit) });
+    public SearchResults Search(string query, int limit) =>
+        Native.SearchBin(handle, query, Index(limit), WireDecoder.DecodeSearch);
     public List<TaskItem> SearchTasks(string query, int limit) => Call<List<TaskItem>>("search_tasks", new { query, limit = Index(limit) });
 
 
@@ -118,7 +133,7 @@ public sealed class ProjectStore : IDisposable
     public List<Pin> MovePin(string id, int index) => Call<List<Pin>>("move_pin", new { id, index = Index(index) });
 
 
-    public long DataVersion() => Call<long>("data_version", null);
+    public long DataVersion() => Native.DataVersion(handle);
     public string ExportJson() => Call<string>("export_json", null);
     public string ExportProjectJson(string projectId) => Call<string>("export_project_json", new { project_id = projectId });
     public ImportSummary ImportJson(string json, ImportMode mode) => Call<ImportSummary>("import_json", new { json, mode });
@@ -141,7 +156,13 @@ public sealed class ProjectStore : IDisposable
         return Native.Call(handle, method, json, utf8 => ParseAnswer<T>(method, utf8, expectValue: true))!;
     }
 
-    private static T? ParseAnswer<T>(string method, ReadOnlySpan<byte> utf8, bool expectValue)
+    private T? CallOptional<T>(string method, object? arguments)
+    {
+        var json = arguments is null ? null : JsonSerializer.Serialize(arguments, Json.Options);
+        return Native.Call(handle, method, json, utf8 => ParseAnswer<T>(method, utf8, expectValue: false, parseValue: true));
+    }
+
+    private static T? ParseAnswer<T>(string method, ReadOnlySpan<byte> utf8, bool expectValue, bool parseValue = false)
     {
         var reader = new Utf8JsonReader(utf8);
         if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject)
@@ -193,7 +214,7 @@ public sealed class ProjectStore : IDisposable
             {
                 if (!reader.Read()) break;
                 hasOk = true;
-                if (expectValue && reader.TokenType != JsonTokenType.Null)
+                if ((expectValue || parseValue) && reader.TokenType != JsonTokenType.Null)
                 {
                     value = JsonSerializer.Deserialize<T>(ref reader, Json.Options);
                 }
