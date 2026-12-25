@@ -912,6 +912,11 @@ mod tests {
         let tasks = store.tasks(app.id.clone()).unwrap();
         assert!(tasks.iter().any(|t| t.kind == crate::model::TaskKind::Bug));
         assert!(tasks.iter().filter(|t| t.cycle_id.is_some()).count() >= 5);
+        let logged = |number: i64| -> i64 {
+            let task = tasks.iter().find(|t| t.number == number).unwrap();
+            store.time_entries(task.id.clone()).unwrap().iter().map(|entry| entry.seconds).sum()
+        };
+        assert_eq!([logged(18), logged(12), logged(1)], [5400, 6300, 0]);
         let next = store.create_task(store.lanes(app.id).unwrap()[1].id.clone(), "New".into(), true).unwrap();
         assert_eq!(next.number, 23);
     }
