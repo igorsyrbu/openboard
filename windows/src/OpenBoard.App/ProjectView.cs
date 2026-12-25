@@ -45,6 +45,9 @@ public sealed class ProjectView
         return true;
     }
 
+    /// The rest of the page is built again by the next render; the board's own element stays.
+    public void ApplyLanguage() => board.ApplyLanguage();
+
     private int headerTier;
 
     public ProjectView(MainWindow shell)

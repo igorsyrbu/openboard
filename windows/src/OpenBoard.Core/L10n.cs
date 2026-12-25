@@ -100,7 +100,19 @@ public static class L10n
         mixed.DateTimeFormat.LongTimePattern = region.DateTimeFormat.LongTimePattern;
         mixed.DateTimeFormat.ShortDatePattern = region.DateTimeFormat.ShortDatePattern;
         mixed.DateTimeFormat.FirstDayOfWeek = region.DateTimeFormat.FirstDayOfWeek;
+        // The region's long date holds words of its own language ("13 de diciembre de 2026"), so only its
+        // order crosses over, and only to English: the other languages write theirs in one order.
+        if (language.TwoLetterISOLanguageName == "en" && DayComesFirst(region)) mixed.DateTimeFormat.LongDatePattern = "dddd, d MMMM yyyy";
         return mixed;
+    }
+
+    /// Whether a culture's short date has the day before the month.
+    internal static bool DayComesFirst(CultureInfo culture)
+    {
+        var pattern = culture.DateTimeFormat.ShortDatePattern;
+        var day = pattern.IndexOf('d');
+        var month = pattern.IndexOf('M');
+        return day >= 0 && month >= 0 ? day < month : culture.TwoLetterISOLanguageName is "ar" or "es";
     }
 
     /// The short date as a Windows date picker writes its format, like {day.integer(2)}.{month.integer(2)}.{year.full}.

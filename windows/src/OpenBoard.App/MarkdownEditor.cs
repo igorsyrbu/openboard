@@ -993,7 +993,10 @@ public sealed class MarkdownEditor
     private static FrameworkElement ListRow(int indent, FrameworkElement marker, FrameworkElement textBlock)
     {
         var row = Ui.Columns("18,*", marker, textBlock);
-        row.Margin = new Thickness(indent * 14, 1, 0, 1);
+        // Padding, not margin: it follows the row's own direction, so a right-to-left list in a
+        // left-to-right window (or the other way around) still indents from the side of its marker.
+        row.Padding = new Thickness(indent * 14, 0, 0, 0);
+        row.Margin = new Thickness(0, 1, 0, 1);
         row.ColumnSpacing = 8;
         return row;
     }

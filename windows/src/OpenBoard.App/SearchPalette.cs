@@ -39,6 +39,7 @@ public sealed class SearchPalette
     private Control? previousFocus;
 
     private AppModel Model => shell.Model;
+    private static string TitleSearchTip => L10n.Get("Search_Prompt") + " (Ctrl+K)";
 
     public SearchPalette(MainWindow shell)
     {
@@ -56,7 +57,7 @@ public sealed class SearchPalette
             Padding = new Thickness(12, 0, 12, 0),
             Margin = new Thickness(8, 0, 8, 0),
             VerticalAlignment = VerticalAlignment.Center,
-        }.Tip(L10n.Get("Search_Prompt") + " (Ctrl+K)").Id("titlebar-search", L10n.Get("Common_Search"));
+        }.Tip(TitleSearchTip).Id("titlebar-search", L10n.Get("Common_Search"));
         titleBarButton.SizeChanged += (_, e) => UpdateTitleSearchLayout(e.NewSize.Width);
         titleBarButton.Click += (_, _) => Model.IsSearching = true;
 
@@ -132,7 +133,7 @@ public sealed class SearchPalette
     {
         UpdateTitleSearchLayout(titleBarButton.ActualWidth);
         field.PlaceholderText = L10n.Get("Search_Prompt");
-        titleBarButton.Id("titlebar-search", L10n.Get("Common_Search"));
+        titleBarButton.Tip(TitleSearchTip).Id("titlebar-search", L10n.Get("Common_Search"));
         panel.Id("search-palette", L10n.Get("Search_AccessibleName"));
         foreach (var hint in footerHints)
         {

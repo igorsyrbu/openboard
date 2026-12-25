@@ -30,10 +30,7 @@ public static class Day
     public static string ShortDate(DateTime date, bool includeYearIfDifferent = true)
     {
         var culture = L10n.FormatCulture;
-        var shortPattern = culture.DateTimeFormat.ShortDatePattern;
-        var dayPos = shortPattern.IndexOf('d');
-        var monthPos = shortPattern.IndexOf('M');
-        var dayFirst = dayPos >= 0 && monthPos >= 0 ? dayPos < monthPos : culture.TwoLetterISOLanguageName is "ar" or "es";
+        var dayFirst = L10n.DayComesFirst(culture);
         var withYear = !includeYearIfDifferent || date.Year != Now().Year;
         if (culture.TwoLetterISOLanguageName == "zh") return date.ToString(withYear ? "yyyy年M月d日" : "M月d日", culture);
         var pattern = (dayFirst, withYear) switch
@@ -146,7 +143,7 @@ public static class Names
         "archived" => L10n.Get("History_Field_Archived"),
         "restored" => L10n.Get("History_Field_Restored"),
         "deleted" => L10n.Get("History_Field_Deleted"),
-        "agent" => L10n.Get("History_Field_Agent"),
+        "agent" or "agent_session" or "agent session" => L10n.Get("History_Field_Agent"),
         _ => field.Length == 0 ? field : char.ToUpper(field[0], L10n.Culture) + field[1..],
     };
 

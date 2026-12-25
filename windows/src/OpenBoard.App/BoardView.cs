@@ -71,12 +71,14 @@ public sealed class BoardView
     private AppModel Model => shell.Model;
     private AppSettings Settings => shell.Settings;
 
+    public void ApplyLanguage() => root.Id("board", L10n.Get("Board_AccessibleName"));
+
     public BoardView(MainWindow shell)
     {
         this.shell = shell;
         scroll.Content = lanesPanel;
         root.Children.Add(scroll);
-        root.Id("board", L10n.Get("Board_AccessibleName"));
+        ApplyLanguage();
         root.SizeChanged += (_, _) => FitLanes();
         root.Unloaded += (_, _) =>
         {

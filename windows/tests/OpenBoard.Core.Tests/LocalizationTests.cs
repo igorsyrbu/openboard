@@ -204,6 +204,22 @@ public class LocalizationTests : IDisposable
         L10n.ApplySetting("en");
     }
 
+    [Theory]
+    [InlineData("en", "de-DE", "Sunday, 13 December 2026")]
+    [InlineData("en", "es-ES", "Sunday, 13 December 2026")]
+    [InlineData("en", "en-US", "Sunday, December 13, 2026")]
+    [InlineData("en", "zh-CN", "Sunday, December 13, 2026")]
+    [InlineData("es", "en-US", null)]
+    [InlineData("zh-Hans", "de-DE", null)]
+    public void LongDatesTakeTheRegionsOrderButNotItsWords(string language, string region, string? expected)
+    {
+        // Straight from the cultures, so it covers languages whose texts aren't installed yet.
+        // Without an expected date, the language's own long date stays.
+        var own = CultureInfo.GetCultureInfo(language);
+        var moment = new DateTime(2026, 12, 13);
+        Assert.Equal(expected ?? moment.ToString("D", own), moment.ToString("D", L10n.ForRegion(own, CultureInfo.GetCultureInfo(region))));
+    }
+
     [Fact]
     public void HistoryValuesAndShortDatesFollowInstalledLanguages()
     {
@@ -235,11 +251,13 @@ public class LocalizationTests : IDisposable
         {
             L10n.ApplySetting("zh-Hans");
             Assert.Equal("已删除", Names.HistoryTitle("deleted"));
+            Assert.Equal("智能体", Names.HistoryTitle("agent_session"));
         }
 
         L10n.ApplySetting("en", CultureInfo.GetCultureInfo("en-US"), CultureInfo.GetCultureInfo("en-US"));
         Assert.Equal("High", Names.HistoryValue("priority", "High"));
         Assert.Equal("Deleted", Names.HistoryTitle("deleted"));
+        Assert.Equal("Agent", Names.HistoryTitle("agent_session"));
         Assert.Equal("Dec 13", Day.ShortDate(sample));
         L10n.ApplySetting("en");
     }
