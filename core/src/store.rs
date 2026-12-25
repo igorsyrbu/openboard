@@ -29,9 +29,8 @@ pub struct ProjectStore {
 
 impl Drop for ProjectStore {
     fn drop(&mut self) {
-        if let Ok(connection) = self.connection.lock() {
-            crate::feed::clear_session(&connection);
-        }
+        let connection = self.connection.lock().unwrap_or_else(|e| e.into_inner());
+        crate::feed::clear_session(&connection);
     }
 }
 

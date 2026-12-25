@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
+use rusqlite::functions::FunctionFlags;
 use rusqlite::{Connection, params};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -43,11 +44,25 @@ pub(crate) fn create_table(conn: &Connection) -> Result<(), CoreError> {
 
 /// Per-connection actor registry kept in memory instead of a SQLite TEMP table, avoiding
 /// creating a temp database on every store open and avoiding a SQL lookup on every write.
-/// Keyed by the raw `sqlite3*` pointer address (never dereferenced; removed on `ProjectStore::drop`
-/// and cleared before migrations in `db::prepare`).
+/// Keyed by the raw `sqlite3*` handle address (never dereferenced). Each registered connection
+/// attaches a `SessionGuard` via SQLite's function `xDestroy` callback so `sqlite3_close` always
+/// removes the entry before freeing the `sqlite3*` handle — covering raw `Connection`s, failed
+/// opens, and poisoned mutexes alike.
 fn actors() -> &'static Mutex<HashMap<usize, String>> {
     static ACTORS: OnceLock<Mutex<HashMap<usize, String>>> = OnceLock::new();
     ACTORS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+const SESSION_GUARD_FN: &str = "__ob_feed_session";
+
+struct SessionGuard {
+    key: usize,
+}
+
+impl Drop for SessionGuard {
+    fn drop(&mut self) {
+        actors().lock().unwrap_or_else(|e| e.into_inner()).remove(&self.key);
+    }
 }
 
 fn conn_key(conn: &Connection) -> usize {
@@ -55,19 +70,42 @@ fn conn_key(conn: &Connection) -> usize {
     unsafe { conn.handle() as usize }
 }
 
+fn register_session(conn: &Connection, actor: String) -> Result<(), CoreError> {
+    let key = conn_key(conn);
+    {
+        let mut map = actors().lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(slot) = map.get_mut(&key) {
+            *slot = actor;
+            return Ok(());
+        }
+    }
+    let guard = SessionGuard { key };
+    conn.create_scalar_function(
+        SESSION_GUARD_FN,
+        0,
+        FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+        move |_| {
+            let _ = &guard;
+            Ok(0_i64)
+        },
+    )?;
+    actors().lock().unwrap_or_else(|e| e.into_inner()).insert(key, actor);
+    Ok(())
+}
+
 pub(crate) fn clear_session(conn: &Connection) {
-    actors().lock().unwrap_or_else(|e| e.into_inner()).remove(&conn_key(conn));
+    let key = conn_key(conn);
+    let _ = conn.remove_function(SESSION_GUARD_FN, 0);
+    actors().lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
 }
 
 /// Who the connection writes for (the app, `cli`, an MCP client's name).
 pub(crate) fn prepare_session(conn: &Connection) -> Result<(), CoreError> {
-    actors().lock().unwrap_or_else(|e| e.into_inner()).insert(conn_key(conn), String::new());
-    Ok(())
+    register_session(conn, String::new())
 }
 
 pub(crate) fn set_actor(conn: &Connection, actor: &str) -> Result<(), CoreError> {
-    actors().lock().unwrap_or_else(|e| e.into_inner()).insert(conn_key(conn), actor.to_string());
-    Ok(())
+    register_session(conn, actor.to_string())
 }
 
 /// The connection's actor, or `None` while the store is still being set up: migrations write
@@ -461,6 +499,33 @@ mod tests {
         let rows: i64 = conn.query_row("SELECT COUNT(*) FROM change_feed", [], |row| row.get(0)).unwrap();
         assert_eq!(rows, 0);
         clear_session(&conn);
+    }
+
+    #[test]
+    fn raw_connection_drop_clears_session_via_sqlite_destructor() {
+        let key = {
+            let conn = Connection::open_in_memory().unwrap();
+            set_actor(&conn, "raw-agent").unwrap();
+            assert_eq!(actor(&conn).as_deref(), Some("raw-agent"));
+            conn_key(&conn)
+        };
+        assert!(!actors().lock().unwrap_or_else(|e| e.into_inner()).contains_key(&key));
+    }
+
+    #[test]
+    fn poisoned_store_drop_still_clears_session() {
+        let store = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        store.set_actor("poisoned-agent");
+        let key = conn_key(&store.tests_connection());
+
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = store.tests_connection();
+            panic!("poison connection mutex");
+        }));
+        assert!(result.is_err());
+
+        drop(store);
+        assert!(!actors().lock().unwrap_or_else(|e| e.into_inner()).contains_key(&key));
     }
 
     #[test]
