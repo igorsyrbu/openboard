@@ -41,6 +41,9 @@ public sealed class ProjectView
     private AppModel Model => shell.Model;
     private AppSettings Settings => shell.Settings;
 
+    private bool ShowsList => Model.ProjectTab == ProjectTab.WorkItems
+        && Settings.Choice(SettingKey.WorkLayout, WorkLayout.Kanban) == WorkLayout.List;
+
     public bool TryUpdateSelection(string? taskId)
     {
         if (Model.ProjectTab != ProjectTab.WorkItems) return false;
@@ -87,6 +90,21 @@ public sealed class ProjectView
             if (Model.ProjectTab == ProjectTab.Overview && scroll.Content is FrameworkElement overview)
                 overview.Width = OverviewWidth(e.NewSize.Width);
         };
+        // The rows are rebuilt when the selection changes, so the scroll view around them holds the focus.
+        scroll.KeyDown += (_, e) =>
+        {
+            if (!ShowsList || !ListRenameSession.ShouldHandleDeleteKey(Model.RenamingTaskId, e.OriginalSource is TextBox or RichEditBox)) return;
+            if (e.Key == VirtualKey.Delete && Model.SelectedTask is { } task)
+            {
+                Model.RequestDelete(task);
+                e.Handled = true;
+            }
+            if (e.Key == VirtualKey.Escape && Model.SelectedTaskId is not null)
+            {
+                Model.SelectedTaskId = null;
+                e.Handled = true;
+            }
+        };
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1) });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
@@ -121,7 +139,7 @@ public sealed class ProjectView
         ((Border)root.Children[1]).Background = Ui.Divider;
         var page = (project.Id, Model.ProjectTab);
         var keepScroll = page == lastPage;
-        var isList = Model.ProjectTab == ProjectTab.WorkItems && Settings.Choice(SettingKey.WorkLayout, WorkLayout.Kanban) == WorkLayout.List;
+        var isList = ShowsList;
         var leavingList = showingList && (!isList || !keepScroll);
         if (leavingList) FlushListRenameOnLeave();
         if (!keepScroll) openFilter?.Hide();
@@ -179,6 +197,7 @@ public sealed class ProjectView
     {
         var offset = keepScroll ? scroll.VerticalOffset : 0;
         scroll.Content = page;
+        scroll.IsTabStop = ShowsList;
         content.Content = scroll;
         if (offset > 0) scroll.ChangeView(null, offset, null, true);
         else scroll.ChangeView(null, 0, null, true);
@@ -1028,7 +1047,11 @@ public sealed class ProjectView
         }
         row.Tapped += (_, _) =>
         {
-            if (Model.ProjectTab == ProjectTab.WorkItems) Model.SelectedTaskId = task.Id;
+            if (Model.ProjectTab == ProjectTab.WorkItems)
+            {
+                Model.SelectedTaskId = task.Id;
+                scroll.Focus(FocusState.Programmatic);
+            }
             else Model.Open(task);
         };
         row.DoubleTapped += (_, _) => Model.OpenInSheet(task);
@@ -1265,13 +1288,6 @@ public sealed class ProjectView
             column.Children.Add(showDone);
         }
         if (listRename.ReconcileVisible(Model, visibleTaskIds)) activeRenameTask = null;
-        column.KeyDown += (_, e) =>
-        {
-            if (e.Key == VirtualKey.Delete
-                && ListRenameSession.ShouldHandleDeleteKey(Model.RenamingTaskId, e.OriginalSource is TextBox or RichEditBox)
-                && Model.SelectedTask is { } task)
-                Model.RequestDelete(task);
-        };
         return column.Id("list-layout", "Work item list");
     }
 

@@ -288,6 +288,19 @@ foreach ($theme in @('light', 'dark')) {
         Invoke-Ui 'List' --type MenuItem
         Wait 'list-layout'
         Shot 'list'
+        $added = Agent add WEB 'Deleted from the list' --status todo --top
+        $row = "row-$($added.id)"
+        Wait $row 5000
+        Click $row
+        Wait 'panel-title'
+        Keys 'esc'
+        Gone 'panel-title'
+        Click $row
+        Wait 'panel-title'
+        Keys 'vk=0x2E' # Delete
+        Wait 'confirmation'
+        Invoke-Ui 'Delete Task' --type Button
+        Gone $row
         Invoke-Ui 'layout-menu'
         Invoke-Ui 'Kanban' --type MenuItem
         Wait 'board'
