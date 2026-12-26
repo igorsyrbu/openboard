@@ -28,7 +28,7 @@ symbol decides it, so "❌ GUI · ✅ CLI" counts as ❌).
 | Platform | ✅ Full | ◐ Partial | ❌ Missing in GUI | Rows |
 |---|---|---|---|---|
 | macOS | 104 | 11 | 12 | 127 |
-| Windows | 88 | 27 | 12 | 127 |
+| Windows | 90 | 25 | 12 | 127 |
 | Linux | 41 | 52 | 34 | 127 |
 
 Headline gaps:
@@ -77,7 +77,7 @@ Headline gaps:
 | Manage projects (list, reorder, archive/restore, delete) | ✅ sheet, drag reorder | ◐ ↑↓ reorder, no drag | ◐ no manage page; restore only inside Settings |
 | Archive / restore project | ✅ | ✅ | ◐ restore via Settings list only |
 | Delete project with confirmation | ✅ cascading-delete warning | ✅ | ✅ |
-| Project Settings | ◐ name/key/notes/repo/icon/label renames/new label atomic on Save; label color and delete write immediately | ◐ labels write immediately; refused key does not roll them back | ◐ name/key/icon/theme only; no notes, repo, or label editing |
+| Project Settings | ◐ name/key/notes/repo/icon/label renames/new label atomic on Save; label color and delete write immediately | ✅ name/key/notes/icon and label names, colors, new and deleted labels atomic on Save; a refused key writes none of it | ◐ name/key/icon/theme only; no notes, repo, or label editing |
 | Git repository linking in GUI | ✅ path field + folder chooser | ✅ Git Repository… in the project menu, path field | ❌ CLI |
 | Project color as its own picker | ❌ color token assigned by rotation at creation, never editable; theme colors are separate | ◐ theme's first color becomes the project color | ❌ color token assigned by rotation at creation, never editable; theme colors are separate |
 | Project icon picker (emoji + symbols + clear) | ◐ search in emoji tab only; 111 SF Symbols (mostly filled) | ◐ search in both tabs; 19 symbols drawn from vector paths, rest mapped to Segoe glyphs (some shared) | ◐ search in emoji tab only; 111 symbols redrawn from Phosphor paths |
@@ -95,13 +95,13 @@ Headline gaps:
 | Drag card between lanes / reorder in lane | ✅ live lifted overlay, glides into slot | ✅ ghost card, 185ms landing glide | ◐ GTK system drag, snapshot icon, hovered column tinted; no insertion indicator or reflow |
 | Swimlanes None/Module/Priority/Label, collapsible | ✅ (collapse state session-only) | ✅ (collapse state in-memory) | ✅ Display options, collapse state per project for the session |
 | Swimlane drag reassigns module/priority/label | ✅ | ◐ reassigns; dropping into another cell of the same lane doesn't reorder | ✅ atomic lane and row change, including same-lane reorder |
-| Inline new-task field per lane | ◐ top/bottom position setting, stays open after each task; header "+" opens the New Work Item sheet when swimlanes are on | ◐ position setting, stays open after each task; no field with swimlanes on (header "+" does nothing there) | ◐ inline entry at the bottom, closes after each task. With swimlanes, header "+" opens the new work item dialog; no setting |
+| Inline new-task field per lane | ◐ top/bottom position setting, stays open after each task; header "+" opens the New Work Item sheet when swimlanes are on | ✅ position setting, stays open after each task; with swimlanes on it opens under the lane header | ◐ inline entry at the bottom, closes after each task. With swimlanes, header "+" opens the new work item dialog; no setting |
 | Add lane | ✅ starts In Progress | ✅ starts In Progress | ◐ only from a lane's "…" menu (backlog's included); starts To Do, change via its "Type: …" items |
 | Lane rename / retype (Counts As) / move / delete | ✅ "…" and right-click menus; delete sends tasks to the previous board lane, else next, else Backlog | ✅ same | ◐ "…" menu only (no right-click); delete sends tasks to Backlog |
 | Empty-lane hints | ✅ "Drop tasks here" / "No matching tasks"; "Empty" in swimlane cells | ◐ plain lanes only; swimlane cells are an empty bordered box | ◐ empty swimlane cells only |
 | List layout grouped by lane | ◐ no drag; always shows backlog, ignores swimlanes | ◐ no drag; always shows backlog, ignores swimlanes; all labels shown | ◐ no drag; always shows backlog; opening a row clears active filters |
 | Task context menu (card and row) | ✅ rename, pin, status/priority/type/labels, copy ID, release, archive, delete | ✅ same + Open…, Add Link… | ◐ Move to lane (lands at its end), pin, copy ID, release, archive, delete; no rename or field pickers |
-| Delete key deletes selected task, Esc deselects | ✅ ⌫ on board and List (honours confirm setting); Esc on board and in panel | ◐ board: Delete (honours confirm setting) and Esc; no Esc in List or panel | ◐ Esc closes the panel; no Delete key |
+| Delete key deletes selected task, Esc deselects | ✅ ⌫ on board and List (honours confirm setting); Esc on board and in panel | ◐ board: Delete (honours confirm setting) and Esc; Esc in panel; no Esc in List | ◐ Esc closes the panel; no Delete key |
 | Keyboard move to top of previous/next lane, mark done | ✅ `[` `]` and ⌘↩ | ✅ Ctrl+`[`/`]` and Ctrl+Enter | ✅ Ctrl+`[`/`]` and Ctrl+Enter |
 | Done lanes time window (7d/30d/all) | ✅ | ✅ | ✅ |
 | Done lanes collapse/hide (Expanded / Collapsed rail / Hidden) | ◐ any lane folds to a strip (header click, lane menu, ⌥⌘B for the backlog), also with swimlanes, and takes drops; remembered per lane; no Hidden, and List doesn't fold | ✅ per-project setting, animated rail & List drawer, drag-to-Done drop target, Ctrl+Shift+D | ❌ |
