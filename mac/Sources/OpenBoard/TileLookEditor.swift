@@ -32,7 +32,7 @@ struct TileLookEditor: View {
     @ViewState private var kind: TaskKind = .bug
 
     /// What is under each choice has a fixed height: a popover that grows or shrinks jumps to another place.
-    private static let artHeight: CGFloat = 128
+    private static let artHeight: CGFloat = 176
     private static let colorHeight: CGFloat = 190
 
     var body: some View {
@@ -88,7 +88,7 @@ struct TileLookEditor: View {
             kind = item
         } label: {
             VStack(spacing: 6) {
-                TileSwatch(kind: item, status: .done, tone: tones.sample(item), look: look, side: 66)
+                TileSwatch(kind: item, status: .done, tone: tones.sample(item), look: look, side: 66, marksDone: false)
                     .padding(3)
                     .overlay {
                         if kind == item { RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(.primary, lineWidth: 1.8) }
@@ -104,35 +104,56 @@ struct TileLookEditor: View {
         .accessibilityAddTraits(kind == item ? .isSelected : [])
     }
 
-    /// Every picture, with the ones of the chosen type marked.
+    /// Whether the chosen type shows one picture or takes turns, then every picture to click. Taking turns, the
+    /// chosen ones carry their place in the order.
     private var pictureGrid: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Text("Pictures of \(kind.title.lowercased())s. Choose one, or several that take turns.").font(.system(size: 12)).foregroundStyle(.secondary)
+        let chosen = stored.pictures[kind], takesTurns = stored.pictures.takesTurns(kind)
+        let name = kind.title.lowercased()
+        return VStack(alignment: .leading, spacing: 10) {
+            choice("\(kind.title)s show", Binding(get: { takesTurns ? PictureCount.turns : .one },
+                                                 set: { stored.pictures.setTakesTurns($0 == .turns, for: kind) }),
+                   PictureCount.allCases) { $0.title }
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 10), spacing: 2) {
-                ForEach(TilePictures.all, id: \.self) { name in
-                    let isChosen = stored.pictures[kind].contains(name)
+                ForEach(TilePictures.all, id: \.self) { picture in
+                    let place = chosen.firstIndex(of: picture)
                     Button {
-                        stored.pictures.toggle(name, for: kind)
+                        stored.pictures.choose(picture, for: kind)
                     } label: {
-                        (TilePictures.picture(name)?.color ?? Image(systemName: "questionmark"))
+                        (TilePictures.picture(picture)?.color ?? Image(systemName: "questionmark"))
                             .resizable().scaledToFit()
                             .frame(width: 23, height: 23)
                             .padding(4)
                             .background {
-                                if isChosen {
+                                if place != nil {
                                     RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.tint.opacity(0.28))
                                         .strokeBorder(.tint, lineWidth: 1.5)
                                 }
                             }
+                            .overlay(alignment: .topTrailing) {
+                                if takesTurns, let place {
+                                    Text("\(place + 1)")
+                                        .font(.system(size: 9, weight: .bold).monospacedDigit())
+                                        .foregroundStyle(.white)
+                                        .frame(width: 14, height: 14)
+                                        .background(Circle().fill(.tint))
+                                        .offset(x: 2, y: -3)
+                                }
+                            }
                             .contentShape(Rectangle())
                     }
+                    // Over the next picture's background, so its number shows.
+                    .zIndex(place == nil ? 0 : 1)
                     .buttonStyle(.plain)
                     .focusEffectDisabled()
-                    .help(TilePictures.title(name))
-                    .accessibilityLabel("\(TilePictures.title(name)) picture")
-                    .accessibilityAddTraits(isChosen ? .isSelected : [])
+                    .help(TilePictures.title(picture))
+                    .accessibilityLabel("\(TilePictures.title(picture)) picture")
+                    .accessibilityValue(takesTurns ? place.map { "number \($0 + 1)" } ?? "" : "")
+                    .accessibilityAddTraits(place != nil ? .isSelected : [])
                 }
             }
+            hint(takesTurns
+                 ? "Click to add or take away. \(kind.title)s take turns in the order they were made: 1, 2, and so on, then 1 again."
+                 : "Click a picture, and every \(name) shows it.")
         }
     }
 
@@ -232,4 +253,11 @@ private struct ColorBars: View {
             }
         }
     }
+}
+
+/// Whether a type's tiles all show one picture or take turns with several.
+private enum PictureCount: CaseIterable, Identifiable {
+    case one, turns
+    var id: Self { self }
+    var title: String { self == .one ? "One Picture" : "Take Turns" }
 }

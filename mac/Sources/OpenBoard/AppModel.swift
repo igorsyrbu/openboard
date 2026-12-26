@@ -279,6 +279,8 @@ final class AppModel {
     }
 
     @ObservationIgnored private var seenDataVersion: Int64 = 0
+    /// The tiles' turns of the last project shown, and what they were worked out from (`tileTurns(for:)`).
+    @ObservationIgnored var tileTurnsCache: (key: Int, turns: TileTurns)?
 
     /// The `openboard` command and agents write to the same store. Once a second, if another connection
     /// committed since the last look, reload, unless a card is being dragged or a title edited; those
@@ -294,6 +296,8 @@ final class AppModel {
                 guard self.dragging == nil, self.renamingTaskID == nil, self.projectDraft == nil else { continue }
                 guard let version = try? self.store.dataVersion(), version != self.seenDataVersion else { continue }
                 self.seenDataVersion = version
+                // Archived items may have changed too, which the tiles' turns count.
+                self.tileTurnsCache = nil
                 self.reload()
             }
         }

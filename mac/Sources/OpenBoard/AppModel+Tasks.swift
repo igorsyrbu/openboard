@@ -229,6 +229,8 @@ extension AppModel {
     }
 
     func deleteTask(_ task: TaskItem) {
+        // An archived item leaves the tiles' turns without changing the page's items.
+        tileTurnsCache = nil
         attempt { try store.deleteTask(id: task.id) }
         reloadTasks()
         reloadPins()
@@ -385,6 +387,8 @@ extension AppModel {
 
     func importJSON(_ json: String, mode: ImportMode) -> ImportSummary? {
         let summary = attempt { try store.importJson(json: json, mode: mode) }
+        // It can bring back or replace archived items, which the tiles' turns count.
+        tileTurnsCache = nil
         reload()
         return summary
     }

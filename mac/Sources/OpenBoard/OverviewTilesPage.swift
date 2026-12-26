@@ -59,12 +59,13 @@ struct OverviewTilesPage: View {
     var body: some View {
         let report = ProjectReport(model.tasks)
         let tones = TileTones(project: project, modules: model.modules, look: stored.look, in: environment)
+        let turns = model.tileTurns(for: project)
         let padding: CGFloat = isNarrow ? 24 : 48
         ScrollView {
             VStack(alignment: .leading, spacing: 30) {
                 OverviewTitle(project: project, summary: report.summary, isNarrow: isNarrow)
                 VStack(alignment: .leading, spacing: 16) {
-                    TileQuilt(model: model, tasks: report.tasks, tones: tones, width: min(width, 1160) - padding * 2, highlighted: highlighted)
+                    TileQuilt(model: model, tasks: report.tasks, turns: turns, tones: tones, width: min(width, 1160) - padding * 2, highlighted: highlighted)
                     TileLegend(project: project, modules: model.modules, report: report, tones: tones, highlighted: $highlighted)
                 }
                 OverviewDetails(model: model, project: project, report: report, tones: tones, highlighted: $highlighted, isNarrow: width < 820)
@@ -122,6 +123,7 @@ enum TileFilter: Equatable {
 private struct TileQuilt: View {
     let model: AppModel
     let tasks: [TaskItem]
+    let turns: TileTurns
     let tones: TileTones
     let width: CGFloat
     let highlighted: TileFilter?
@@ -136,7 +138,7 @@ private struct TileQuilt: View {
             var context = context
             context.translateBy(x: Self.margin, y: Self.margin)
             for (index, task) in tasks.enumerated() where index != hovered {
-                TileArt.draw(task, tone: tones.tone(of: task), look: tones.look, in: grid.rect(index), context: context,
+                TileArt.draw(task, turn: turns.turn(of: task), tone: tones.tone(of: task), look: tones.look, in: grid.rect(index), context: context,
                              dimmed: highlighted.map { !$0.matches(task) } ?? false)
             }
             // The one under the pointer last, a little larger, over its neighbors.
@@ -147,7 +149,8 @@ private struct TileQuilt: View {
                 let rect = grid.rect(hovered).insetBy(dx: -lift, dy: -lift)
                 raised.fill(Path(roundedRect: rect, cornerRadius: min(12, rect.width * 0.16), style: .continuous),
                             with: .color(Color(nsColor: .windowBackgroundColor)))
-                TileArt.draw(tasks[hovered], tone: tones.tone(of: tasks[hovered]), look: tones.look, in: rect, context: context)
+                TileArt.draw(tasks[hovered], turn: turns.turn(of: tasks[hovered]), tone: tones.tone(of: tasks[hovered]), look: tones.look,
+                             in: rect, context: context)
             }
         }
         // Room around the edge for the raised tile and its shadow.
