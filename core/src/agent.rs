@@ -913,8 +913,12 @@ fn list_tasks(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
         .filter(|s| !s.is_empty())
         .map(|s| parse_session(&s))
         .transpose()?;
-    let held = |task: &&TaskItem| {
-        agent.as_ref().is_none_or(|agent| &task.agent == agent)
+    // The filters both lists take.
+    let matches = |task: &&TaskItem| {
+        lanes.as_ref().is_none_or(|ids| ids.contains(&task.lane_id))
+            && label.as_ref().is_none_or(|ids| ids.iter().all(|id| task.label_ids.contains(id)))
+            && module.as_ref().is_none_or(|id| task.module_id.as_ref() == Some(id))
+            && agent.as_ref().is_none_or(|agent| &task.agent == agent)
             && session.is_none_or(|session| task.agent_session == session)
     };
     let include_done = args.flag("include_done")
@@ -923,7 +927,9 @@ fn list_tasks(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
         });
     if args.flag("archived") {
         let archived = store.archived_tasks(context.project.id.clone())?;
-        return Ok(json!(archived.iter().filter(held).map(|task| context.task_json(task, false)).collect::<Vec<_>>()));
+        return Ok(json!(
+            archived.iter().filter(matches).map(|task| context.task_json(task, false)).collect::<Vec<_>>()
+        ));
     }
     // Board order: lane by lane, then each lane's order.
     let mut tasks = store.tasks(context.project.id.clone())?;
@@ -936,10 +942,7 @@ fn list_tasks(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
         .iter()
         .filter(|task| include_done || task.status != TaskStatus::Done)
         .filter(|task| !only_blocked || blocked_ids.contains(&task.id))
-        .filter(|task| lanes.as_ref().is_none_or(|ids| ids.contains(&task.lane_id)))
-        .filter(|task| label.as_ref().is_none_or(|ids| ids.iter().all(|id| task.label_ids.contains(id))))
-        .filter(|task| module.as_ref().is_none_or(|id| task.module_id.as_ref() == Some(id)))
-        .filter(held)
+        .filter(matches)
         .map(|task| {
             let mut item = context.task_json(task, false);
             if blocked_ids.contains(&task.id) {
@@ -2610,6 +2613,32 @@ mod tests {
         let archived =
             run(&store, "list_tasks", json!({ "project": "WEB", "archived": true, "agent": "codex" })).unwrap();
         assert_eq!(archived.as_array().unwrap().iter().map(|t| t["id"].clone()).collect::<Vec<_>>(), ["WEB-1"]);
+    }
+
+    #[test]
+    fn the_archived_list_filters_by_module_label_and_lane() {
+        let store = store();
+        for args in [
+            json!({ "project": "WEB", "title": "In a module", "module": "Launch" }),
+            json!({ "project": "WEB", "title": "Labelled", "labels": ["Bug"] }),
+            json!({ "project": "WEB", "title": "Finished", "status": "done" }),
+        ] {
+            let id = run(&store, "create_task", args).unwrap()["id"].clone();
+            run(&store, "archive_task", json!({ "id": id })).unwrap();
+        }
+        let ids = |filter: &str, value: Value| {
+            let mut args = json!({ "project": "WEB", "archived": true });
+            args[filter] = value;
+            let listed = run(&store, "list_tasks", args).unwrap();
+            let mut ids: Vec<String> =
+                listed.as_array().unwrap().iter().map(|t| t["id"].as_str().unwrap().to_string()).collect();
+            ids.sort();
+            ids
+        };
+        assert_eq!(ids("module", json!("Launch")), ["WEB-1"]);
+        assert_eq!(ids("label", json!("Bug")), ["WEB-2"]);
+        assert_eq!(ids("status", json!("done")), ["WEB-3"]);
+        assert_eq!(ids("archived", json!(true)), ["WEB-1", "WEB-2", "WEB-3"]);
     }
 
     #[test]
