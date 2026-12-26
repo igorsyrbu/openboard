@@ -479,4 +479,19 @@ mod tests {
         assert!(error.contains("came in after"), "{error}");
         assert_eq!(b.discard_changes(end(&b)).unwrap().discarded, 0, "nothing after the end");
     }
+
+    #[test]
+    fn a_repeating_item_finished_away_repeats_again() {
+        let (a, b, project) = shared();
+        let first = tasks(&a, &project)[0].clone();
+        a.update_task(TaskItem { repeat_rule: "weekly".into(), ..first.clone() }).unwrap();
+        sync(&a, &b);
+        let after = end(&b);
+        tick();
+        b.set_task_status(first.id, TaskStatus::Done).unwrap();
+        assert_eq!(tasks(&b, &project).len(), 3);
+        let result = b.discard_changes(after).unwrap();
+        assert_eq!(result.not_restored, 0, "{result:?}");
+        assert_eq!(tasks(&a, &project), tasks(&b, &project), "open, with its rule, and no next one");
+    }
 }

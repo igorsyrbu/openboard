@@ -400,6 +400,7 @@ fn create(conn: &Connection, line: &Line, summary: &mut Summary) -> Result<(), C
             if let Some(due) = &task.due_date {
                 crate::model::validate_date(due)?;
             }
+            crate::repeat::normalized(&task.repeat_rule)?;
             let task = task.with_status(lane.status);
             db::write_task(conn, &task)?;
             db::sync_next_number(conn, &task.project_id)?;
@@ -540,6 +541,7 @@ fn set_task(conn: &Connection, line: &Line, summary: &mut Summary) -> Result<(),
     if let Some(due) = &task.due_date {
         crate::model::validate_date(due)?;
     }
+    crate::repeat::normalized(&task.repeat_rule)?;
     for (entity, id) in [("module", &task.module_id), ("cycle", &task.cycle_id)] {
         if let Some(id) = id {
             in_project(conn, entity, id, &task.project_id)?;
@@ -710,6 +712,7 @@ pub(crate) fn shown(conn: &Connection, line: &Line) -> Result<Shown, CoreError> 
                 names.sort();
                 names.join(", ")
             }
+            "repeat_rule" => crate::repeat::words(value.as_str().unwrap_or_default()),
             _ => match value {
                 Value::Null => String::new(),
                 Value::String(text) => text.clone(),
@@ -721,6 +724,7 @@ pub(crate) fn shown(conn: &Connection, line: &Line) -> Result<Shown, CoreError> 
         "lane_id" => "status",
         "kind" => "type",
         "due_date" => "due date",
+        "repeat_rule" => "repeat",
         "module_id" => "module",
         "cycle_id" => "cycle",
         "label_ids" => "labels",
@@ -1115,5 +1119,75 @@ mod tests {
         assert!(
             history(&b, &from_b.id).iter().any(|(field, _, outcome, _)| field == "number" && outcome == "renumbered")
         );
+    }
+
+    #[test]
+    fn two_devices_that_finish_a_repeating_item_make_one_next_item() {
+        let (a, b) = (store(), store());
+        let project = a.create_project("Web".into()).unwrap();
+        let bug = a.create_label(project.id.clone(), "Bug".into(), "red".into()).unwrap();
+        let todo = lane(&a, &project, TaskStatus::Todo).id;
+        let task = a.create_task(todo.clone(), "Review".into(), false).unwrap();
+        a.set_task_labels(task.id.clone(), vec![bug.id]).unwrap();
+        let weekly = TaskItem { due_date: Some("2099-01-05".into()), repeat_rule: "weekly".into(), ..task.clone() };
+        a.update_task(weekly).unwrap();
+        sync(&a, &b);
+        assert_eq!(b.task(task.id.clone()).unwrap().unwrap().repeat_rule, "weekly");
+
+        // Apart, each finishes it, and B's numbers have moved on meanwhile.
+        tick();
+        a.set_task_status(task.id.clone(), TaskStatus::Done).unwrap();
+        tick();
+        b.create_task(todo, "Other".into(), false).unwrap();
+        b.set_task_status(task.id.clone(), TaskStatus::Done).unwrap();
+        for _ in 0..2 {
+            let (to_b, to_a) = (sync(&a, &b), sync(&b, &a));
+            assert_eq!((to_b.refused, to_a.refused), (0, 0), "{to_b:?} {to_a:?}");
+        }
+
+        let items = |store: &ProjectStore| {
+            let mut items: Vec<_> = store
+                .tasks(project.id.clone())
+                .unwrap()
+                .into_iter()
+                .map(|t| (t.id, t.number, t.title, t.status, t.due_date, t.repeat_rule, t.label_ids))
+                .collect();
+            items.sort_by(|a, b| a.0.cmp(&b.0));
+            items
+        };
+        assert_eq!(items(&a), items(&b));
+        let open: Vec<_> =
+            items(&a).into_iter().filter(|item| item.2 == "Review" && item.3 != TaskStatus::Done).collect();
+        assert_eq!(open.len(), 1);
+        assert_eq!((open[0].4.as_deref(), open[0].5.as_str(), open[0].6.len()), (Some("2099-01-12"), "weekly", 1));
+    }
+
+    #[test]
+    fn an_item_finished_on_another_device_brings_its_next_one_from_there() {
+        let (a, b) = (store(), store());
+        let project = a.create_project("Web".into()).unwrap();
+        let task = a.create_task(lane(&a, &project, TaskStatus::Todo).id, "Review".into(), false).unwrap();
+        a.update_task(TaskItem { repeat_rule: "daily".into(), ..task.clone() }).unwrap();
+        sync(&a, &b);
+        a.set_task_status(task.id.clone(), TaskStatus::Done).unwrap();
+        let summary = sync(&a, &b);
+        assert_eq!((summary.refused, summary.older, summary.renumbered), (0, 0, 0), "{summary:?}");
+        // Each device stamps `completed_at` itself.
+        let items = |store: &ProjectStore| -> Vec<TaskItem> {
+            let tasks = store.tasks(project.id.clone()).unwrap();
+            tasks.into_iter().map(|task| TaskItem { completed_at: None, ..task }).collect()
+        };
+        assert_eq!((items(&a).len(), items(&b)), (2, items(&a)));
+        assert_eq!(sync(&b, &a), Summary::default(), "nothing of B's own to send back");
+        assert!(history(&b, &task.id).iter().any(|(field, new, ..)| field == "repeat" && new == "daily"));
+
+        // A rule this version can't read is refused, not stored.
+        tick();
+        a.update_task(TaskItem { title: "Later".into(), ..a.task(task.id.clone()).unwrap().unwrap() }).unwrap();
+        let mut line = a.changes_for(0, 100_000, "", "").unwrap().pop().unwrap();
+        line["id"] = json!("other:1");
+        (line["entity"], line["entity_id"]) = (json!("task"), json!(task.id));
+        (line["op"], line["field"], line["new"]) = (json!("set"), json!("repeat_rule"), json!("sometimes"));
+        assert_eq!(b.apply_changes(&[line]).unwrap().refused, 1);
     }
 }

@@ -14,6 +14,7 @@ use crate::model::{
     normalize_claim_key, normalized_key, normalized_theme_colors, required_text, suggested_key, validate_cycle_dates,
     validate_date,
 };
+use crate::repeat::{self, Rule};
 use crate::search::{SearchIndex, SearchResults};
 use crate::transfer::{self, BundleSummary, ImportMode, ImportSummary};
 
@@ -280,6 +281,7 @@ impl ProjectStore {
             let task = db::task(&transaction, &task_id)?.with_status(status);
             db::upsert_task(&transaction, &task)?;
             end_claim_if_finished(&transaction, &task, &actor)?;
+            start_next(&transaction, &task_id, &actor)?;
         }
         transaction.commit()?;
         Ok(lane)
@@ -334,6 +336,10 @@ impl ProjectStore {
         }
         db::set_task_order(&transaction, &order)?;
         db::delete_row(&transaction, "lane", &lane.id)?;
+        // Only now: the lane that's gone could have been the one a next item goes to.
+        for task_id in &moving {
+            start_next(&transaction, task_id, &self.current_actor())?;
+        }
         transaction.commit()?;
         Ok(())
     }
@@ -399,6 +405,7 @@ impl ProjectStore {
             status: TaskStatus::Todo,
             priority: Priority::NoPriority,
             due_date: None,
+            repeat_rule: String::new(),
             sort_order: 0,
             created_at: db::now_millis(),
             completed_at: None,
@@ -427,10 +434,10 @@ impl ProjectStore {
         Ok(created)
     }
 
-    /// Saves title, notes, type, priority, due date, commit metadata, cycle, and module. Lanes change through `move_task`,
+    /// Saves title, notes, type, priority, due date, repeat rule, commit metadata, cycle, and module. Lanes change through `move_task`,
     /// labels through `set_task_labels`.
     pub fn update_task(&self, task: TaskItem) -> Result<TaskItem, CoreError> {
-        self.update_task_fields(task, true)
+        self.update_task_fields(task, true, true)
     }
 
     /// Like `update_task`, for an editor that started from `base`: only the fields that differ from
@@ -453,6 +460,11 @@ impl ProjectStore {
             kind: if edited.kind != base.kind { edited.kind } else { saved.kind },
             priority: if edited.priority != base.priority { edited.priority } else { saved.priority },
             due_date: if edited.due_date != base.due_date { edited.due_date } else { saved.due_date.clone() },
+            repeat_rule: if edited.repeat_rule != base.repeat_rule {
+                edited.repeat_rule
+            } else {
+                saved.repeat_rule.clone()
+            },
             commit_id,
             commit_date,
             cycle_id: if edited.cycle_id != base.cycle_id { edited.cycle_id } else { saved.cycle_id.clone() },
@@ -586,7 +598,9 @@ impl ProjectStore {
     pub fn move_task(&self, id: String, lane_id: String, index: u32) -> Result<TaskItem, CoreError> {
         let mut connection = self.connection();
         let transaction = db::write(&mut connection)?;
-        let moved = move_task(&transaction, &id, &lane_id, index, &self.current_actor())?;
+        let actor = self.current_actor();
+        move_task(&transaction, &id, &lane_id, index, &actor)?;
+        let moved = start_next(&transaction, &id, &actor)?;
         transaction.commit()?;
         Ok(moved)
     }
@@ -639,6 +653,10 @@ impl ProjectStore {
                 }
             }
         }
+        // After the swimlane's change, so the next item has it too.
+        if !current.repeat_rule.is_empty() {
+            current = start_next(&transaction, &id, &actor)?;
+        }
         transaction.commit()?;
         Ok(current)
     }
@@ -657,7 +675,8 @@ impl ProjectStore {
         }
         let lane = db::first_lane_with_status(&transaction, &task.project_id, status)?
             .ok_or_else(|| CoreError::invalid(format!("This project has no {} lane.", status.label())))?;
-        let moved = move_task(&transaction, &id, &lane.id, 0, &actor)?;
+        move_task(&transaction, &id, &lane.id, 0, &actor)?;
+        let moved = start_next(&transaction, &id, &actor)?;
         transaction.commit()?;
         Ok(moved)
     }
@@ -752,7 +771,10 @@ impl ProjectStore {
         }
         let restored = TaskItem { archived_at: None, ..task };
         db::upsert_task(&transaction, &restored)?;
-        record(&transaction, &id, "restored", "", "", &self.current_actor())?;
+        let actor = self.current_actor();
+        record(&transaction, &id, "restored", "", "", &actor)?;
+        // It may have been finished while archived.
+        let restored = start_next(&transaction, &id, &actor)?;
         transaction.commit()?;
         Ok(restored)
     }
@@ -1439,10 +1461,18 @@ impl ProjectStore {
         db::device_id(&self.connection())
     }
 
-    pub(crate) fn update_task_fields(&self, task: TaskItem, update_commit: bool) -> Result<TaskItem, CoreError> {
+    /// Without `update_commit` or `update_repeat`, that field stays as it is in the store: `task` came
+    /// from an app that doesn't know it.
+    pub(crate) fn update_task_fields(
+        &self,
+        task: TaskItem,
+        update_commit: bool,
+        update_repeat: bool,
+    ) -> Result<TaskItem, CoreError> {
         let mut handle = self.connection();
         let transaction = db::write(&mut handle)?;
         let saved = db::task(&transaction, &task.id)?;
+        let task = if update_repeat { task } else { TaskItem { repeat_rule: saved.repeat_rule.clone(), ..task } };
         let edited = write_task_edit(&transaction, &saved, task, update_commit, &self.current_actor())?;
         transaction.commit()?;
         Ok(edited)
@@ -1646,8 +1676,23 @@ fn write_task_edit(
     {
         return Err(CoreError::invalid("A task can only join a module of its own project."));
     }
+    let mut repeat_rule = repeat::normalized(&task.repeat_rule)?;
+    // `monthly` again on a rule that remembers the 31st is no change.
+    if repeat_rule == repeat::words(&saved.repeat_rule) {
+        repeat_rule = saved.repeat_rule.clone();
+    }
+    let sets_repeat = repeat_rule != saved.repeat_rule && !repeat_rule.is_empty();
+    if sets_repeat && let Some(next) = next_in_series(connection, saved)? {
+        // It was finished before: a rule here would never make another item.
+        return Err(CoreError::invalid(format!(
+            "{} follows {} already. Set how that one repeats instead.",
+            task_name(connection, &next),
+            task_name(connection, saved)
+        )));
+    }
     let edited = TaskItem {
         title,
+        repeat_rule,
         notes: task.notes,
         kind: task.kind,
         priority: task.priority,
@@ -1660,7 +1705,8 @@ fn write_task_edit(
     };
     db::upsert_task(connection, &edited)?;
     record_edits(connection, saved, &edited, actor)?;
-    Ok(edited)
+    // Set on an item that's done already: the next one starts now.
+    if sets_repeat { start_next(connection, &edited.id, actor) } else { Ok(edited) }
 }
 
 fn record_edits(connection: &Connection, saved: &TaskItem, edited: &TaskItem, actor: &str) -> Result<(), CoreError> {
@@ -1687,6 +1733,7 @@ fn record_edits(connection: &Connection, saved: &TaskItem, edited: &TaskItem, ac
             actor,
         )?;
     }
+    record_repeat(connection, saved, &edited.repeat_rule, actor)?;
     for (field, old, new) in
         [("commit ID", &saved.commit_id, &edited.commit_id), ("commit date", &saved.commit_date, &edited.commit_date)]
     {
@@ -1790,6 +1837,72 @@ pub(crate) fn end_claim_if_finished(connection: &Connection, task: &TaskItem, ac
     }
     set_agent(connection, task, &task.agent, AgentSession::None, "", actor)?;
     Ok(true)
+}
+
+fn record_repeat(connection: &Connection, saved: &TaskItem, rule: &str, actor: &str) -> Result<(), CoreError> {
+    if saved.repeat_rule == rule {
+        return Ok(());
+    }
+    let (from, to) = (repeat::words(&saved.repeat_rule), repeat::words(rule));
+    record_raw(connection, &saved.id, "repeat", (&from, json!(saved.repeat_rule)), (&to, json!(rule)), actor)
+}
+
+/// The item made when `task` was finished, if it's here.
+pub(crate) fn next_in_series(connection: &Connection, task: &TaskItem) -> Result<Option<TaskItem>, CoreError> {
+    match db::task(connection, &repeat::next_id(&task.id)) {
+        Ok(next) => Ok(Some(next)),
+        Err(CoreError::NotFound { .. }) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// A finished item that repeats hands its rule on: the next one is made at the end of To Do with the
+/// next date, and this one stays as it was finished. Every path that can finish a task here calls
+/// this; changes from another device don't, since that device sends the next item too. An item has
+/// one next item ever (see `repeat::next_id`): when that's here already, only the rule goes.
+/// Returns the task as it is now.
+fn start_next(connection: &Connection, id: &str, actor: &str) -> Result<TaskItem, CoreError> {
+    let task = db::task(connection, id)?;
+    if task.status != TaskStatus::Done || task.archived_at.is_some() || task.repeat_rule.is_empty() {
+        return Ok(task);
+    }
+    if next_in_series(connection, &task)?.is_none() {
+        let rule = Rule::parse(&task.repeat_rule)?;
+        let Some((due, rule)) = rule.next(task.due_date.as_deref(), &db::today(connection)?)? else {
+            return Ok(task);
+        };
+        let lane = match db::first_lane_with_status(connection, &task.project_id, TaskStatus::Todo)? {
+            Some(lane) => lane,
+            None => db::first_lane_with_status(connection, &task.project_id, TaskStatus::Backlog)?
+                .ok_or_else(|| CoreError::invalid("This project has no lane for the next item."))?,
+        };
+        let next = TaskItem {
+            id: repeat::next_id(&task.id),
+            number: db::take_task_number(connection, &task.project_id)?,
+            lane_id: lane.id.clone(),
+            notes: repeat::unticked(&task.notes),
+            due_date: Some(due),
+            repeat_rule: rule.to_string(),
+            created_at: db::now_millis(),
+            commit_id: None,
+            commit_date: None,
+            cycle_id: None,
+            agent: String::new(),
+            agent_session: AgentSession::None,
+            agent_claim: String::new(),
+            ..task.clone()
+        }
+        .with_status(lane.status);
+        let mut order = db::task_ids_in_lane(connection, &lane.id)?;
+        order.push(next.id.clone());
+        db::upsert_task(connection, &next)?;
+        db::set_task_labels(connection, &next.id, &task.label_ids)?;
+        db::set_task_order(connection, &order)?;
+        record(connection, &next.id, "created", "", &lane.name, actor)?;
+    }
+    db::upsert_task(connection, &TaskItem { repeat_rule: String::new(), ..task.clone() })?;
+    record_repeat(connection, &task, "", actor)?;
+    db::task(connection, id)
 }
 
 /// The task's id as people see it, like `WEB-12`.
@@ -3746,5 +3859,167 @@ mod tests {
 
         drop(store);
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A project with an item in To Do that repeats by `rule`, due far enough ahead that today's date
+    /// doesn't matter. 2099-01-05 is a Monday.
+    fn repeating(rule: &str) -> (Arc<ProjectStore>, Project, TaskItem) {
+        let store = store();
+        let project = store.create_project("Web".into()).unwrap();
+        let task = store.create_task(lane(&store, &project, TaskStatus::Todo).id, "Review".into(), false).unwrap();
+        let task = store
+            .update_task(TaskItem { due_date: Some("2099-01-05".into()), repeat_rule: rule.into(), ..task })
+            .unwrap();
+        (store, project, task)
+    }
+
+    fn next_of(store: &ProjectStore, task: &TaskItem) -> Option<TaskItem> {
+        store.task(repeat::next_id(&task.id)).unwrap()
+    }
+
+    #[test]
+    fn finishing_a_repeating_item_makes_the_next_one() {
+        let (store, project, task) = repeating("weekly");
+        let label = store.create_label(project.id.clone(), "Ops".into(), "red".into()).unwrap();
+        let module = store.create_module(project.id.clone(), "Launch".into(), String::new()).unwrap();
+        store.set_task_labels(task.id.clone(), vec![label.id.clone()]).unwrap();
+        let task = store
+            .update_task(TaskItem {
+                notes: "- [x] Read\n- [ ] Write".into(),
+                priority: Priority::High,
+                kind: TaskKind::Bug,
+                module_id: Some(module.id.clone()),
+                ..store.task(task.id).unwrap().unwrap()
+            })
+            .unwrap();
+        let todo = lane(&store, &project, TaskStatus::Todo);
+        let other = store.create_task(todo.id.clone(), "Other".into(), false).unwrap();
+        store.create_item_link(task.id.clone(), LinkKind::Blocks, Some(other.id.clone()), None).unwrap();
+        store.claim_task(task.id.clone(), "claude".into(), None, false).unwrap();
+
+        let done = store.set_task_status(task.id.clone(), TaskStatus::Done).unwrap();
+        assert_eq!((done.status, done.repeat_rule.as_str()), (TaskStatus::Done, ""));
+        assert_eq!((done.due_date.as_deref(), done.notes.as_str()), (Some("2099-01-05"), "- [x] Read\n- [ ] Write"));
+
+        let next = next_of(&store, &task).unwrap();
+        assert_eq!((next.title.as_str(), next.notes.as_str()), ("Review", "- [ ] Read\n- [ ] Write"));
+        assert_eq!((next.due_date.as_deref(), next.repeat_rule.as_str()), (Some("2099-01-12"), "weekly"));
+        assert_eq!((next.priority, next.kind, next.status), (Priority::High, TaskKind::Bug, TaskStatus::Todo));
+        assert_eq!((next.label_ids.clone(), next.module_id.clone()), (vec![label.id], Some(module.id)));
+        assert_eq!((next.agent.as_str(), next.agent_session, next.completed_at), ("", AgentSession::None, None));
+        assert_eq!(next.number, 3);
+        assert!(store.item_links(Some(next.id.clone())).unwrap().is_empty());
+        assert_eq!(titles_in(&store, &todo), ["Other", "Review"], "at the end of To Do");
+        assert_eq!(store.task_history(next.id.clone()).unwrap().len(), 1);
+        let handed = store.task_history(task.id).unwrap().into_iter().find(|change| change.field == "repeat").unwrap();
+        assert_eq!((handed.old_value.as_str(), handed.new_value.as_str()), ("weekly", ""));
+
+        store.set_task_status(next.id.clone(), TaskStatus::Done).unwrap();
+        assert_eq!(next_of(&store, &next).unwrap().due_date.as_deref(), Some("2099-01-19"));
+    }
+
+    #[test]
+    fn an_item_without_a_rule_or_not_finished_makes_nothing() {
+        let (store, _, task) = repeating("");
+        store.set_task_status(task.id.clone(), TaskStatus::Done).unwrap();
+        assert!(next_of(&store, &task).is_none());
+
+        let (store, project, weekly) = repeating("weekly");
+        store.set_task_status(weekly.id.clone(), TaskStatus::Doing).unwrap();
+        assert!(next_of(&store, &weekly).is_none());
+        // Archiving ends the series, and restoring picks it up again.
+        store.archive_task(weekly.id.clone()).unwrap();
+        assert!(next_of(&store, &weekly).is_none());
+        assert_eq!(store.restore_task(weekly.id.clone()).unwrap().repeat_rule, "weekly");
+        assert!(store.update_task(TaskItem { repeat_rule: "yearly".into(), ..weekly }).is_err());
+        assert_eq!(store.tasks(project.id).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn every_way_to_finish_a_repeating_item_makes_the_next_one() {
+        type Finish = fn(&ProjectStore, &Project, &TaskItem);
+        let ways: [(&str, Finish); 7] = [
+            ("move", |store, project, task| {
+                store.move_task(task.id.clone(), lane(store, project, TaskStatus::Done).id, 0).unwrap();
+            }),
+            ("status", |store, _, task| {
+                store.set_task_status(task.id.clone(), TaskStatus::Done).unwrap();
+            }),
+            ("swimlane", |store, project, task| {
+                let done = lane(store, project, TaskStatus::Done).id;
+                let row = SwimlaneMove::Priority { priority: Priority::Urgent };
+                let moved = store.move_task_to_swimlane(task.id.clone(), done, 0, Some(row)).unwrap();
+                assert_eq!(moved.repeat_rule, "");
+                assert_eq!(next_of(store, task).unwrap().priority, Priority::Urgent);
+            }),
+            // Both take away the only To Do lane, so the next one waits in the backlog.
+            ("lane becomes done", |store, project, _| {
+                store.set_lane_status(lane(store, project, TaskStatus::Todo).id, TaskStatus::Done).unwrap();
+            }),
+            ("lane goes", |store, project, _| {
+                let done = lane(store, project, TaskStatus::Done).id;
+                store.delete_lane(lane(store, project, TaskStatus::Todo).id, done).unwrap();
+            }),
+            ("finished while archived", |store, _, task| {
+                store.archive_task(task.id.clone()).unwrap();
+                store.set_task_status(task.id.clone(), TaskStatus::Done).unwrap();
+                assert!(next_of(store, task).is_none());
+                store.restore_task(task.id.clone()).unwrap();
+            }),
+            ("rule set once done", |store, _, task| {
+                store.update_task(TaskItem { repeat_rule: String::new(), ..task.clone() }).unwrap();
+                let done = store.set_task_status(task.id.clone(), TaskStatus::Done).unwrap();
+                assert!(next_of(store, task).is_none());
+                let done = store.update_task(TaskItem { repeat_rule: "weekly".into(), ..done }).unwrap();
+                assert_eq!(done.repeat_rule, "");
+            }),
+        ];
+        for (way, finish) in ways {
+            let (store, project, task) = repeating("weekly");
+            finish(&store, &project, &task);
+            let next = next_of(&store, &task).unwrap_or_else(|| panic!("{way}"));
+            assert_eq!(next.due_date.as_deref(), Some("2099-01-12"), "{way}");
+            let status = if way.starts_with("lane") { TaskStatus::Backlog } else { TaskStatus::Todo };
+            assert_eq!(next.status, status, "{way}");
+            assert_eq!(store.task(task.id).unwrap().unwrap().repeat_rule, "", "{way}");
+            assert_eq!(store.tasks(project.id).unwrap().len(), 2, "{way}");
+        }
+    }
+
+    #[test]
+    fn finishing_an_item_again_makes_no_second_next_one() {
+        let (store, project, task) = repeating("weekly");
+        store.set_task_status(task.id.clone(), TaskStatus::Done).unwrap();
+        let back = store.set_task_status(task.id.clone(), TaskStatus::Doing).unwrap();
+        assert_eq!(back.repeat_rule, "", "the next one has the rule");
+        store.set_task_status(task.id.clone(), TaskStatus::Done).unwrap();
+        assert_eq!(store.tasks(project.id.clone()).unwrap().len(), 2);
+
+        // A rule here would never do anything, so it's refused with where to set it.
+        let refused = store.update_task(TaskItem { repeat_rule: "daily".into(), ..back }).unwrap_err().to_string();
+        assert!(refused.contains("WEB-2 follows WEB-1 already"), "{refused}");
+        assert_eq!(store.tasks(project.id).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn history_brings_a_rule_back_and_monthly_keeps_its_day() {
+        let (store, _, task) = repeating("monthly 31");
+        // An app that shows "monthly" and saves it again doesn't lose the 31st.
+        let same = store.update_task(TaskItem { repeat_rule: "monthly".into(), ..task.clone() }).unwrap();
+        assert_eq!(same.repeat_rule, "monthly 31");
+        store.update_task(TaskItem { repeat_rule: "Every 2 weeks".into(), ..task.clone() }).unwrap();
+        let history = store.task_history(task.id.clone()).unwrap();
+        assert_eq!((history[0].old_value.as_str(), history[0].new_value.as_str()), ("monthly", "2 weeks"));
+        let first = history.iter().find(|change| change.new_value == "monthly").unwrap();
+        store.restore_change(format!("t{}", first.seq)).unwrap();
+        assert_eq!(store.task(task.id).unwrap().unwrap().repeat_rule, "monthly 31");
+    }
+
+    #[test]
+    fn an_editor_from_before_a_rule_was_set_keeps_it() {
+        let (store, _, task) = repeating("weekly");
+        let old = TaskItem { repeat_rule: String::new(), ..task.clone() };
+        let saved = store.update_task_from(old.clone(), TaskItem { title: "Renamed".into(), ..old }).unwrap();
+        assert_eq!((saved.title.as_str(), saved.repeat_rule.as_str()), ("Renamed", "weekly"));
     }
 }

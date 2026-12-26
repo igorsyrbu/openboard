@@ -54,6 +54,7 @@ fn restore_task_entry(store: &ProjectStore, seq: i64) -> Result<(), CoreError> {
         "title" => edit(store, TaskItem { title: text(), ..task }),
         "notes" => edit(store, TaskItem { notes: text(), ..task }),
         "due date" => edit(store, TaskItem { due_date: optional(), ..task }),
+        "repeat" => edit(store, TaskItem { repeat_rule: text(), ..task }),
         "commit ID" => edit(store, TaskItem { commit_id: optional(), ..task }),
         "type" => edit(store, TaskItem { kind: kind(&entry)?, ..task }),
         "priority" => edit(store, TaskItem { priority: priority(&entry)?, ..task }),

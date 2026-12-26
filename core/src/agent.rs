@@ -71,7 +71,7 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "next_task",
-        description: "Return the top open work item in To Do, ordered by priority (urgent first), earliest due date, and board position. Pass project to limit to one project, or omit to pick across all projects.",
+        description: "Return the top open work item in To Do, ordered by priority (urgent first), earliest due date, and board position. An item that repeats is left out until its due date. Pass project to limit to one project, or omit to pick across all projects.",
         schema: || {
             json!({
                 "type": "object",
@@ -113,6 +113,7 @@ pub const TOOLS: &[Tool] = &[
                     "priority": { "type": "string", "enum": ["none", "low", "medium", "high", "urgent"] },
                     "type": { "type": "string", "enum": ["task", "bug", "feature", "improvement"] },
                     "due": { "type": "string", "description": "YYYY-MM-DD" },
+                    "repeat": { "type": "string", "description": "daily, weekdays, weekly, 2 weeks (up to 52), or monthly: finishing the item makes the next one in To Do" },
                     "commit_id": { "type": "string", "description": "Abbreviated/full hexadecimal Git object ID; empty clears" },
                     "labels": { "type": "array", "items": { "type": "string" } },
                     "module": { "type": "string" },
@@ -124,7 +125,7 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "create_tasks",
-        description: "Create multiple work items in one project in a single call. Each entry accepts the same fields as create_task (title, notes, status, priority, type, due, labels, module, top).",
+        description: "Create multiple work items in one project in a single call. Each entry accepts the same fields as create_task (title, notes, status, priority, type, due, repeat, labels, module, top).",
         schema: || {
             json!({
                 "type": "object",
@@ -141,6 +142,7 @@ pub const TOOLS: &[Tool] = &[
                                 "priority": { "type": "string", "enum": ["none", "low", "medium", "high", "urgent"] },
                                 "type": { "type": "string", "enum": ["task", "bug", "feature", "improvement"] },
                                 "due": { "type": "string" },
+                                "repeat": { "type": "string" },
                                 "labels": { "type": "array", "items": { "type": "string" } },
                                 "module": { "type": "string" },
                                 "top": { "type": "boolean" }
@@ -189,7 +191,7 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "update_task",
-        description: "Change a work item. Only the fields given change. due or module set to an empty string clears them. labels replaces all labels; add_labels and remove_labels change some. append_notes adds a paragraph to the notes.",
+        description: "Change a work item. Only the fields given change. due, repeat, or module set to an empty string clears them. Finishing an item that repeats makes the next one, named in the answer as next_item. labels replaces all labels; add_labels and remove_labels change some. append_notes adds a paragraph to the notes.",
         schema: || {
             json!({
                 "type": "object",
@@ -202,6 +204,7 @@ pub const TOOLS: &[Tool] = &[
                     "priority": { "type": "string", "enum": ["none", "low", "medium", "high", "urgent"] },
                     "type": { "type": "string", "enum": ["task", "bug", "feature", "improvement"] },
                     "due": { "type": "string", "description": "YYYY-MM-DD, or empty to clear" },
+                    "repeat": { "type": "string", "description": "daily, weekdays, weekly, 2 weeks (up to 52), or monthly: finishing the item makes the next one in To Do. Empty stops it" },
                     "commit_id": { "type": "string", "description": "Abbreviated/full hexadecimal Git object ID; empty clears" },
                     "labels": { "type": "array", "items": { "type": "string" } },
                     "add_labels": { "type": "array", "items": { "type": "string" } },
@@ -576,6 +579,9 @@ impl Context {
             "module": task.module_id.as_ref()
                 .and_then(|id| self.modules.iter().find(|module| &module.id == id).map(|module| module.name.clone())),
         });
+        if !task.repeat_rule.is_empty() {
+            value["repeat"] = json!(crate::repeat::words(&task.repeat_rule));
+        }
         if task.archived_at.is_some() {
             value["archived"] = json!(true);
         }
@@ -1039,6 +1045,7 @@ struct PreparedTask {
     priority: Option<Priority>,
     kind: Option<TaskKind>,
     due_date: Option<String>,
+    repeat_rule: String,
     commit_id: Option<String>,
     commit_date: Option<String>,
     module_id: Option<String>,
@@ -1061,6 +1068,7 @@ fn prepare_task(store: &ProjectStore, context: &Context, args: &Args) -> Result<
     if let Some(due) = &due_date {
         crate::model::validate_date(due)?;
     }
+    let repeat_rule = crate::repeat::normalized(&args.text("repeat").unwrap_or_default())?;
 
     let commit_id = args.text("commit_id").map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
     if args.0.contains_key("commit_date") {
@@ -1076,6 +1084,7 @@ fn prepare_task(store: &ProjectStore, context: &Context, args: &Args) -> Result<
         priority,
         kind,
         due_date,
+        repeat_rule,
         commit_id,
         commit_date,
         module_id,
@@ -1085,22 +1094,45 @@ fn prepare_task(store: &ProjectStore, context: &Context, args: &Args) -> Result<
 }
 
 fn execute_prepared_task(store: &ProjectStore, context: &Context, prepared: PreparedTask) -> Result<Value, CoreError> {
-    let created = store.create_task(prepared.lane_id, prepared.title, prepared.top)?;
+    let mut created = store.create_task(prepared.lane_id, prepared.title, prepared.top)?;
+    // Before the rest: an item made in Done with a repeat starts its next one right then.
+    if let Some(labels) = prepared.labels.filter(|labels| !labels.is_empty()) {
+        created = store.set_task_labels(created.id, labels)?;
+    }
     let task = TaskItem {
         notes: prepared.notes,
         priority: prepared.priority.unwrap_or(created.priority),
         kind: prepared.kind.unwrap_or(created.kind),
         due_date: prepared.due_date,
+        repeat_rule: prepared.repeat_rule,
         commit_id: prepared.commit_id,
         commit_date: prepared.commit_date,
         module_id: prepared.module_id,
         ..created.clone()
     };
-    let mut task = if task != created { store.update_task(task)? } else { task };
-    if let Some(labels) = prepared.labels.filter(|labels| !labels.is_empty()) {
-        task = store.set_task_labels(task.id.clone(), labels)?;
+    let repeats = !task.repeat_rule.is_empty();
+    let task = if task != created { store.update_task(task)? } else { task };
+    let mut value = context.task_json(&task, true);
+    if repeats {
+        name_next_item(store, context, &task, &mut value)?;
     }
-    Ok(context.task_json(&task, true))
+    Ok(value)
+}
+
+/// Says which item follows one that just stopped repeating because it was finished.
+fn name_next_item(
+    store: &ProjectStore,
+    context: &Context,
+    task: &TaskItem,
+    value: &mut Value,
+) -> Result<(), CoreError> {
+    if task.status == TaskStatus::Done
+        && task.repeat_rule.is_empty()
+        && let Some(next) = crate::store::next_in_series(&store.connection(), task)?
+    {
+        value["next_item"] = json!(format!("{}-{}", context.project.key, next.number));
+    }
+    Ok(())
 }
 
 fn create_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
@@ -1130,6 +1162,10 @@ fn update_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     if let Some(due) = args.text("due") {
         task.due_date = if due.trim().is_empty() { None } else { Some(due.trim().to_string()) };
     }
+    if let Some(repeat) = args.text("repeat") {
+        task.repeat_rule = repeat;
+    }
+    let repeats = !task.repeat_rule.trim().is_empty();
     if let Some(value) = args.text("commit_id") {
         task.commit_id = Some(value.trim().to_string()).filter(|v| !v.is_empty());
     }
@@ -1187,7 +1223,11 @@ fn update_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     if let Some(lane) = lane.filter(|lane| lane.id != task.lane_id) {
         task = store.move_task(task.id.clone(), lane.id, 0)?;
     }
-    Ok(context.task_json(&task, true))
+    let mut value = context.task_json(&task, true);
+    if repeats {
+        name_next_item(store, &context, &task, &mut value)?;
+    }
+    Ok(value)
 }
 
 fn claim_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
@@ -1291,6 +1331,7 @@ fn next_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     };
 
     type RankKey = (u8, u8, String, i64, i64);
+    let today = crate::db::today(&store.connection())?;
     let mut best: Option<(RankKey, Value)> = None;
     for project in projects {
         let context = Context::load(store, project)?;
@@ -1328,6 +1369,10 @@ fn next_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
             if let Some(ref id) = module_id
                 && task.module_id.as_ref() != Some(id)
             {
+                continue;
+            }
+            // Finishing one makes the next: handed out early, `next` would never run dry.
+            if !task.repeat_rule.is_empty() && task.due_date.as_ref().is_some_and(|due| *due > today) {
                 continue;
             }
             let due_missing = u8::from(task.due_date.is_none());
@@ -1713,6 +1758,9 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
                 "no_due" => {
                     options.insert("due".into(), json!(""));
                 }
+                "no_repeat" => {
+                    options.insert("repeat".into(), json!(""));
+                }
                 "no_commit_id" => {
                     options.insert("commit_id".into(), json!(""));
                 }
@@ -1826,7 +1874,7 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
         "add" => {
             need(
                 2,
-                "add <PROJECT> <TITLE> [--notes …] [--status …] [--priority …] [--type …] [--due …] [--label …] [--module …]",
+                "add <PROJECT> <TITLE> [--notes …] [--status …] [--priority …] [--type …] [--due …] [--repeat …] [--label …] [--module …]",
             )?;
             options.insert("project".into(), json!(positional[0]));
             options.insert("title".into(), json!(positional[1..].join(" ")));
@@ -3175,5 +3223,63 @@ mod tests {
 
         drop(store);
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn agents_set_a_repeat_and_next_waits_for_its_date() {
+        let store = store();
+        let args = ["add", "WEB", "Check", "--repeat", "every 2 weeks", "--label", "Bug"].map(String::from);
+        let Command::Tool(tool, args) = parse_command(&args).unwrap() else { panic!() };
+        let made = run(&store, tool, args).unwrap();
+        assert_eq!((&made["repeat"], &made["next_item"]), (&json!("2 weeks"), &Value::Null));
+        assert_eq!(run(&store, "next_task", json!({})).unwrap()["id"], "WEB-1", "no due date: ready now");
+
+        // Over MCP, as an agent finishes it. The next one is in To Do but not up yet.
+        let done = json!({ "name": "update_task", "arguments": { "id": "WEB-1", "status": "done" } });
+        let answer =
+            handle_mcp(&store, &json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": done })).unwrap();
+        let answer: Value = serde_json::from_str(answer["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!((&answer["next_item"], &answer["repeat"]), (&json!("WEB-2"), &Value::Null));
+        let next = run(&store, "get_task", json!({ "id": "WEB-2" })).unwrap();
+        assert_eq!(
+            (&next["repeat"], &next["labels"], &next["status"]),
+            (&json!("2 weeks"), &json!(["Bug"]), &json!("todo"))
+        );
+        assert!(next["due"].is_string());
+        assert_eq!(run(&store, "next_task", json!({})).unwrap(), Value::Null);
+        run(&store, "update_task", json!({ "id": "WEB-2", "due": "2020-01-06" })).unwrap();
+        assert_eq!(run(&store, "next_task", json!({})).unwrap()["id"], "WEB-2");
+
+        let Command::Tool(tool, args) = parse_command(&["edit", "WEB-2", "--no-repeat"].map(String::from)).unwrap()
+        else {
+            panic!()
+        };
+        assert!(run(&store, tool, args).unwrap()["repeat"].is_null());
+        let bad = run(&store, "create_task", json!({ "project": "WEB", "title": "Bad", "repeat": "yearly" }));
+        assert!(bad.unwrap_err().to_string().contains("Use daily"));
+
+        // Made in Done: the next one starts right then, labels and all.
+        let logged =
+            json!({ "project": "WEB", "title": "Log", "status": "done", "repeat": "daily", "labels": ["Bug"] });
+        let logged = run(&store, "create_task", logged).unwrap();
+        assert_eq!((&logged["id"], &logged["next_item"]), (&json!("WEB-3"), &json!("WEB-4")));
+        assert_eq!(run(&store, "get_task", json!({ "id": "WEB-4" })).unwrap()["labels"], json!(["Bug"]));
+    }
+
+    #[test]
+    fn a_batch_that_fails_leaves_no_next_item() {
+        let store = store();
+        run(&store, "create_task", json!({ "project": "WEB", "title": "Check", "repeat": "daily" })).unwrap();
+        let calls = |last: &str| {
+            [
+                json!({ "tool": "update_task", "args": { "id": "WEB-1", "status": "done" } }),
+                json!({ "tool": "update_task", "args": { "id": last, "title": "Checked" } }),
+            ]
+        };
+        assert!(run_batch(&store, &calls("WEB-9")).is_err());
+        let open = run(&store, "list_tasks", json!({ "project": "WEB" })).unwrap();
+        assert_eq!((open.as_array().unwrap().len(), &open[0]["repeat"]), (1, &json!("daily")));
+        run_batch(&store, &calls("$1.next_item")).unwrap();
+        assert_eq!(run(&store, "get_task", json!({ "id": "WEB-2" })).unwrap()["title"], "Checked");
     }
 }

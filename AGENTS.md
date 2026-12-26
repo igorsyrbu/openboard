@@ -14,6 +14,7 @@ shows in the app within a second, and each edit is kept in the task's History.
   run `openboard projects` to see them, or create them with `label-add` / `module-add` (`create_label` / `create_module`).
 - Priority: `none`, `low`, `medium`, `high`, `urgent`. Type: `task`, `bug`, `feature`, `improvement`.
 - Due dates are `YYYY-MM-DD`.
+- Repeat: `daily`, `weekdays`, `weekly`, `2 weeks` (up to 52), `monthly`.
 
 ## Command
 
@@ -31,7 +32,7 @@ openboard show WEB-12                               one item with notes, links, 
 openboard search "header bug" [--limit 20]          search every project
 openboard add WEB "Title" [--notes …] [--status todo] [--priority high] [--type bug]
               [--commit-id abc1234]
-              [--due 2026-12-01] [--label Bug] [--label Design] [--module Launch] [--top]
+              [--due 2026-12-01] [--repeat weekly] [--label Bug] [--label Design] [--module Launch] [--top]
 openboard label-add WEB "Perf" [--color orange]     create a label in a project
 openboard module-add WEB "Checkout" [--description …] create a module in a project
 openboard label-edit WEB Bug [--name …] [--color …] rename or recolor a label
@@ -45,6 +46,7 @@ openboard lane-edit WEB Review [--name …] [--status …] [--index N]
                                                     tasks in it follow a new status
 openboard edit WEB-12 [--title …] [--notes …] [--append-notes …] [--status doing]
               [--priority …] [--type …] [--due 2026-12-01 | --no-due]
+              [--repeat "2 weeks" | --no-repeat]
               [--commit-id abc1234 | --no-commit-id]
               [--label …]… [--add-label …] [--remove-label …] [--module … | --no-module]
               [--agent-session blocked | working --agent claude --claim KEY]
@@ -128,6 +130,11 @@ Attachments are local copies (up to 100 MB) stored in `attachments/` beside the 
 
 Link each project to a local Git working tree in Project Settings or with `openboard repository`. Commit IDs resolve to a full commit hash and Git's exact committer timestamp (ISO 8601 with timezone). The timestamp is read-only; only its visibility changes. The UI shows seven characters and copies the full hash; agent output and exports retain the full hash. `--no-commit-id` unlinks the commit and clears its derived timestamp. Repository paths are machine-local and excluded from exports. Existing resolved commits remain readable when the repository is offline.
 
+An item with a repeat makes the next one when it's finished: in To Do, with the next due date after today,
+its checklist unticked, and the repeat moved over to it. The answer names it as `next_item`. Links,
+attachments, and the commit stay with the finished one. `next` leaves a repeating item out until its due
+date. To end a series, use `--no-repeat` or archive the open item.
+
 `--label` repeats; on `edit` it replaces all labels, while `--add-label` and `--remove-label`
 change some. `--append-notes` adds a paragraph to the notes; prefer it to rewriting `--notes`.
 Each change records an `actor` in History: set `OPENBOARD_ACTOR` on the CLI (defaults to `"cli"`),
@@ -184,6 +191,7 @@ The macOS, Windows, and Linux apps share a Rust core and SQLite file format.
 
 - `core/` Rust crate `openboard-core`: models, rules, SQLite (`rusqlite`, bundled), JSON export and import. All logic and validation live here.
   - `src/store.rs` the `ProjectStore` object exported to Swift; task edits record a `TaskChange` each (the task's history). `src/db.rs` schema migrations and queries. `src/transfer.rs` export and import. `src/search.rs` the ⌘K search: every word must match somewhere (title, notes, id, labels, module, cycle, project), ranked, any script.
+  - `src/repeat.rs` rules of items that repeat (`TaskItem::repeat_rule`): the words, the next date, and the next item's id, derived from the finished one's so two devices make the same item. `start_next` in `store.rs` makes it; every path that can finish an item here calls that, and `apply` doesn't (the other device sends its next item).
   - `src/agent.rs` what agents use: tools (`list_projects`, `list_tasks`, `get_task`, `search_tasks`, `create_task`, `update_task`, `claim_task`, `release_task`, `archive_task`, `restore_task`, `link_task`, `unlink_task`, the connector links for the command only (`connect_task`, `list_connections`, `set_connection_state`, `disconnect_task`, kept in `outside_link`; `get_task` shows them), `get_history`, `restore_change`, plus `delete_task` for the command only: agents archive instead) that take names people see (`WEB-12`, lane names, label names), the MCP handler, and the command-line parser. `src/bin/openboard.rs` is the `openboard` command (`openboard mcp` serves MCP on stdio). The first part of `AGENTS.md` (above its marker line) is the guide built into the binary (`openboard help`, MCP `instructions`), so keep it in step with the tools.
 - `mac/` the macOS app: `Package.swift`, `Info.plist.in`, `build.sh`, `Sources/`, `Tests/`, `tools/` (`snap.sh`, `stress.sh`, `make_icon.swift`). Run `swift build` and `swift test` from inside it. A `build.sh` at the repo root only calls `mac/build.sh`, and the DMG still goes to `dist/` at the root. Names below that don't start with `core/`, `linux/`, `windows/`, `samples/`, or `site/` (`Sources/`, `tools/`, `build.sh`) are inside `mac/`.
 - `mac/Sources/OpenBoardCore/` and `mac/Sources/OpenBoardCoreFFI/include/` are generated by `mac/build.sh` (UniFFI). Never edit them; they are git-ignored.

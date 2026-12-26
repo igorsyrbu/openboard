@@ -14,6 +14,7 @@ mod feed;
 pub mod ffi;
 mod git;
 mod model;
+mod repeat;
 mod restore;
 mod search;
 mod store;

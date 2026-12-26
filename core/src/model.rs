@@ -323,6 +323,10 @@ pub struct TaskItem {
     /// Calendar date as `YYYY-MM-DD`, with no time zone.
     #[serde(default)]
     pub due_date: Option<String>,
+    /// How it repeats once it's finished: `daily`, `weekdays`, `weekly`, `2 weeks`, `monthly` (see
+    /// `repeat`). Empty when it doesn't. The open item of a series has it, never a finished one.
+    #[serde(default)]
+    pub repeat_rule: String,
     pub sort_order: i64,
     pub created_at: i64,
     #[serde(default)]
@@ -365,7 +369,7 @@ pub struct TaskItem {
 pub struct TaskChange {
     pub task_id: String,
     pub at: i64,
-    /// `created`, `title`, `notes`, `status`, `type`, `priority`, `due date`, `module`, `labels`, `cycle`.
+    /// `created`, `title`, `notes`, `status`, `type`, `priority`, `due date`, `repeat`, `module`, `labels`, `cycle`.
     pub field: String,
     #[serde(default)]
     pub old_value: String,
@@ -733,7 +737,7 @@ pub(crate) fn validate_date(value: &str) -> Result<(), CoreError> {
     Ok(())
 }
 
-fn days_in_month(year: u32, month: u32) -> u32 {
+pub(crate) fn days_in_month(year: u32, month: u32) -> u32 {
     match month {
         2 if year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400)) => 29,
         2 => 28,
