@@ -529,13 +529,23 @@ impl Args {
         self.0.get(key).and_then(Value::as_bool).unwrap_or(false)
     }
 
-    fn list(&self, key: &str) -> Option<Vec<String>> {
-        match self.0.get(key)? {
-            Value::Array(items) => Some(items.iter().filter_map(|item| item.as_str().map(str::to_string)).collect()),
-            Value::String(text) => {
-                Some(text.split(',').map(|part| part.trim().to_string()).filter(|p| !p.is_empty()).collect())
+    // An empty list clears labels, so never turn a malformed array into a shorter list.
+    fn list(&self, key: &str) -> Result<Option<Vec<String>>, CoreError> {
+        match self.0.get(key) {
+            Some(Value::Array(items)) => {
+                let mut values = Vec::with_capacity(items.len());
+                for (index, item) in items.iter().enumerate() {
+                    let text = item
+                        .as_str()
+                        .ok_or_else(|| CoreError::invalid(format!("'{key}[{index}]' must be a string.")))?;
+                    values.push(text.to_string());
+                }
+                Ok(Some(values))
             }
-            _ => None,
+            Some(Value::String(text)) => {
+                Ok(Some(text.split(',').map(|part| part.trim().to_string()).filter(|p| !p.is_empty()).collect()))
+            }
+            _ => Ok(None),
         }
     }
 }
@@ -903,7 +913,7 @@ fn list_tasks(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     let context = Context::load(store, project_by_key(store, &args.required("project")?)?)?;
     let lanes = args.text("status").filter(|s| !s.is_empty()).map(|s| context.lanes_matching(&s)).transpose()?;
     // The command sends `labels` (from --label); MCP sends `label`.
-    let label_names = args.text("label").filter(|s| !s.is_empty()).map(|s| vec![s]).or_else(|| args.list("labels"));
+    let label_names = args.text("label").filter(|s| !s.is_empty()).map(|s| vec![s]).or(args.list("labels")?);
     let label = label_names.filter(|names| !names.is_empty()).map(|names| context.label_ids(&names)).transpose()?;
     let module = args.text("module").filter(|s| !s.is_empty()).map(|s| context.module_id(&s)).transpose()?.flatten();
     let agent = args.name("agent")?.map(|s| normalize_agent(&s)).transpose()?;
@@ -1053,7 +1063,7 @@ fn prepare_task(store: &ProjectStore, context: &Context, args: &Args) -> Result<
         None => context.lane("todo").or_else(|_| context.lane("backlog"))?.clone(),
     };
     // Check everything before creating, so a bad label leaves no half-made task behind.
-    let labels = args.list("labels").map(|names| context.label_ids(&names)).transpose()?;
+    let labels = args.list("labels")?.map(|names| context.label_ids(&names)).transpose()?;
     let module_id = args.text("module").map(|name| context.module_id(&name)).transpose()?.flatten();
     let priority = args.text("priority").map(|p| parse_priority(&p)).transpose()?;
     let kind = args.text("type").map(|k| parse_kind(&k)).transpose()?;
@@ -1140,15 +1150,15 @@ fn update_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
         task.module_id = context.module_id(&module)?;
     }
     let mut labels = task.label_ids.clone();
-    if let Some(names) = args.list("labels") {
+    if let Some(names) = args.list("labels")? {
         labels = context.label_ids(&names)?;
     }
-    for id in args.list("add_labels").map(|names| context.label_ids(&names)).transpose()?.unwrap_or_default() {
+    for id in args.list("add_labels")?.map(|names| context.label_ids(&names)).transpose()?.unwrap_or_default() {
         if !labels.contains(&id) {
             labels.push(id);
         }
     }
-    let removed = args.list("remove_labels").map(|names| context.label_ids(&names)).transpose()?.unwrap_or_default();
+    let removed = args.list("remove_labels")?.map(|names| context.label_ids(&names)).transpose()?.unwrap_or_default();
     labels.retain(|id| !removed.contains(id));
     let lane =
         args.text("status").filter(|s| !s.is_empty()).map(|status| context.lane(&status).cloned()).transpose()?;
@@ -1427,7 +1437,7 @@ fn connector_state(store: &ProjectStore, args: &Args) -> Result<Value, CoreError
         let seq = seq.ok_or_else(|| CoreError::invalid("'position' is a change number (`seq`), 0 or more."))?;
         set.insert("position".into(), seq.to_string());
     }
-    let unset = args.list("unset").unwrap_or_default();
+    let unset = args.list("unset")?.unwrap_or_default();
     let clear = args.flag("clear");
     let state = if set.is_empty() && unset.is_empty() && !clear {
         store.connector_state(connector.clone())?
@@ -2169,6 +2179,7 @@ mod tests {
             json!({ "position": "x" }),
             json!({ "set": ["novalue"] }),
             json!({ "set": ["=1"] }),
+            json!({ "unset": ["cursor", false] }),
         ] {
             let mut args = bad.clone();
             args["connector"] = json!("github");
@@ -2378,6 +2389,40 @@ mod tests {
         let cleared = run(&store, "update_task", json!({"id":"WEB-1", "commit_id":""})).unwrap();
         assert!(cleared["commit_id"].is_null() && cleared["commit_date"].is_null());
         std::fs::remove_dir_all(path).unwrap();
+    }
+
+    #[test]
+    fn invalid_label_lists_leave_the_task_and_history_unchanged() {
+        let store = store();
+        run(&store, "create_task", json!({ "project": "WEB", "title": "Fix the header" })).unwrap();
+        let get = || run(&store, "get_task", json!({ "id": "WEB-1" })).unwrap();
+        run(&store, "update_task", json!({ "id": "WEB-1", "labels": ["Bug", "Design"] })).unwrap();
+        let before = get();
+        assert_eq!(before["labels"].as_array().unwrap().len(), 2);
+
+        for (key, values) in [
+            ("labels", json!([123])),
+            ("labels", json!(["Bug", 123])),
+            ("add_labels", json!(["Design", null])),
+            ("remove_labels", json!(["Bug", false])),
+        ] {
+            let args = json!({ "id": "WEB-1", "title": "Should not change", (key): values });
+            let error = run(&store, "update_task", args).unwrap_err();
+            assert!(error.to_string().contains(key), "{error}");
+            assert_eq!(get(), before);
+        }
+
+        run(&store, "update_task", json!({ "id": "WEB-1", "labels": [] })).unwrap();
+        assert_eq!(get()["labels"], json!([]));
+    }
+
+    #[test]
+    fn invalid_label_lists_are_refused_before_creating_or_filtering_tasks() {
+        let store = store();
+        let args = json!({ "project": "WEB", "title": "Bad labels", "labels": ["Bug", {}] });
+        assert!(run(&store, "create_task", args).is_err());
+        assert!(run(&store, "list_tasks", json!({ "project": "WEB", "labels": [123] })).is_err());
+        assert_eq!(run(&store, "list_tasks", json!({ "project": "WEB" })).unwrap(), json!([]));
     }
 
     #[test]
