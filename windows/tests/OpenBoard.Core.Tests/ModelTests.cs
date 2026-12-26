@@ -265,6 +265,25 @@ public class ModelTests
     }
 
     [Fact]
+    public void ArchivedModuleKeepsItsTasksAndRestoresItsPin()
+    {
+        using var temp = new TempStore(seeded: true);
+        var model = temp.Model();
+        var task = model.Tasks.First(item => item.ModuleId is not null);
+        model.Open(task);
+        var module = model.ModuleOf(task)!;
+        if (!model.IsPinned(PinKind.Module, module.Id, module.ProjectId)) model.PinItem(PinKind.Module, module.Id);
+        model.ModuleFilter = module.Id;
+        model.SetModuleArchived(module, true);
+        Assert.Null(model.ModuleFilter);
+        Assert.True(model.Modules.Single(m => m.Id == module.Id).Archived);
+        Assert.Equal(module.Id, model.Tasks.Single(t => t.Id == task.Id).ModuleId);
+        Assert.DoesNotContain(model.PinnedItems(module.ProjectId), p => p.Pin.ItemId == module.Id);
+        model.SetModuleArchived(module, false);
+        Assert.Contains(model.PinnedItems(module.ProjectId), p => p.Pin.ItemId == module.Id);
+    }
+
+    [Fact]
     public void OpensTheLastProjectOnLaunch()
     {
         using var temp = new TempStore(seeded: true);
