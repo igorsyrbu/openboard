@@ -1800,6 +1800,27 @@ enum SnapshotRunner {
         while let current = view { chain.append("\(type(of: current)) \(Int(current.frame.minY)),\(Int(current.frame.height))\(current.isFlipped ? "f" : "")"); view = current.superview }
         log("WINDOW chain \(chain.joined(separator: " < "))")
         log("WINDOW \(step): close button center x \(Int(frame.midX)) y \(Int(height - frame.midY)) from the top left, hidden \(close.isHidden), toolbar \(window.toolbar != nil) style \(window.toolbarStyle.rawValue) restorable \(window.isRestorable)")
+        // All three buttons, on one line and evenly apart: a zoom button out of line once got past this check.
+        let kinds: [(NSWindow.ButtonType, String)] = [(.closeButton, "close"), (.miniaturizeButton, "minimize"), (.zoomButton, "zoom")]
+        let centers = kinds.compactMap { kind, name -> (String, CGPoint)? in
+            guard let button = window.standardWindowButton(kind), let superview = button.superview else { return nil }
+            let frame = superview.convert(button.frame, to: nil)
+            return (name, CGPoint(x: frame.midX, y: height - frame.midY))
+        }
+        log("WINDOW \(step): " + centers.map { "\($0.0) \(Int($0.1.x)),\(Int($0.1.y))" }.joined(separator: ", "))
+        guard centers.count == kinds.count else { return fail("WINDOW \(step): only \(centers.count) of the window buttons") }
+        // Outside full screen the close button has a place of its own; in full screen AppKit's bar holds them.
+        if !window.styleMask.contains(.fullScreen),
+           abs(centers[0].1.x - TrafficLights.center.x) > 0.5 || abs(centers[0].1.y - TrafficLights.center.y) > 0.5 {
+            fail("WINDOW \(step): the close button is at \(centers[0].1.x),\(centers[0].1.y), not \(TrafficLights.center.x),\(TrafficLights.center.y)")
+        }
+        for index in 1..<centers.count {
+            let (name, center) = centers[index], previous = centers[index - 1].1
+            if abs(center.y - previous.y) > 0.5 { fail("WINDOW \(step): the \(name) button is \(center.y - previous.y) points off the line") }
+            if abs(center.x - previous.x - TrafficLights.spacing) > 0.5 {
+                fail("WINDOW \(step): the \(name) button is \(center.x - previous.x) points from the one before, not \(TrafficLights.spacing)")
+            }
+        }
     }
 
     static func log(_ line: String) {
