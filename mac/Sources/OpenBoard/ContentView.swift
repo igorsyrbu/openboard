@@ -101,12 +101,8 @@ struct ContentView: View {
             }
         }
         .animation(.snappy(duration: 0.18), value: model.isSearching)
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willEnterFullScreenNotification)) { _ in
-            model.isFullScreen = true
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willExitFullScreenNotification)) { _ in
-            model.isFullScreen = false
-        }
+        // Only this window: another one of the app in full screen leaves the main window as it is.
+        .background(FullScreenWatcher { model.isFullScreen = $0 })
         .sheet(item: $model.commitBeingViewed) { commit in
             CommitDetailSheet(commit: commit)
         }

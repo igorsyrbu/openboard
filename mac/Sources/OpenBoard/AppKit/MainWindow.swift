@@ -21,6 +21,44 @@ struct WindowControls: NSViewRepresentable {
     }
 }
 
+/// Tells whether the window it is in goes into full screen or out of it, and no other window.
+struct FullScreenWatcher: NSViewRepresentable {
+    let onChange: (Bool) -> Void
+
+    final class Watcher: NSView {
+        var onChange: ((Bool) -> Void)?
+        // Read in deinit to remove them; only touched on the main thread.
+        nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            for observer in observers { NotificationCenter.default.removeObserver(observer) }
+            observers = []
+            guard let window else { return }
+            // A window that is already in full screen when this joins it.
+            let isFullScreen = window.styleMask.contains(.fullScreen)
+            DispatchQueue.main.async { [weak self] in self?.onChange?(isFullScreen) }
+            for (name, isFullScreen) in [(NSWindow.willEnterFullScreenNotification, true), (NSWindow.willExitFullScreenNotification, false)] {
+                observers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.onChange?(isFullScreen) }
+                })
+            }
+        }
+
+        deinit {
+            for observer in observers { NotificationCenter.default.removeObserver(observer) }
+        }
+    }
+
+    func makeNSView(context: Context) -> Watcher {
+        let view = Watcher()
+        view.onChange = onChange
+        return view
+    }
+
+    func updateNSView(_ view: Watcher, context: Context) { view.onChange = onChange }
+}
+
 /// Keeps the window out of macOS's Resume: AppKit would otherwise photograph the whole window after
 /// every state change to save with it (a 19 MB image plus a 19 MB copy each time, which left the app
 /// 40 to 80 MB heavier after a while). The window's frame is saved by name instead.
