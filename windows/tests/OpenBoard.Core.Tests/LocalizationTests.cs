@@ -227,7 +227,7 @@ public class LocalizationTests : IDisposable
 
         if (Installed("ar"))
         {
-            L10n.ApplySetting("ar");
+            L10n.ApplySetting("ar", CultureInfo.GetCultureInfo("ar"), CultureInfo.GetCultureInfo("en-GB"));
             Assert.Equal("مرتفعة", Names.HistoryValue("priority", "High"));
             Assert.Equal("ميزة", Names.HistoryValue("type", "Feature"));
             Assert.Equal($"\u2066claude\u2069 · {AgentSession.Working.Title()}", Names.HistoryValue("agent", "claude · Working"));
@@ -239,7 +239,7 @@ public class LocalizationTests : IDisposable
 
         if (Installed("es"))
         {
-            L10n.ApplySetting("es");
+            L10n.ApplySetting("es", CultureInfo.GetCultureInfo("es"), CultureInfo.GetCultureInfo("en-GB"));
             Assert.Equal("Alta", Names.HistoryValue("priority", "High"));
             Assert.Equal("Función", Names.HistoryValue("type", "Feature"));
             Assert.Equal($"claude · {AgentSession.Working.Title()}", Names.HistoryValue("agent", "claude · Working"));

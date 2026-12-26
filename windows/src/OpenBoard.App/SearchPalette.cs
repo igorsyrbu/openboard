@@ -61,15 +61,22 @@ public sealed class SearchPalette
         titleBarButton.SizeChanged += (_, e) => UpdateTitleSearchLayout(e.NewSize.Width);
         titleBarButton.Click += (_, _) => Model.IsSearching = true;
 
+        var isComposing = Ui.TrackComposition(field, () =>
+        {
+            if (Model.SearchQuery != field.Text) Model.SearchQuery = field.Text;
+            if (shown) Refresh();
+        });
         field.Id("search-field");
         field.TextChanged += (_, _) =>
         {
+            if (isComposing()) return;
             if (Model.SearchQuery != field.Text) Model.SearchQuery = field.Text;
             if (shown) Refresh();
         };
         layer.TabFocusNavigation = KeyboardNavigationMode.Cycle;
         layer.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler((_, e) =>
         {
+            if (isComposing()) return;
             switch (e.Key)
             {
                 case VirtualKey.Down: Move(1); e.Handled = true; break;
@@ -104,7 +111,10 @@ public sealed class SearchPalette
         panel.Translation = new System.Numerics.Vector3(0, 0, 48);
         panel.Id("search-palette", L10n.Get("Search_AccessibleName"));
 
-        scrim.Tapped += (_, _) => Close();
+        scrim.Tapped += (_, _) =>
+        {
+            if (shell.Settings.Bool(SettingKey.DismissDialogsOnOutsideClick)) Close();
+        };
         layer.Children.Add(scrim);
         layer.Children.Add(panel);
     }

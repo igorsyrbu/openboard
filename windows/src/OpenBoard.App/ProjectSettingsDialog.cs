@@ -96,10 +96,13 @@ public static class ProjectSettingsDialog
             RenderLabels();
         }
         add.Click += (_, _) => AddLabel();
+        var isNewNameComposing = Ui.TrackComposition(newName);
         newName.KeyDown += (_, e) =>
         {
             if (e.Key != VirtualKey.Enter) return;
+            // Unhandled, Enter would press Save and drop the name being composed.
             e.Handled = true;
+            if (isNewNameComposing()) return;
             AddLabel();
         };
 
@@ -110,6 +113,12 @@ public static class ProjectSettingsDialog
             {
                 var field = new TextBox { Text = label.Name }.Id($"label-name-{label.Name}");
                 field.TextChanged += (_, _) => label.Name = field.Text;
+                var isNameComposing = Ui.TrackComposition(field);
+                field.KeyDown += (_, e) =>
+                {
+                    // Unhandled, Enter or Escape would submit or close Project Settings before the input method finishes.
+                    if (CompositionGuard.ShouldSuppressKey(isNameComposing(), e.Key is VirtualKey.Enter or VirtualKey.Escape)) e.Handled = true;
+                };
                 var dot = ColorButton(() => label.Color, color => label.Color = color);
                 var delete = Ui.IconButton("", L10n.Get("ProjectSettings_DeleteLabelTip"), () =>
                 {

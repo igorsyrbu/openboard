@@ -156,15 +156,23 @@ public static class TaskSheet
             return false;
         }
 
+        var isTitleComposing = Ui.TrackComposition(title, () =>
+        {
+            draft.Title = title.Text;
+            dialog.IsPrimaryButtonEnabled = CanFinish();
+        });
         title.TextChanged += (_, _) =>
         {
+            if (isTitleComposing()) return;
             draft.Title = title.Text;
             dialog.IsPrimaryButtonEnabled = CanFinish();
         };
         title.KeyDown += (_, e) =>
         {
             if (e.Key != VirtualKey.Enter) return;
+            // Unhandled, Enter would press the dialog's default button with the title from before composing.
             e.Handled = true;
+            if (isTitleComposing()) return;
             if (Finish()) dialog.Hide();
         };
         dialog.Opened += (_, _) =>

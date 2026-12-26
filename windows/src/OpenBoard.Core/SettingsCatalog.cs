@@ -42,6 +42,10 @@ public sealed record SettingEntry(string Id, SettingsTab Pane, string Title, str
         return new(id, pane, title, section, allKeywords);
     }
 
+    public static SettingEntry DismissDialogsOnOutsideClick => new(
+        SettingKey.DismissDialogsOnOutsideClick, SettingsTab.General, "Close dialogs when clicking outside",
+        Keywords: "dismiss backdrop overlays");
+
     public static SettingEntry AppLanguage => Make(
         SettingKey.AppLanguage, SettingsTab.General, "Setting_Language",
         keywords: "locale translation rtl arabic spanish english العربية Español");
@@ -155,7 +159,7 @@ public sealed record SettingEntry(string Id, SettingsTab Pane, string Title, str
             Keywords: $"{pane} Settings preferences"))
         .Concat(new[]
         {
-            AppLanguage, LaunchPage, NewTaskPosition, ConfirmDeletes, CommandPath, CopyMcpCommand,
+            AppLanguage, LaunchPage, NewTaskPosition, ConfirmDeletes, DismissDialogsOnOutsideClick, CommandPath, CopyMcpCommand,
             Appearance, Accent, Density, TintedOverlays, PageFrame, PageFrameWidth, PageCornerRadius, PageFrameInFullScreen,
             SidebarAutoHides, ThemeTint, SwipeBetweenProjects, SidebarShowsPlanning,
             CardStyle, ShowTaskId, ShowPriority, ShowLabels, ShowDueDate, ShowModule, ShowBacklogColumn, DoneDisplay, DoneWindow,

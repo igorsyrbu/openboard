@@ -8,6 +8,9 @@ public static class Day
 
     public static string Today => String(Now());
 
+    /// Midnight for today in local time, matching the CalendarDatePicker value used by the Today button.
+    public static DateTimeOffset TodayOffset() => new(Now().Date);
+
     public static string String(DateTime date) => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
     public static DateTime? Date(string? day) =>

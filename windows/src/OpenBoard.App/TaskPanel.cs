@@ -60,6 +60,8 @@ public sealed class TaskPanel
     private int noteImagesGeneration;
     private readonly StackPanel attachments = new() { Spacing = 6 };
     private readonly Border attachmentsCard;
+    private readonly FlowPanel outsideLinks = new() { Spacing = 6 };
+    private readonly Border outsideLinksCard;
     private string? lastAttachmentsKey;
     private int attachmentsGeneration;
     private readonly MarkdownEditor notes;
@@ -132,10 +134,15 @@ public sealed class TaskPanel
         saveTitle = SaveButton(SaveText).Id("panel-save-title");
         saveNotes = SaveButton(SaveText).Id("panel-save-notes");
         attachImage = Ui.IconButton("\uEB9F", L10n.Get("Panel_AttachImageTip"), AttachImageAsync, 12).Id("panel-attach-image");
+        var isTitleComposing = Ui.TrackComposition(title, TextEdited);
         title.Id("panel-title");
-        title.TextChanged += (_, _) => TextEdited();
+        title.TextChanged += (_, _) =>
+        {
+            if (!isTitleComposing()) TextEdited();
+        };
         title.KeyDown += (_, e) =>
         {
+            if (isTitleComposing()) return;
             if (e.Key == VirtualKey.Enter)
             {
                 e.Handled = true;
@@ -185,6 +192,9 @@ public sealed class TaskPanel
             var day = due.Date is { } date ? Day.String(date.DateTime) : null;
             if (day != task.DueDate) Model.Save(task with { DueDate = day }, task);
         };
+        // An icon, like the clear button beside it: the date keeps its room in a narrow panel.
+        var today = Ui.IconButton("\uE8D1", "Due today", () => due.Date = Day.TodayOffset(), 14)
+            .Id("panel-today", "Set due date to today");
         clearDue = Ui.IconButton("", L10n.Get("Panel_NoDueDate"), () => due.Date = null, 10).Id("panel-clear-due");
         copyButton = Ui.IconButton("", L10n.Get("Parts_CopyId"), () =>
         {
@@ -202,7 +212,7 @@ public sealed class TaskPanel
             Property("Parts_Type", "", kind),
             Property("Parts_Priority", "", priority),
             Property("Parts_Labels", "", labels),
-            Property("Parts_DueDate", "", Ui.Columns("*,auto", due, clearDue)),
+            Property("Parts_DueDate", "", Ui.Columns("*,auto,auto", due, today, clearDue)),
             Property("Parts_Module", "", module),
             agentRow = Property("Panel_Agent", "\uE945", agent));
         var notesGroup = Ui.Column(6,
@@ -225,15 +235,28 @@ public sealed class TaskPanel
         var linksGroup = Ui.Column(6,
             Ui.Columns("*,auto", linksHeading, addLinkButton),
             links);
-        var details = Ui.Column(10, Group(head), Group(properties), Group(notesGroup), attachmentsCard, Group(linksGroup), Group(commit), Group(dates));
+        outsideLinksCard = Group(Ui.Column(6, Ui.BodyStrong("Linked"), outsideLinks)).Id("panel-outside-links", "Linked outside OpenBoard");
+        var details = Ui.Column(10, Group(head), Group(properties), Group(notesGroup), attachmentsCard, outsideLinksCard, Group(linksGroup), Group(commit), Group(dates));
         details.Padding = new Thickness(0, 10, 0, 16);
+        details.VerticalAlignment = VerticalAlignment.Top;
         detailsScroll.Content = details;
+        details.SizeChanged += (_, _) => FitNotes();
+        detailsScroll.SizeChanged += (_, _) => FitNotes();
         Grid.SetRow(detailsScroll, 1);
         Grid.SetRow(historyScroll, 1);
         root.Children.Add(detailsScroll);
         root.Children.Add(historyScroll);
         historyScroll.Id("panel-history", L10n.Get("Panel_HistoryAccessible"));
         ShowTab();
+    }
+
+    /// The notes take the height the rest of the panel leaves, down to its bottom. With less room than
+    /// their own smallest height, they keep that and the panel scrolls.
+    private void FitNotes()
+    {
+        if (detailsScroll.ActualHeight <= 0 || detailsScroll.Content is not FrameworkElement details || details.ActualHeight <= 0) return;
+        var height = Inspector.NotesHeight(notes.EditorHeight, details.ActualHeight, detailsScroll.ActualHeight);
+        if (Math.Abs(height - notes.MinEditorHeight) >= 1) notes.MinEditorHeight = height;
     }
 
     private static Button SaveButton(Action save)
@@ -447,6 +470,7 @@ public sealed class TaskPanel
             RenderLabels(task);
             RenderAgent(task);
             RenderAttachments(task);
+            RenderOutsideLinks(task);
             RenderLinks(task);
             var history = HistoryFor(task);
             RenderDates(task, history);
@@ -493,6 +517,42 @@ public sealed class TaskPanel
         menu.Items.Add(Ui.Item(L10n.Get("Panel_ManageLabels"), () => Model.ProjectBeingEdited = Model.ProjectOf(task), ""));
         add.Flyout = menu;
         labels.Children.Add(add);
+    }
+
+    /// A chip for each outside item a connector tied this one to. Only its connector changes these.
+    private void RenderOutsideLinks(TaskItem task)
+    {
+        outsideLinks.Children.Clear();
+        var items = Model.OutsideLinksFor(task.Id);
+        outsideLinksCard.Visibility = items.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        foreach (var link in items)
+        {
+            var address = link.WebAddress;
+            var name = $"{link.Connector} {link.OutsideId}";
+            var chip = new Button
+            {
+                Content = Ui.Row(6, Ui.Icon(address is null ? "\uE71B" : "\uE8A7", 11, Ui.TextSecondary), Ui.Text(name, 12)),
+                Padding = new Thickness(8, 3, 8, 3),
+            }.Id($"outside-link-{link.Connector}", name);
+            chip.Tip(address is null ? $"Linked by {link.Connector}. Click to copy its ID." : link.Url);
+            // A disabled button takes no right-click, so one without an address stays on and copies its ID.
+            chip.Click += (_, _) =>
+            {
+                if (address is null) CopyText(link.OutsideId);
+                else _ = Launcher.LaunchUriAsync(address);
+            };
+            chip.ContextFlyout = Ui.Menu(
+                Ui.Item($"Copy {link.OutsideId}", () => CopyText(link.OutsideId), "\uE8C8", "outside-link-copy-id"),
+                link.Url.Length > 0 ? Ui.Item("Copy Link", () => CopyText(link.Url), "\uE71B", "outside-link-copy-url") : null);
+            outsideLinks.Children.Add(chip);
+        }
+    }
+
+    private static void CopyText(string text)
+    {
+        var package = new DataPackage();
+        package.SetText(text);
+        Clipboard.SetContent(package);
     }
 
     private void RenderLinks(TaskItem task)
@@ -614,6 +674,8 @@ public sealed class TaskPanel
                 body.Children.Add(Value(change.OldValue, change.Field, isOld: true));
                 body.Children.Add(Ui.Row(6, Ui.Icon(L10n.Arrow(forward: true), 11, Ui.TextTertiary), Value(change.NewValue, change.Field, isOld: false)));
             }
+            if (change.OutcomeText is { } outcome)
+                body.Children.Add(Ui.Caption(outcome, change.Outcome == "refused" ? Ui.Critical : Ui.TextSecondary).Id($"history-outcome-{change.Seq}", outcome));
             var card = Group(Ui.Columns("auto,*", Ui.Icon(Names.HistoryGlyph(change.Field), 14, Ui.TextSecondary).Margin(0, 2, 10, 0).Align(vertical: VerticalAlignment.Top), body));
             if (revert is not null && change.Field != "deleted")
             {

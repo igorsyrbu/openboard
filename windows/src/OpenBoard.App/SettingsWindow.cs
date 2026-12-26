@@ -35,16 +35,47 @@ public sealed class SettingsWindow : Window
         HorizontalScrollMode = ScrollMode.Disabled,
         HorizontalContentAlignment = HorizontalAlignment.Left,
     };
+    private readonly Image titleBarIcon = new() { Width = 16, Height = 16 };
     private readonly TextBlock caption = Ui.Caption(L10n.Get("Settings_Caption"));
     private readonly TextBox searchBox = new() { PlaceholderText = L10n.Get("Settings_SearchPlaceholder") };
+    private readonly InfoBar errorBar = new()
+    {
+        Severity = InfoBarSeverity.Error,
+        IsClosable = true,
+        MaxWidth = 520,
+        Title = "Something went wrong",
+        HorizontalAlignment = HorizontalAlignment.Center,
+        VerticalAlignment = VerticalAlignment.Top,
+        Margin = new Thickness(0, 8, 0, 0),
+        IsOpen = false,
+        Visibility = Visibility.Collapsed,
+    };
     private readonly Dictionary<string, Border> settingCards = new();
     private readonly DispatcherTimer highlightTimer = new() { Interval = TimeSpan.FromMilliseconds(1800) };
     private SettingsTab? renderedTab;
     private string? revealedSettingId;
     private bool suppressSearch;
+    private bool closed;
 
     private AppSettings Settings => shell.Settings;
     private AppModel Model => shell.Model;
+
+    internal bool IsVisibleForErrors
+    {
+        get
+        {
+            if (closed) return false;
+            try { return AppWindow.IsVisible; }
+            catch (COMException) { return false; }
+        }
+    }
+
+    internal void ShowError(string message)
+    {
+        errorBar.Message = message;
+        errorBar.Visibility = Visibility.Visible;
+        errorBar.IsOpen = true;
+    }
 
     public SettingsWindow(MainWindow shell)
     {
@@ -52,12 +83,18 @@ public sealed class SettingsWindow : Window
         Title = L10n.Get("Settings_WindowTitle");
         ExtendsContentIntoTitleBar = true;
         SystemBackdrop = new MicaBackdrop();
+        var owned = WindowSizing.AttachOwner(this, shell);
+        if (OwnedWindowPolicy.ShouldHideFromSwitchers(owned))
+        {
+            AppWindow.IsShownInSwitchers = false;
+        }
         AppIcon.Apply(this, Settings);
         PlaceDefault();
 
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(48) });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        var titleBar = Ui.Row(12, new Image { Width = 16, Height = 16, Source = AppIcon.Source(Settings) }, caption);
+        titleBarIcon.Source = AppIcon.Source(Settings);
+        var titleBar = Ui.Row(12, titleBarIcon, caption);
         titleBar.Margin = new Thickness(16, 0, 16, 0);
         titleBar.VerticalAlignment = VerticalAlignment.Center;
         var drag = new Grid { Background = Ui.Transparent };
@@ -72,13 +109,18 @@ public sealed class SettingsWindow : Window
 
         searchBox.Id("settings-search", L10n.Get("Settings_SearchPlaceholder"));
         searchBox.Margin = new Thickness(12, 8, 12, 8);
+        var isSearchComposing = Ui.TrackComposition(searchBox, () =>
+        {
+            if (!suppressSearch) Render();
+        });
         searchBox.TextChanged += (_, _) =>
         {
-            if (suppressSearch) return;
+            if (suppressSearch || isSearchComposing()) return;
             Render();
         };
         searchBox.KeyDown += (_, e) =>
         {
+            if (isSearchComposing()) return;
             if (e.Key == VirtualKey.Enter)
             {
                 var first = SettingEntry.Matching(searchBox.Text).FirstOrDefault();
@@ -138,6 +180,11 @@ public sealed class SettingsWindow : Window
         };
         Grid.SetRow(navigation, 1);
         root.Children.Add(navigation);
+        errorBar.Id("settings-error-bar");
+        errorBar.Closed += (_, _) => errorBar.Visibility = Visibility.Collapsed;
+        Grid.SetRow(errorBar, 1);
+        Canvas.SetZIndex(errorBar, 100);
+        root.Children.Add(errorBar);
         root.Id("settings-window", L10n.Get("Settings_WindowTitle"));
         root.RequestedTheme = shell.Root.RequestedTheme;
         root.FlowDirection = L10n.IsRtl ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
@@ -161,8 +208,10 @@ public sealed class SettingsWindow : Window
         };
         Closed += (_, _) =>
         {
+            closed = true;
             highlightTimer.Stop();
             Settings.Changed -= OnSettingChanged;
+            if (!shell.IsClosing) shell.Activate();
         };
     }
 
@@ -238,7 +287,11 @@ public sealed class SettingsWindow : Window
             DispatcherQueue.TryEnqueue(ApplyLanguage);
             return;
         }
-        if (key is SettingKey.AppIcon or SettingKey.AppIconLook) AppIcon.Apply(this, Settings);
+        if (key is SettingKey.AppIcon or SettingKey.AppIconLook)
+        {
+            AppIcon.Apply(this, Settings);
+            titleBarIcon.Source = AppIcon.Source(Settings);
+        }
         if (key is SettingKey.LastBackupAt or SettingKey.BoardPrefs || BoardSettings.IsKey(key))
             DispatcherQueue.TryEnqueue(Render);
     }
@@ -456,6 +509,8 @@ public sealed class SettingsWindow : Window
         yield return Card(SettingEntry.LaunchPage, null, Choice(SettingKey.LaunchPage, LaunchPage.LastProject, value => value.Title(), "setting-launch-page"), "");
         yield return Card(SettingEntry.NewTaskPosition, null, Choice(SettingKey.NewTaskPosition, NewTaskPosition.Bottom, value => value.Title(), "setting-new-task-position"), "");
         yield return Card(SettingEntry.ConfirmDeletes, null, Switch(SettingKey.ConfirmDeletes, "setting-confirm-deletes"), "");
+        yield return Card(SettingEntry.DismissDialogsOnOutsideClick, "Click the dimmed backdrop to dismiss dialogs and overlays.",
+            Switch(SettingKey.DismissDialogsOnOutsideClick, "setting-dismiss-dialogs-outside"), "\uE8BB");
         yield return Heading(SettingEntry.AgentsSection);
         var path = new ToggleSwitch { IsOn = CommandPath.IsInstalled(), OnContent = L10n.Get("Common_On"), OffContent = L10n.Get("Common_Off"), MinWidth = 0 }.Id("setting-command-path");
         path.Toggled += (_, _) =>
@@ -636,11 +691,22 @@ public sealed class SettingsWindow : Window
     }
 }
 
-internal static class WindowSizing
+internal static partial class WindowSizing
 {
     // Match the Mac Settings window: 880×700 default, resizable.
     private const int DefaultWidth = 880;
     private const int DefaultHeight = 700;
+    private const int GwlpHwndParent = -8;
+
+    public static bool AttachOwner(Window window, Window owner)
+    {
+        var child = WinRT.Interop.WindowNative.GetWindowHandle(window);
+        var parent = WinRT.Interop.WindowNative.GetWindowHandle(owner);
+        if (child == nint.Zero || parent == nint.Zero) return false;
+        SetLastError(0);
+        var previous = SetWindowLongPtr(child, GwlpHwndParent, parent);
+        return OwnedWindowPolicy.IsOwnershipAttached(previous, Marshal.GetLastPInvokeError());
+    }
 
     public static void PlaceSettings(Window window, Window owner)
     {
@@ -658,12 +724,19 @@ internal static class WindowSizing
             if (presenter.State != OverlappedPresenterState.Restored) presenter.Restore();
             presenter.IsResizable = true;
             presenter.IsMaximizable = true;
+            presenter.IsMinimizable = false;
         }
 
         var x = display.X + Math.Max(0, (display.Width - width) / 2);
         var y = display.Y + Math.Max(0, (display.Height - height) / 2);
         target.MoveAndResize(new RectInt32(x, y, width, height));
     }
+
+    [LibraryImport("kernel32.dll")]
+    private static partial void SetLastError(uint dwErrCode);
+
+    [LibraryImport("user32.dll", EntryPoint = "SetWindowLongPtrW", SetLastError = true)]
+    private static partial nint SetWindowLongPtr(nint hwnd, int index, nint newLong);
 }
 
 public static class Explorer
