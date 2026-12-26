@@ -1844,7 +1844,7 @@ fn record_repeat(connection: &Connection, saved: &TaskItem, rule: &str, actor: &
         return Ok(());
     }
     let (from, to) = (repeat::words(&saved.repeat_rule), repeat::words(rule));
-    record_raw(connection, &saved.id, "repeat", (&from, json!(saved.repeat_rule)), (&to, json!(rule)), actor)
+    record_raw(connection, &saved.id, "repeat", (from, json!(saved.repeat_rule)), (to, json!(rule)), actor)
 }
 
 /// The item made when `task` was finished, if it's here.
