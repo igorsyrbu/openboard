@@ -29,7 +29,7 @@ symbol decides it, so "❌ GUI · ✅ CLI" counts as ❌).
 |---|---|---|---|---|
 | macOS | 113 | 17 | 20 | 150 |
 | Windows | 112 | 22 | 16 | 150 |
-| Linux | 39 | 57 | 54 | 150 |
+| Linux | 39 | 58 | 53 | 150 |
 
 Headline gaps:
 
@@ -121,9 +121,9 @@ Headline gaps:
 | Labels editor in panel | ✅ chips + "+" toggle menu | ✅ chips + toggle menu | ✅ checkboxes, saved when popover closes |
 | Due date editing | ✅ calendar picker with Today / No Due Date in panel; quick presets in sheet | ✅ calendar, Today and clear in panel; presets in sheet | ◐ calendar with Today, Clear and keyboard entry in the panel, no sheet presets |
 | Created/Completed timestamps in panel | ◐ Completed and Committed rows; Created only in History | ✅ Created, Updated, Completed | ◐ Created only |
-| New/Edit work-item sheet | ✅ 820pt; due date presets only (no calendar) | ◐ 820–900pt; due date presets only; no commit field | ◐ 520px create-only dialog (no edit mode); no labels or commit fields; free-text due; create-then-update in two steps, always at the lane end |
+| New/Edit work-item sheet | ✅ 820pt; due date presets only (no calendar) | ◐ 820–900pt; due date presets only; no commit field | ◐ 520px create-only dialog (no edit mode); no commit field; free-text due; create-then-update in two steps, always at the lane end |
 | Ask before discarding unsaved edits in the sheet | ❌ Cancel and Esc discard at once | ✅ Save / Discard / Cancel on Cancel, Esc, or an outside click | ❌ Cancel and Esc close the create dialog at once |
-| New tasks take the board's filters (module, label, type, priority) | ✅ sheet and inline field; Home's quick add takes its type and priority filters | ✅ sheet and inline field | ❌ a task added under a filter can drop out of view |
+| New tasks take the board's filters (module, label, type, priority) | ✅ sheet and inline field; Home's quick add takes its type and priority filters | ✅ sheet and inline field | ◐ module and label filters only (dialog and inline entry); type and priority filters aren't applied |
 | "Create more" (keep entering tasks) | ✅ | ✅ | ❌ |
 | Copy task ID | ✅ panel, menus (⌥⌘C for full commit hash) | ✅ panel and card menu | ✅ click the ID in the panel or use the card and row context menus |
 | Delete task with optional confirmation | ✅ setting "Ask before deleting" | ✅ same setting | ◐ always confirms; no setting |
