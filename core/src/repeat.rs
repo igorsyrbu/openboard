@@ -28,10 +28,10 @@ impl Rule {
         let words = words.strip_prefix("every ").unwrap_or(&words).trim();
         let number = |text: &str| text.trim().parse::<u32>().ok();
         match words {
-            "daily" => Some(Self::Daily),
-            "weekdays" => Some(Self::Weekdays),
-            "weekly" => Some(Self::Weeks(1)),
-            "monthly" => Some(Self::Monthly(None)),
+            "daily" | "day" => Some(Self::Daily),
+            "weekdays" | "weekday" => Some(Self::Weekdays),
+            "weekly" | "week" => Some(Self::Weeks(1)),
+            "monthly" | "month" => Some(Self::Monthly(None)),
             _ => {
                 if let Some(day) = words.strip_prefix("monthly ") {
                     number(day).filter(|day| (29..=31).contains(day)).map(|day| Self::Monthly(Some(day)))
@@ -197,6 +197,10 @@ mod tests {
             ("weekly", "weekly"),
             ("1 week", "weekly"),
             ("every 2 weeks", "2 weeks"),
+            ("every day", "daily"),
+            ("every weekday", "weekdays"),
+            ("every week", "weekly"),
+            ("every month", "monthly"),
             ("52 weeks", "52 weeks"),
             ("monthly", "monthly"),
             ("monthly 31", "monthly 31"),
