@@ -77,13 +77,10 @@ struct HomeBar: View {
             }
             HStack(spacing: 10) {
                 if style == .day {
-                    Picker("Group by", selection: $group) {
-                        ForEach(HomeGroup.allCases) { Text($0.title).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .fixedSize()
-                    .help("Group by when it is due, or by project")
+                    GlassTabs(selection: $group, options: HomeGroup.allCases.map { ($0, $0.title) })
+                        .frame(width: 150)
+                        .accessibilityLabel("Group by")
+                        .help("Group by when it is due, or by project")
                 }
                 filters
                 add

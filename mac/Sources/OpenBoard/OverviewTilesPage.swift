@@ -253,14 +253,14 @@ private struct TileLegend: View {
             .padding(.leading, -8)
             Spacer(minLength: 0)
             Button {
-                isEditing.toggle()
+                isEditing = true
             } label: {
                 Label("Customize", systemImage: "paintpalette")
             }
             .glassButton()
             .controlSize(.small)
             .help("Pictures, shapes, and colors of the tiles")
-            .popover(isPresented: $isEditing, arrowEdge: .bottom) { TileLookEditor(project: project, modules: modules) }
+            .appKitPopover(isPresented: $isEditing, arrowEdge: .bottom) { TileLookEditor(project: project, modules: modules) }
         }
         .font(.system(size: 13))
     }

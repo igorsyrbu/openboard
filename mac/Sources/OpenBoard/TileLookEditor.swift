@@ -144,12 +144,9 @@ struct TileLookEditor: View {
         HStack {
             Text(title).font(.system(size: 13)).lineLimit(1).fixedSize()
             Spacer(minLength: 12)
-            Picker(title, selection: value) {
-                ForEach(options) { Text(name($0)).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .fixedSize()
+            GlassTabs(selection: value, options: options.map { ($0, name($0)) })
+                .frame(width: CGFloat(options.count) * 84)
+                .accessibilityLabel(title)
         }
     }
 
