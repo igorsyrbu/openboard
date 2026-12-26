@@ -249,8 +249,10 @@ private struct SpacePage: View {
     }
 
     private func isSelected(_ tab: ProjectTab) -> Bool {
-        guard isOpen, model.projectTab == tab else { return false }
-        return tab != .workItems || (model.moduleFilter == nil && model.labelFilter.isEmpty)
+        // A page sliding in already shows the tab it opens on (filters clear when the project changes),
+        // so nothing lights up as it lands.
+        guard isOpen || !isCurrent, model.projectTab == tab else { return false }
+        return tab != .workItems || !isOpen || (model.moduleFilter == nil && model.labelFilter.isEmpty)
     }
 
     private func open(_ tab: ProjectTab) {
