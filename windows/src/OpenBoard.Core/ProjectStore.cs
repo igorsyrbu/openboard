@@ -10,7 +10,7 @@ public sealed class CoreException : Exception
 
     public CoreErrorKind Kind { get; }
 
-    public string UserMessage => Kind == CoreErrorKind.NotFound ? "That item no longer exists." : Message;
+    public string UserMessage => Kind == CoreErrorKind.NotFound ? L10n.Get("Error_NotFound") : Message;
 }
 
 public sealed class ProjectStore : IDisposable

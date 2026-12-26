@@ -1623,7 +1623,7 @@ Activa Configuración › General › «Añadir openboard a PATH» para usarlo d
     <value>Icono de la aplicación</value>
   </data>
   <data name="Setting_AppIconFootnote" xml:space="preserve">
-    <value>El icono de la barra de título y de tareas cambia de inmediato.</value>
+    <value>La barra de título y Alt+Tab se actualizan de inmediato. Windows puede tardar más en mostrar el nuevo icono en Inicio y en la barra de tareas.</value>
   </data>
   <data name="Opt_Appearance_System" xml:space="preserve">
     <value>Usar configuración del sistema</value>

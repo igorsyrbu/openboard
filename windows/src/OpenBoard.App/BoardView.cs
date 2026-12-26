@@ -23,7 +23,7 @@ public sealed class BoardView
     private const double AddLaneWidth = 36;
     private const double EdgeZone = 64;
     private const double EdgeStep = 22;
-    private const string NewTaskTooltip = "New task · Shift-click for details";
+    private static string NewTaskTooltip => L10n.Get("Board_NewTaskTip");
     private const int InitialCardWindow = 24;
     private const int CardWindowBatch = 20;
 
@@ -71,12 +71,14 @@ public sealed class BoardView
     private AppModel Model => shell.Model;
     private AppSettings Settings => shell.Settings;
 
+    public void ApplyLanguage() => root.Id("board", L10n.Get("Board_AccessibleName"));
+
     public BoardView(MainWindow shell)
     {
         this.shell = shell;
         scroll.Content = lanesPanel;
         root.Children.Add(scroll);
-        root.Id("board", "Kanban board");
+        ApplyLanguage();
         root.SizeChanged += (_, _) => FitLanes();
         root.Unloaded += (_, _) =>
         {
@@ -487,7 +489,7 @@ public sealed class BoardView
         {
             loadMore = new Button
             {
-                Content = Ui.Text($"Show more ({tasks.Count - shown} remaining)", 12, FontWeights.Medium, Ui.TextSecondary),
+                Content = Ui.Text(L10n.Format("Board_ShowMore", L10n.Number(tasks.Count - shown)), 12, FontWeights.Medium, Ui.TextSecondary),
                 Background = Ui.Transparent,
                 BorderBrush = Ui.Transparent,
                 HorizontalAlignment = HorizontalAlignment.Stretch,
@@ -506,7 +508,7 @@ public sealed class BoardView
                 CornerRadius = new CornerRadius(6),
                 BorderBrush = Ui.Divider,
                 BorderThickness = new Thickness(1),
-                Child = Ui.Text(Model.HasActiveFilters ? "No matching tasks" : "Drop tasks here", 13, null, Ui.TextTertiary).Center(),
+                Child = Ui.Text(L10n.Get(Model.HasActiveFilters ? "Board_NoMatchingTasks" : "Board_DropTasksHere"), 13, null, Ui.TextTertiary).Center(),
                 Tag = "empty",
             });
         }
@@ -514,7 +516,7 @@ public sealed class BoardView
         {
             var add = new Button
             {
-                Content = Ui.Row(8, Ui.Icon("", 12, Ui.TextSecondary), Ui.Text("New task", 12, FontWeights.Medium, Ui.TextSecondary)),
+                Content = Ui.Row(8, Ui.Icon("", 12, Ui.TextSecondary), Ui.Text(L10n.Get("Board_NewTask"), 12, FontWeights.Medium, Ui.TextSecondary)),
                 Background = Ui.Transparent,
                 BorderBrush = Ui.Transparent,
                 HorizontalAlignment = HorizontalAlignment.Stretch,
@@ -522,14 +524,14 @@ public sealed class BoardView
                 Padding = new Thickness(6, 4, 6, 4),
                 AllowFocusOnInteraction = false,
                 Tag = "add",
-            }.Id($"lane-new-task-{lane.Name}", $"New task in {lane.Name}").Tip(NewTaskTooltip);
+            }.Id($"lane-new-task-{lane.Name}", L10n.Format("Board_AddTaskToLane", lane.Name)).Tip(NewTaskTooltip);
             add.Click += (_, _) => ActivateLaneAdd(lane);
             items.Children.Add(add);
         }
         if (hidden > 0)
         {
             var window = Settings.Choice(SettingKey.DoneWindow, DoneWindow.Month);
-            items.Children.Add(Ui.Caption($"{hidden} older hidden · {window.Title().ToLowerInvariant()} shown", Ui.TextTertiary).Margin(4, 0, 4, 0));
+            items.Children.Add(Ui.Caption(L10n.Format("Board_OlderHidden", L10n.Number(hidden), window.Title()), Ui.TextTertiary).Margin(4, 0, 4, 0));
         }
 
         var laneScroll = new ScrollViewer
@@ -560,7 +562,7 @@ public sealed class BoardView
                 }
                 else
                 {
-                    loadMore.Content = Ui.Text($"Show more ({tasks.Count - realized} remaining)", 12, FontWeights.Medium, Ui.TextSecondary);
+                    loadMore.Content = Ui.Text(L10n.Format("Board_ShowMore", L10n.Number(tasks.Count - realized)), 12, FontWeights.Medium, Ui.TextSecondary);
                 }
             }
             loadMore.Click += (_, _) => RealizeMore();
@@ -606,8 +608,8 @@ public sealed class BoardView
             BorderThickness = new Thickness(1),
             Child = body,
             VerticalAlignment = VerticalAlignment.Stretch,
-        }.Tip($"Expand {lane.Name} ({count}) — drop tasks here to mark done")
-         .Id($"lane-collapsed-{lane.Name}", $"{lane.Name} (collapsed, {count})");
+        }.Tip(L10n.Format("Board_ExpandDoneLaneTip", lane.Name, L10n.Number(count)))
+         .Id($"lane-collapsed-{lane.Name}", L10n.Format("Board_CollapsedLaneName", lane.Name, L10n.Number(count)));
         column.ContextFlyout = LaneMenu(lane);
         column.PointerEntered += (_, _) =>
         {
@@ -709,8 +711,8 @@ public sealed class BoardView
                     Child = Ui.Column(4,
                         Parts.StatusIcon(lane.Status).Center(),
                         Ui.Text(count.ToString(CultureInfo.InvariantCulture), 11, FontWeights.SemiBold, Ui.TextSecondary).Center()),
-                }.Tip($"Expand {lane.Name} ({count})")
-                 .Id($"lane-collapsed-{lane.Name}", $"{lane.Name} (collapsed, {count})");
+                }.Tip(L10n.Format("Board_ExpandLaneTip", lane.Name, L10n.Number(count)))
+                 .Id($"lane-collapsed-{lane.Name}", L10n.Format("Board_CollapsedLaneName", lane.Name, L10n.Number(count)));
                 collapsedHeader.ContextFlyout = LaneMenu(lane);
                 collapsedHeader.PointerEntered += (_, _) =>
                 {
@@ -779,7 +781,7 @@ public sealed class BoardView
                             BorderThickness = new Thickness(1),
                             Child = Ui.Text(cellTasks.Count > 0 ? cellTasks.Count.ToString(CultureInfo.InvariantCulture) : "·",
                                 12, FontWeights.SemiBold, cellTasks.Count > 0 ? Ui.TextSecondary : Ui.TextTertiary).Center(),
-                        }.Tip($"Expand {lane.Name} ({cellTasks.Count} in {row.Title}) — drop tasks here to mark done");
+                        }.Tip(L10n.Format("Board_ExpandDoneCellTip", lane.Name, L10n.Number(cellTasks.Count), row.Title));
                         cell.Tapped += (_, e) =>
                         {
                             if (drag is not null) return;
@@ -855,12 +857,12 @@ public sealed class BoardView
         {
             foreach (var label in Model.Labels)
                 rows.Add(new SwimlaneRow($"label:{label.Id}", label.Name, mode, label.Id, null, label.Color));
-            rows.Add(new SwimlaneRow("label:none", "No Label", mode, null, null, null));
+            rows.Add(new SwimlaneRow("label:none", L10n.Get("Board_NoLabelGroup"), mode, null, null, null));
             return rows;
         }
         foreach (var module in Model.Modules)
             rows.Add(new SwimlaneRow($"module:{module.Id}", module.Name, mode, module.Id, null, null));
-        rows.Add(new SwimlaneRow("module:none", "No Module", mode, null, null, null));
+        rows.Add(new SwimlaneRow("module:none", L10n.Get("Board_NoModuleGroup"), mode, null, null, null));
         return rows;
     }
 
@@ -873,7 +875,7 @@ public sealed class BoardView
 
     private FrameworkElement SwimlaneRowHeader(SwimlaneRow row, int count, bool collapsed)
     {
-        var chevron = Ui.Icon(collapsed ? "\uE76C" : "\uE70D", 10, Ui.TextSecondary);
+        var chevron = Ui.Icon(collapsed ? L10n.Chevron() : "\uE70D", 10, Ui.TextSecondary);
         var leading = new List<FrameworkElement> { chevron };
         if (row.PriorityValue is { } p) leading.Add(Parts.PriorityIcon(p, 12));
         else if (row.DotHex is { } hex) leading.Add(Ui.Dot(Ui.Hex(hex), 8));
@@ -884,7 +886,7 @@ public sealed class BoardView
             Padding = new Thickness(6, 1, 6, 1),
             CornerRadius = new CornerRadius(10),
             Background = Ui.SubtleTertiary,
-            Child = Ui.Text(count.ToString(CultureInfo.InvariantCulture), 11, FontWeights.Medium, Ui.TextSecondary).Center(),
+            Child = Ui.Text(L10n.BadgeNumber(count), 11, FontWeights.Medium, Ui.TextSecondary).Center(),
         });
         var button = new Button
         {
@@ -914,12 +916,12 @@ public sealed class BoardView
             CornerRadius = new CornerRadius(9),
             Background = Ui.SubtleSecondary,
             Padding = new Thickness(6, 0, 6, 0),
-            Child = Ui.Text(count.ToString(CultureInfo.InvariantCulture), 11, FontWeights.SemiBold, Ui.TextSecondary).Center(),
+            Child = Ui.Text(L10n.BadgeNumber(count), 11, FontWeights.SemiBold, Ui.TextSecondary).Center(),
         };
-        var add = Ui.IconButton("", $"Add a task to {lane.Name}", () => ActivateLaneAdd(lane), 12)
+        var add = Ui.IconButton("", L10n.Format("Board_AddTaskToLane", lane.Name), () => ActivateLaneAdd(lane), 12)
             .Tip(NewTaskTooltip);
         add.AllowFocusOnInteraction = false;
-        var more = Ui.IconButton("", "Lane options", () => { }, 12);
+        var more = Ui.IconButton("", L10n.Get("Board_LaneOptions"), () => { }, 12);
         if (!preview)
         {
             add.Id($"lane-add-{lane.Name}");
@@ -928,7 +930,8 @@ public sealed class BoardView
         }
         if (lane.Status == TaskStatus.Done)
         {
-            var collapse = Ui.IconButton("\uE76C", $"Collapse {lane.Name} (Ctrl+Shift+D)",
+            var collapseTip = L10n.Format("Board_CollapseLaneTip", lane.Name);
+            var collapse = Ui.IconButton(L10n.Chevron(forward: true), collapseTip,
                 () => Settings.Set(SettingKey.DoneDisplay, DoneDisplay.Collapsed), 11);
             var titleButton = new Button
             {
@@ -942,7 +945,7 @@ public sealed class BoardView
                 CornerRadius = new CornerRadius(4),
                 HorizontalAlignment = HorizontalAlignment.Left,
                 HorizontalContentAlignment = HorizontalAlignment.Left,
-            }.Tip($"Collapse {lane.Name} (Ctrl+Shift+D)");
+            }.Tip(collapseTip);
             if (!preview)
             {
                 collapse.Id($"lane-collapse-{lane.Name}");
@@ -992,32 +995,32 @@ public sealed class BoardView
     private MenuFlyout BuildLaneMenu(Lane lane)
     {
         var menu = Ui.Menu();
-        menu.Items.Add(Ui.Item("New task with details…", () => ActivateLaneAdd(lane, openDetails: true), "", "lane-new-task-details"));
+        menu.Items.Add(Ui.Item(L10n.Get("Board_NewTaskWithDetails"), () => ActivateLaneAdd(lane, openDetails: true), "", "lane-new-task-details"));
         menu.Items.Add(Ui.Separator());
         if (lane.Status == TaskStatus.Done)
         {
             var collapsed = DoneMode == DoneDisplay.Collapsed;
-            menu.Items.Add(Ui.Item(collapsed ? "Expand Done Lanes" : "Collapse Done Lanes",
+            menu.Items.Add(Ui.Item(L10n.Get(collapsed ? "Cmd_ExpandDoneLanes" : "Cmd_CollapseDoneLanes"),
                 () => Settings.Set(SettingKey.DoneDisplay, collapsed ? DoneDisplay.Expanded : DoneDisplay.Collapsed),
-                collapsed ? "\uE76B" : "\uE76C", "lane-toggle-done"));
-            menu.Items.Add(Ui.Item("Hide Done Lanes",
+                L10n.Chevron(forward: !collapsed), "lane-toggle-done"));
+            menu.Items.Add(Ui.Item(L10n.Get("Cmd_HideDoneLanes"),
                 () => Settings.Set(SettingKey.DoneDisplay, DoneDisplay.Hidden),
                 "\uED1A", "lane-hide-done"));
             menu.Items.Add(Ui.Separator());
         }
-        menu.Items.Add(Ui.Item("Rename…", () => Model.LaneBeingRenamed = lane, "", "lane-rename"));
+        menu.Items.Add(Ui.Item(L10n.Get("Common_RenameEllipsis"), () => Model.LaneBeingRenamed = lane, "", "lane-rename"));
         if (lane.Status == TaskStatus.Backlog) return menu;
-        var countsAs = Ui.Submenu("Counts As", "", Names.BoardKinds.Select(status =>
+        var countsAs = Ui.Submenu(L10n.Get("Board_CountsAs"), "", Names.BoardKinds.Select(status =>
             (MenuFlyoutItemBase)Ui.Radio(status.Title(), $"counts-{lane.Id}", lane.Status == status, () => Model.SetLaneStatus(status, lane))).ToArray());
         countsAs.Items.Add(Ui.Separator());
-        countsAs.Items.Add(Ui.Header("Tasks in this lane count as this status in"));
-        countsAs.Items.Add(Ui.Header("progress, Home, and completion dates."));
+        countsAs.Items.Add(Ui.Header(L10n.Get("Board_CountsAsLine1")));
+        countsAs.Items.Add(Ui.Header(L10n.Get("Board_CountsAsLine2")));
         menu.Items.Add(countsAs);
         menu.Items.Add(Ui.Separator());
-        menu.Items.Add(Ui.Item("Move Left", () => Model.MoveLane(lane, -1), "", "lane-move-left", Model.CanMoveLane(lane, -1)));
-        menu.Items.Add(Ui.Item("Move Right", () => Model.MoveLane(lane, 1), "", "lane-move-right", Model.CanMoveLane(lane, 1)));
+        menu.Items.Add(Ui.Item(L10n.MoveLaneLabel(forward: false), () => Model.MoveLane(lane, -1), L10n.Arrow(forward: false), "lane-move-left", Model.CanMoveLane(lane, -1)));
+        menu.Items.Add(Ui.Item(L10n.MoveLaneLabel(forward: true), () => Model.MoveLane(lane, 1), L10n.Arrow(forward: true), "lane-move-right", Model.CanMoveLane(lane, 1)));
         menu.Items.Add(Ui.Separator());
-        menu.Items.Add(Ui.Item("Delete Lane…", () => Model.LanePendingDeletion = lane, "", "lane-delete"));
+        menu.Items.Add(Ui.Item(L10n.Get("Board_DeleteLane"), () => Model.LanePendingDeletion = lane, "", "lane-delete"));
         return menu;
     }
 
@@ -1025,7 +1028,7 @@ public sealed class BoardView
     {
         if (addingLane)
         {
-            var box = new TextBox { PlaceholderText = "Lane name", Width = width }.Id("add-lane-name");
+            var box = new TextBox { PlaceholderText = L10n.Get("Board_LaneNamePlaceholder"), Width = width }.Id("add-lane-name");
             var isComposing = Ui.TrackComposition(box);
             var done = false;
             void Finish(bool save)
@@ -1056,7 +1059,7 @@ public sealed class BoardView
             Height = AddLaneWidth,
             VerticalAlignment = VerticalAlignment.Top,
             Padding = new Thickness(0),
-        }.Tip("Add Lane").Id("add-lane");
+        }.Tip(L10n.Get("Board_AddLane")).Id("add-lane");
         button.Click += (_, _) =>
         {
             addingLane = true;
@@ -1090,7 +1093,7 @@ public sealed class BoardView
     {
         var box = new TextBox
         {
-            PlaceholderText = "Task title",
+            PlaceholderText = L10n.Get("Board_TaskTitlePlaceholder"),
             AcceptsReturn = false,
             TextWrapping = TextWrapping.Wrap,
         }.Id($"new-task-field-{lane.Name}");
@@ -1161,7 +1164,7 @@ public sealed class BoardView
         if (showsId || showsPriority)
         {
             var left = showsId
-                ? (UIElement)Ui.Row(5, Parts.KindIcon(task.Kind, 12), Ui.Text(Model.Identifier(task), 11, FontWeights.Medium, Ui.TextTertiary))
+                ? (UIElement)Ui.Row(5, Parts.KindIcon(task.Kind, 12), Ui.Text(L10n.Ltr(Model.Identifier(task)), 11, FontWeights.Medium, Ui.TextTertiary))
                 : new Grid();
             var right = showsPriority ? Parts.PriorityIcon(task.Priority, 12, isDone) : null;
             column.Children.Add(Ui.Columns("*,auto", left, right));
@@ -1179,6 +1182,7 @@ public sealed class BoardView
                 FontWeight = FontWeights.Medium,
                 Foreground = isDone ? Ui.TextSecondary : Ui.TextPrimary,
                 TextWrapping = TextWrapping.Wrap,
+                TextReadingOrder = TextReadingOrder.DetectFromContent,
                 MaxLines = 4,
                 TextTrimming = TextTrimming.CharacterEllipsis,
             }.Tip(task.Title);
@@ -1201,14 +1205,14 @@ public sealed class BoardView
             {
                 if (labels.Count > 2)
                 {
-                    chips.Children.Add(Parts.Chip(Ui.Dot(Ui.Token(labels[0].Color), 7), $"{labels.Count} labels", tip: string.Join(", ", labels.Select(label => label.Name))));
+                    chips.Children.Add(Parts.Chip(Ui.Dot(Ui.Token(labels[0].Color), 7), L10n.Plural("Count_Label", labels.Count), tip: string.Join(", ", labels.Select(label => label.Name))));
                 }
                 else
                 {
                     foreach (var label in labels) chips.Children.Add(Parts.LabelChip(label));
                 }
             }
-            if (showsModule && module is not null) chips.Children.Add(Parts.Chip(Ui.Icon("", 10.5, Ui.TextSecondary), module.Name, tip: $"Module: {module.Name}", maxTextWidth: 140));
+            if (showsModule && module is not null) chips.Children.Add(Parts.Chip(Ui.Icon("", 10.5, Ui.TextSecondary), module.Name, tip: L10n.Format("Board_ModuleTip", module.Name), maxTextWidth: 140));
             if (showsDue && task.DueDate is { } due) chips.Children.Add(Parts.DueChip(due, isDone));
             if (task.AgentSession.Holds()) chips.Children.Add(Parts.AgentChip(task));
             column.Children.Add(chips);

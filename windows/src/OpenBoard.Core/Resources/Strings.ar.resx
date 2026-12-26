@@ -1623,7 +1623,7 @@
     <value>أيقونة التطبيق</value>
   </data>
   <data name="Setting_AppIconFootnote" xml:space="preserve">
-    <value>تتغيّر أيقونة شريط العنوان وشريط المهام فورًا.</value>
+    <value>تتغيّر الأيقونة فورًا في شريط العنوان وعند استخدام Alt+Tab. قد يستغرق Windows وقتًا أطول لعرض الأيقونة الجديدة في قائمة «ابدأ» وشريط المهام.</value>
   </data>
   <data name="Opt_Appearance_System" xml:space="preserve">
     <value>استخدام إعداد النظام</value>

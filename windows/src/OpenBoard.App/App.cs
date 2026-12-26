@@ -33,6 +33,7 @@ public sealed class App : Application, IXamlMetadataProvider
         Resources.MergedDictionaries.Add(new XamlControlsResources());
         var launch = Program.Launch;
         var settings = launch.LoadSettings();
+        L10n.ApplySetting(settings.String(SettingKey.AppLanguage));
         Accent.Apply(Resources, settings);
         OpenStore(launch, settings);
     }
