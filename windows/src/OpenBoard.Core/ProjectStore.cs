@@ -27,6 +27,9 @@ public sealed class ProjectStore : IDisposable
 
     public static string AgentGuide() => Native.Guide();
 
+    public JsonElement Hub(string operation, System.Text.Json.Nodes.JsonObject? args = null) =>
+        Call<JsonElement>("hub_" + operation, args);
+
     public void Dispose() => handle.Dispose();
 
 

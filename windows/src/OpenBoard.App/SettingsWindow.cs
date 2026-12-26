@@ -283,6 +283,7 @@ public sealed class SettingsWindow : Window
             SettingsTab.Sidebar => SidebarPage(),
             SettingsTab.Board => Board(),
             SettingsTab.Data => Data(),
+            SettingsTab.Connectors => new FrameworkElement[] { new ConnectorPanel(Model.Store, this) },
             _ => IconPage(),
         })
         {

@@ -137,7 +137,8 @@ public static class ProjectSettingsDialog
             notes,
             Section("Icon", icons),
             Section("Theme", Ui.Column(6, theme, Ui.Caption("Opens beside the sidebar: colors, light or dark, intensity, and grain, shown live."))),
-            Section("Labels", labels), error);
+            Section("Labels", labels),
+            Section("Connectors", new ConnectorPanel(model.Store, shell, project.Id)), error);
         content.Width = 520;
         dialog.Content = new ScrollViewer { Content = content, MaxHeight = 620, Padding = new Thickness(0, 0, 12, 0) };
         dialog.PrimaryButtonClick += (_, e) =>
