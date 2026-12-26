@@ -63,6 +63,14 @@ enum SnapshotRunner {
             return
         }
 
+        let labelMenuOnly = ProcessInfo.processInfo.environment["APP_SNAPSHOT_LABEL_MENU"] == "1"
+        if let project = model.spaceProject, let label = model.labels(forProject: project.id).first {
+            await RightClickProbe.checkLabelMenu(window, labelID: label.id)
+        } else if labelMenuOnly {
+            fail("LABELMENU needs a project with labels")
+        }
+        if labelMenuOnly { exit(failures == 0 ? 0 : 1) }
+
         var pages = [SnapshotPage(name: "home", destination: .home)]
         if let project = model.projects.first {
             let destination = Destination.project(project.id)

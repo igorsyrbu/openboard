@@ -226,6 +226,15 @@ private struct SpacePage: View {
                             ) {
                                 openFiltered { model.showWorkItems(label: label) }
                             }
+                            .contextMenu {
+                                Button("Delete Label…", role: .destructive) { model.labelPendingDeletion = label }
+                            }
+                            #if TEST_TOOLS
+                            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+                                RightClickProbe.labelFrames[label.id] = frame
+                            }
+                            .onDisappear { RightClickProbe.labelFrames[label.id] = nil }
+                            #endif
                         }
                     }
                 }
