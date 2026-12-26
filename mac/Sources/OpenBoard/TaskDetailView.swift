@@ -215,12 +215,12 @@ struct TaskDetailView: View {
                         .frame(minHeight: 24)
                         // Live Preview: the line being edited shows its Markdown, the rest shows formatted.
                         // They grow with their text down to the panel's bottom, then scroll inside; with less
-                        // room than 360 pt they keep 150 to 360 pt and the panel scrolls instead.
+                        // room than 150 pt they keep 150 pt and the panel scrolls instead.
                         MarkdownEditor(
                             text: $draft.notes,
                             placeholder: "Add notes…",
                             minHeight: 150,
-                            maxHeight: max(360, notesRoom),
+                            maxHeight: max(150, notesRoom),
                             onFocusChange: { isFocused in if !isFocused { saveText() } },
                             onPasteImage: { tempURL, filename in
                                 model.attachFile(at: tempURL, to: task.id, filename: filename)?.storageKey
