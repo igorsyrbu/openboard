@@ -141,7 +141,7 @@ the current folder and its parents).
 
 ```powershell
 Push-Location core
-cargo build --release --locked --lib --bin openboard
+cargo build --release --locked --no-default-features --lib --bin openboard
 Pop-Location
 Push-Location windows
 dotnet publish src/OpenBoard.App -c Release -r win-x64 -p:Platform=x64 -o ../dist/OpenBoard-windows-x64
