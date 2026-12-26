@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 
 namespace OpenBoard.Core;
 
@@ -30,120 +31,189 @@ public sealed class ProjectStore : IDisposable
     public void Dispose() => handle.Dispose();
 
 
-    public List<Project> Projects(bool includeArchived) => Call<List<Project>>("projects", new { include_archived = includeArchived });
-    public Project CreateProject(string name) => Call<Project>("create_project", new { name });
-    public Project CreateProjectFrom(NewProject draft) => Call<Project>("create_project_from", new { draft });
-    public string SuggestProjectKey(string name) => Call<string>("suggest_project_key", new { name });
-    public Project RenameProject(string id, string name) => Call<Project>("rename_project", new { id, name });
-    public Project UpdateProject(Project project) => Call<Project>("update_project", new { project });
+    public List<Project> Projects(bool includeArchived) =>
+        Call("projects", new IncludeArchivedReq(includeArchived), OpenBoardJsonContext.Default.IncludeArchivedReq, OpenBoardJsonContext.Default.ListProject);
+    public Project CreateProject(string name) =>
+        Call("create_project", new NameReq(name), OpenBoardJsonContext.Default.NameReq, OpenBoardJsonContext.Default.Project);
+    public Project CreateProjectFrom(NewProject draft) =>
+        Call("create_project_from", new DraftReq(draft), OpenBoardJsonContext.Default.DraftReq, OpenBoardJsonContext.Default.Project);
+    public string SuggestProjectKey(string name) =>
+        Call("suggest_project_key", new NameReq(name), OpenBoardJsonContext.Default.NameReq, OpenBoardJsonContext.Default.String);
+    public Project RenameProject(string id, string name) =>
+        Call("rename_project", new IdNameReq(id, name), OpenBoardJsonContext.Default.IdNameReq, OpenBoardJsonContext.Default.Project);
+    public Project UpdateProject(Project project) =>
+        Call("update_project", new ProjectReq(project), OpenBoardJsonContext.Default.ProjectReq, OpenBoardJsonContext.Default.Project);
     public Project SaveProjectLabels(Project project, IEnumerable<TaskLabel> edits, IEnumerable<string> deleted) =>
-        Call<Project>("save_project_labels", new { project, edits, deleted });
-    public List<Project> MoveProject(string id, int index) => Call<List<Project>>("move_project", new { id, index = Index(index) });
-    public Project SetProjectArchived(string id, bool archived) => Call<Project>("set_project_archived", new { id, archived });
-    public void DeleteProject(string id) => Run("delete_project", new { id });
+        Call("save_project_labels", new SaveProjectLabelsReq(project, edits.ToList(), deleted.ToList()), OpenBoardJsonContext.Default.SaveProjectLabelsReq, OpenBoardJsonContext.Default.Project);
+    public List<Project> MoveProject(string id, int index) =>
+        Call("move_project", new MoveIndexReq(id, Index(index)), OpenBoardJsonContext.Default.MoveIndexReq, OpenBoardJsonContext.Default.ListProject);
+    public Project SetProjectArchived(string id, bool archived) =>
+        Call("set_project_archived", new SetArchivedReq(id, archived), OpenBoardJsonContext.Default.SetArchivedReq, OpenBoardJsonContext.Default.Project);
+    public void DeleteProject(string id) =>
+        Run("delete_project", new IdReq(id), OpenBoardJsonContext.Default.IdReq);
 
 
-    public List<TaskLabel> Labels(string projectId) => Call<List<TaskLabel>>("labels", new { project_id = projectId });
-    public TaskLabel CreateLabel(string projectId, string name, string color) => Call<TaskLabel>("create_label", new { project_id = projectId, name, color });
-    public TaskLabel UpdateLabel(TaskLabel label) => Call<TaskLabel>("update_label", new { label });
-    public void DeleteLabel(string id) => Run("delete_label", new { id });
-    public TaskItem SetTaskLabels(string taskId, IEnumerable<string> labelIds) => Call<TaskItem>("set_task_labels", new { task_id = taskId, label_ids = labelIds.ToList() });
+    public List<TaskLabel> Labels(string projectId) =>
+        Call("labels", new ProjectIdReq(projectId), OpenBoardJsonContext.Default.ProjectIdReq, OpenBoardJsonContext.Default.ListTaskLabel);
+    public TaskLabel CreateLabel(string projectId, string name, string color) =>
+        Call("create_label", new CreateLabelReq(projectId, name, color), OpenBoardJsonContext.Default.CreateLabelReq, OpenBoardJsonContext.Default.TaskLabel);
+    public TaskLabel UpdateLabel(TaskLabel label) =>
+        Call("update_label", new LabelReq(label), OpenBoardJsonContext.Default.LabelReq, OpenBoardJsonContext.Default.TaskLabel);
+    public void DeleteLabel(string id) =>
+        Run("delete_label", new IdReq(id), OpenBoardJsonContext.Default.IdReq);
+    public TaskItem SetTaskLabels(string taskId, IEnumerable<string> labelIds) =>
+        Call("set_task_labels", new SetTaskLabelsReq(taskId, labelIds.ToList()), OpenBoardJsonContext.Default.SetTaskLabelsReq, OpenBoardJsonContext.Default.TaskItem);
 
 
-    public List<Lane> Lanes(string projectId) => Call<List<Lane>>("lanes", new { project_id = projectId });
-    public Lane CreateLane(string projectId, string name, TaskStatus status) => Call<Lane>("create_lane", new { project_id = projectId, name, status });
-    public Lane RenameLane(string id, string name) => Call<Lane>("rename_lane", new { id, name });
-    public Lane SetLaneStatus(string id, TaskStatus status) => Call<Lane>("set_lane_status", new { id, status });
-    public List<Lane> MoveLane(string id, int index) => Call<List<Lane>>("move_lane", new { id, index = Index(index) });
-    public void DeleteLane(string id, string moveTasksTo) => Run("delete_lane", new { id, move_tasks_to = moveTasksTo });
+    public List<Lane> Lanes(string projectId) =>
+        Call("lanes", new ProjectIdReq(projectId), OpenBoardJsonContext.Default.ProjectIdReq, OpenBoardJsonContext.Default.ListLane);
+    public Lane CreateLane(string projectId, string name, TaskStatus status) =>
+        Call("create_lane", new CreateLaneReq(projectId, name, status), OpenBoardJsonContext.Default.CreateLaneReq, OpenBoardJsonContext.Default.Lane);
+    public Lane RenameLane(string id, string name) =>
+        Call("rename_lane", new IdNameReq(id, name), OpenBoardJsonContext.Default.IdNameReq, OpenBoardJsonContext.Default.Lane);
+    public Lane SetLaneStatus(string id, TaskStatus status) =>
+        Call("set_lane_status", new SetLaneStatusReq(id, status), OpenBoardJsonContext.Default.SetLaneStatusReq, OpenBoardJsonContext.Default.Lane);
+    public List<Lane> MoveLane(string id, int index) =>
+        Call("move_lane", new MoveIndexReq(id, Index(index)), OpenBoardJsonContext.Default.MoveIndexReq, OpenBoardJsonContext.Default.ListLane);
+    public void DeleteLane(string id, string moveTasksTo) =>
+        Run("delete_lane", new DeleteLaneReq(id, moveTasksTo), OpenBoardJsonContext.Default.DeleteLaneReq);
 
 
-    public List<TaskItem> Tasks(string projectId) => Call<List<TaskItem>>("tasks", new { project_id = projectId });
-    public TaskItem CreateTask(string laneId, string title, bool atTop) => Call<TaskItem>("create_task", new { lane_id = laneId, title, at_top = atTop });
-    public TaskItem UpdateTask(TaskItem task) => Call<TaskItem>("update_task_preserving_commit", new { task });
-    public string Repository(string projectId) => Call<string>("project_repository", new { project_id = projectId });
-    public void SetRepository(string projectId, string? path) => Run("set_project_repository", new { project_id = projectId, path });
-    public TaskItem SetCommit(TaskItem task, string? id) => Call<TaskItem>("set_task_commit", new { task, commit_id = id });
-    public CommitDetails CommitDetails(string projectId, string id) => Call<CommitDetails>("commit_details", new { project_id = projectId, id });
+    public List<TaskItem> Tasks(string projectId) =>
+        Call("tasks", new ProjectIdReq(projectId), OpenBoardJsonContext.Default.ProjectIdReq, OpenBoardJsonContext.Default.ListTaskItem);
+    public TaskItem CreateTask(string laneId, string title, bool atTop) =>
+        Call("create_task", new CreateTaskReq(laneId, title, atTop), OpenBoardJsonContext.Default.CreateTaskReq, OpenBoardJsonContext.Default.TaskItem);
+    public TaskItem UpdateTask(TaskItem task) =>
+        Call("update_task_preserving_commit", new TaskReq(task), OpenBoardJsonContext.Default.TaskReq, OpenBoardJsonContext.Default.TaskItem);
+    public string Repository(string projectId) =>
+        Call("project_repository", new ProjectIdReq(projectId), OpenBoardJsonContext.Default.ProjectIdReq, OpenBoardJsonContext.Default.String);
+    public void SetRepository(string projectId, string? path) =>
+        Run("set_project_repository", new SetRepositoryReq(projectId, path), OpenBoardJsonContext.Default.SetRepositoryReq);
+    public TaskItem SetCommit(TaskItem task, string? id) =>
+        Call("set_task_commit", new SetTaskCommitReq(task, id), OpenBoardJsonContext.Default.SetTaskCommitReq, OpenBoardJsonContext.Default.TaskItem);
+    public CommitDetails CommitDetails(string projectId, string id) =>
+        Call("commit_details", new CommitDetailsReq(projectId, id), OpenBoardJsonContext.Default.CommitDetailsReq, OpenBoardJsonContext.Default.CommitDetails);
     public TaskItem UpdateTaskFrom(TaskItem baseTask, TaskItem edited) =>
-        Call<TaskItem>("update_task_from", new { @base = baseTask, task = edited });
-    public TaskItem MoveTask(string id, string laneId, int index) => Call<TaskItem>("move_task", new { id, lane_id = laneId, index = Index(index) });
-    public TaskItem SetTaskStatus(string id, TaskStatus status) => Call<TaskItem>("set_task_status", new { id, status });
-    public void DeleteTask(string id) => Run("delete_task", new { id });
-    public TaskItem ArchiveTask(string id) => Call<TaskItem>("archive_task", new { id });
-    public TaskItem RestoreTask(string id) => Call<TaskItem>("restore_task", new { id });
+        Call("update_task_from", new UpdateTaskFromReq(baseTask, edited), OpenBoardJsonContext.Default.UpdateTaskFromReq, OpenBoardJsonContext.Default.TaskItem);
+    public TaskItem MoveTask(string id, string laneId, int index) =>
+        Call("move_task", new MoveTaskReq(id, laneId, Index(index)), OpenBoardJsonContext.Default.MoveTaskReq, OpenBoardJsonContext.Default.TaskItem);
+    public TaskItem SetTaskStatus(string id, TaskStatus status) =>
+        Call("set_task_status", new SetTaskStatusReq(id, status), OpenBoardJsonContext.Default.SetTaskStatusReq, OpenBoardJsonContext.Default.TaskItem);
+    public void DeleteTask(string id) =>
+        Run("delete_task", new IdReq(id), OpenBoardJsonContext.Default.IdReq);
+    public TaskItem ArchiveTask(string id) =>
+        Call("archive_task", new IdReq(id), OpenBoardJsonContext.Default.IdReq, OpenBoardJsonContext.Default.TaskItem);
+    public TaskItem RestoreTask(string id) =>
+        Call("restore_task", new IdReq(id), OpenBoardJsonContext.Default.IdReq, OpenBoardJsonContext.Default.TaskItem);
     public TaskItem ClaimTask(string id, string agent, bool force = false, string? claim = null) =>
-        Call<TaskItem>("claim_task", new { id, agent, claim, force });
+        Call("claim_task", new ClaimTaskReq(id, agent, claim, force), OpenBoardJsonContext.Default.ClaimTaskReq, OpenBoardJsonContext.Default.TaskItem);
     public TaskItem ReleaseTask(string id, string? agent = null, string? claim = null) =>
-        Call<TaskItem>("release_task", new { id, agent, claim });
+        Call("release_task", new ReleaseTaskReq(id, agent, claim), OpenBoardJsonContext.Default.ReleaseTaskReq, OpenBoardJsonContext.Default.TaskItem);
     public TaskItem SetAgentSession(string id, AgentSession session, string? agent = null, string? claim = null) =>
-        Call<TaskItem>("set_agent_session", new { id, session = session == AgentSession.None ? "" : session.ToString().ToLowerInvariant(), agent, claim });
-    public List<TaskItem> ArchivedTasks(string projectId) => Call<List<TaskItem>>("archived_tasks", new { project_id = projectId });
-    public List<TaskChange> TaskHistory(string taskId) => Call<List<TaskChange>>("task_history", new { task_id = taskId });
-    public void RestoreChange(string change) => Run("restore_change", new { change });
+        Call("set_agent_session",
+            new SetAgentSessionReq(id, session == AgentSession.None ? "" : session.ToString().ToLowerInvariant(), agent, claim),
+            OpenBoardJsonContext.Default.SetAgentSessionReq, OpenBoardJsonContext.Default.TaskItem);
+    public List<TaskItem> ArchivedTasks(string projectId) =>
+        Call("archived_tasks", new ProjectIdReq(projectId), OpenBoardJsonContext.Default.ProjectIdReq, OpenBoardJsonContext.Default.ListTaskItem);
+    public List<TaskChange> TaskHistory(string taskId) =>
+        Call("task_history", new TaskIdReq(taskId), OpenBoardJsonContext.Default.TaskIdReq, OpenBoardJsonContext.Default.ListTaskChange);
+    public void RestoreChange(string change) =>
+        Run("restore_change", new RestoreChangeReq(change), OpenBoardJsonContext.Default.RestoreChangeReq);
 
     public List<OutsideLink> OutsideLinks(string taskId) =>
-        Call<List<OutsideLink>>("outside_links", new { task_id = taskId, connector = (string?)null });
-    public List<ItemLink> ItemLinks(string? taskId = null) => Call<List<ItemLink>>("item_links", new { task_id = taskId });
+        Call<List<OutsideLink>>("outside_links", new System.Text.Json.Nodes.JsonObject { ["task_id"] = taskId, ["connector"] = null });
+
+    public List<ItemLink> ItemLinks(string? taskId = null) =>
+        Call("item_links", new OptTaskIdReq(taskId), OpenBoardJsonContext.Default.OptTaskIdReq, OpenBoardJsonContext.Default.ListItemLink);
     public ItemLink CreateItemLink(string sourceItem, LinkKind kind, string? targetItem, string? targetRef) =>
-        Call<ItemLink>("create_item_link", new { source_item = sourceItem, kind, target_item = targetItem, target_ref = targetRef });
-    public void DeleteItemLink(string id) => Run("delete_item_link", new { id });
-    public List<string> BlockedTaskIds(string? projectId = null) => Call<List<string>>("blocked_task_ids", new { project_id = projectId });
+        Call("create_item_link", new CreateItemLinkReq(sourceItem, kind, targetItem, targetRef), OpenBoardJsonContext.Default.CreateItemLinkReq, OpenBoardJsonContext.Default.ItemLink);
+    public void DeleteItemLink(string id) =>
+        Run("delete_item_link", new IdReq(id), OpenBoardJsonContext.Default.IdReq);
+    public List<string> BlockedTaskIds(string? projectId = null) =>
+        Call("blocked_task_ids", new OptProjectIdReq(projectId), OpenBoardJsonContext.Default.OptProjectIdReq, OpenBoardJsonContext.Default.ListString);
 
-    public List<Attachment> Attachments(string taskId) => Call<List<Attachment>>("attachments", new { task_id = taskId });
+    public List<Attachment> Attachments(string taskId) =>
+        Call("attachments", new TaskIdReq(taskId), OpenBoardJsonContext.Default.TaskIdReq, OpenBoardJsonContext.Default.ListAttachment);
     public Attachment AddAttachment(string taskId, string sourcePath, string? filename = null) =>
-        Call<Attachment>("add_attachment", new { task_id = taskId, source_path = sourcePath, filename });
-    public void RemoveAttachment(string id) => Run("remove_attachment", new { id });
-    public string AttachmentPath(string id) => NoteImages.NormalizeDisplayPath(Call<string>("attachment_path", new { id }));
+        Call("add_attachment", new AddAttachmentReq(taskId, sourcePath, filename), OpenBoardJsonContext.Default.AddAttachmentReq, OpenBoardJsonContext.Default.Attachment);
+    public void RemoveAttachment(string id) =>
+        Run("remove_attachment", new IdReq(id), OpenBoardJsonContext.Default.IdReq);
+    public string AttachmentPath(string id) =>
+        NoteImages.NormalizeDisplayPath(Call("attachment_path", new IdReq(id), OpenBoardJsonContext.Default.IdReq, OpenBoardJsonContext.Default.String));
 
 
-    public SearchResults Search(string query, int limit) => Call<SearchResults>("search", new { query, limit = Index(limit) });
-    public List<TaskItem> SearchTasks(string query, int limit) => Call<List<TaskItem>>("search_tasks", new { query, limit = Index(limit) });
+    public SearchResults Search(string query, int limit) =>
+        Call("search", new SearchReq(query, Index(limit)), OpenBoardJsonContext.Default.SearchReq, OpenBoardJsonContext.Default.SearchResults);
+    public List<TaskItem> SearchTasks(string query, int limit) =>
+        Call("search_tasks", new SearchReq(query, Index(limit)), OpenBoardJsonContext.Default.SearchReq, OpenBoardJsonContext.Default.ListTaskItem);
 
 
-    public List<Cycle> Cycles(string projectId) => Call<List<Cycle>>("cycles", new { project_id = projectId });
+    public List<Cycle> Cycles(string projectId) =>
+        Call("cycles", new ProjectIdReq(projectId), OpenBoardJsonContext.Default.ProjectIdReq, OpenBoardJsonContext.Default.ListCycle);
     public Cycle CreateCycle(string projectId, string name, string startDate, string endDate) =>
-        Call<Cycle>("create_cycle", new { project_id = projectId, name, start_date = startDate, end_date = endDate });
-    public Cycle UpdateCycle(Cycle cycle) => Call<Cycle>("update_cycle", new { cycle });
-    public void DeleteCycle(string id) => Run("delete_cycle", new { id });
+        Call("create_cycle", new CreateCycleReq(projectId, name, startDate, endDate), OpenBoardJsonContext.Default.CreateCycleReq, OpenBoardJsonContext.Default.Cycle);
+    public Cycle UpdateCycle(Cycle cycle) =>
+        Call("update_cycle", new CycleReq(cycle), OpenBoardJsonContext.Default.CycleReq, OpenBoardJsonContext.Default.Cycle);
+    public void DeleteCycle(string id) =>
+        Run("delete_cycle", new IdReq(id), OpenBoardJsonContext.Default.IdReq);
 
 
-    public List<Module> Modules(string projectId) => Call<List<Module>>("modules", new { project_id = projectId });
-    public Module CreateModule(string projectId, string name, string description) => Call<Module>("create_module", new { project_id = projectId, name, description });
-    public Module UpdateModule(Module module) => Call<Module>("update_module", new { module });
-    public void DeleteModule(string id) => Run("delete_module", new { id });
+    public List<Module> Modules(string projectId) =>
+        Call("modules", new ProjectIdReq(projectId), OpenBoardJsonContext.Default.ProjectIdReq, OpenBoardJsonContext.Default.ListModule);
+    public Module CreateModule(string projectId, string name, string description) =>
+        Call("create_module", new CreateModuleReq(projectId, name, description), OpenBoardJsonContext.Default.CreateModuleReq, OpenBoardJsonContext.Default.Module);
+    public Module UpdateModule(Module module) =>
+        Call("update_module", new ModuleReq(module), OpenBoardJsonContext.Default.ModuleReq, OpenBoardJsonContext.Default.Module);
+    public void DeleteModule(string id) =>
+        Run("delete_module", new IdReq(id), OpenBoardJsonContext.Default.IdReq);
 
 
-    public List<Pin> Pins(string projectId) => Call<List<Pin>>("pins", new { project_id = projectId });
-    public Pin PinItem(PinKind kind, string itemId) => Call<Pin>("pin_item", new { kind, item_id = itemId });
-    public void UnpinItem(PinKind kind, string itemId) => Run("unpin_item", new { kind, item_id = itemId });
-    public List<Pin> MovePin(string id, int index) => Call<List<Pin>>("move_pin", new { id, index = Index(index) });
+    public List<Pin> Pins(string projectId) =>
+        Call("pins", new ProjectIdReq(projectId), OpenBoardJsonContext.Default.ProjectIdReq, OpenBoardJsonContext.Default.ListPin);
+    public Pin PinItem(PinKind kind, string itemId) =>
+        Call("pin_item", new PinItemReq(kind, itemId), OpenBoardJsonContext.Default.PinItemReq, OpenBoardJsonContext.Default.Pin);
+    public void UnpinItem(PinKind kind, string itemId) =>
+        Run("unpin_item", new PinItemReq(kind, itemId), OpenBoardJsonContext.Default.PinItemReq);
+    public List<Pin> MovePin(string id, int index) =>
+        Call("move_pin", new MoveIndexReq(id, Index(index)), OpenBoardJsonContext.Default.MoveIndexReq, OpenBoardJsonContext.Default.ListPin);
 
 
-    public long DataVersion() => Call<long>("data_version", null);
-    public string ExportJson() => Call<string>("export_json", null);
-    public string ExportProjectJson(string projectId) => Call<string>("export_project_json", new { project_id = projectId });
-    public ImportSummary ImportJson(string json, ImportMode mode) => Call<ImportSummary>("import_json", new { json, mode });
-    public AttachmentCopies BackUpAttachments(bool copying) => Call<AttachmentCopies>("back_up_attachments", new { copying });
+    public long DataVersion() =>
+        CallNoArgs("data_version", OpenBoardJsonContext.Default.Int64);
+    public string ExportJson() =>
+        CallNoArgs("export_json", OpenBoardJsonContext.Default.String);
+    public string ExportProjectJson(string projectId) =>
+        Call("export_project_json", new ProjectIdReq(projectId), OpenBoardJsonContext.Default.ProjectIdReq, OpenBoardJsonContext.Default.String);
+    public ImportSummary ImportJson(string json, ImportMode mode) =>
+        Call("import_json", new ImportJsonReq(json, mode), OpenBoardJsonContext.Default.ImportJsonReq, OpenBoardJsonContext.Default.ImportSummary);
+    public AttachmentCopies BackUpAttachments(bool copying) =>
+        Call("back_up_attachments", new CopyingReq(copying), OpenBoardJsonContext.Default.CopyingReq, OpenBoardJsonContext.Default.AttachmentCopies);
     public AttachmentCopies RestoreAttachments(string importedFile) =>
-        Call<AttachmentCopies>("restore_attachments", new { imported_file = importedFile });
+        Call("restore_attachments", new ImportedFileReq(importedFile), OpenBoardJsonContext.Default.ImportedFileReq, OpenBoardJsonContext.Default.AttachmentCopies);
 
 
     private static uint Index(int value) => (uint)Math.Max(0, value);
 
-    private void Run(string method, object? arguments)
+    private void Run<TReq>(string method, TReq arguments, JsonTypeInfo<TReq> reqInfo)
     {
-        var json = arguments is null ? null : JsonSerializer.Serialize(arguments, Json.Options);
-        Native.Call(handle, method, json, utf8 => ParseAnswer<object>(method, utf8, expectValue: false));
+        var json = JsonSerializer.Serialize(arguments, reqInfo);
+        Native.Call(handle, method, json, utf8 => ParseAnswer<object>(method, utf8, resInfo: null, expectValue: false));
     }
 
-    private T Call<T>(string method, object? arguments)
+    // Dynamic JSON requests still use the generated metadata for their response.
+    private T Call<T>(string method, System.Text.Json.Nodes.JsonObject? arguments) =>
+        Native.Call(handle, method, arguments?.ToJsonString(), utf8 => ParseAnswer(method, utf8, Json.TypeInfo<T>(), expectValue: true))!;
+
+    private TRes Call<TReq, TRes>(string method, TReq arguments, JsonTypeInfo<TReq> reqInfo, JsonTypeInfo<TRes> resInfo)
     {
-        var json = arguments is null ? null : JsonSerializer.Serialize(arguments, Json.Options);
-        return Native.Call(handle, method, json, utf8 => ParseAnswer<T>(method, utf8, expectValue: true))!;
+        var json = JsonSerializer.Serialize(arguments, reqInfo);
+        return Native.Call(handle, method, json, utf8 => ParseAnswer(method, utf8, resInfo, expectValue: true))!;
     }
 
-    private static T? ParseAnswer<T>(string method, ReadOnlySpan<byte> utf8, bool expectValue)
+    private TRes CallNoArgs<TRes>(string method, JsonTypeInfo<TRes> resInfo) =>
+        Native.Call(handle, method, null, utf8 => ParseAnswer(method, utf8, resInfo, expectValue: true))!;
+
+    private static T? ParseAnswer<T>(string method, ReadOnlySpan<byte> utf8, JsonTypeInfo<T>? resInfo, bool expectValue)
     {
         var reader = new Utf8JsonReader(utf8);
         if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject)
@@ -195,9 +265,9 @@ public sealed class ProjectStore : IDisposable
             {
                 if (!reader.Read()) break;
                 hasOk = true;
-                if (expectValue && reader.TokenType != JsonTokenType.Null)
+                if (resInfo is not null && reader.TokenType != JsonTokenType.Null)
                 {
-                    value = JsonSerializer.Deserialize<T>(ref reader, Json.Options);
+                    value = JsonSerializer.Deserialize(ref reader, resInfo);
                 }
                 else
                 {

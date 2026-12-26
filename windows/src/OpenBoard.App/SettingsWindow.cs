@@ -14,7 +14,7 @@ using Windows.ApplicationModel.DataTransfer;
 
 namespace OpenBoard.App;
 
-public sealed class SettingsWindow : Window
+public sealed partial class SettingsWindow : Window
 {
     private readonly MainWindow shell;
     private readonly Grid root = new();

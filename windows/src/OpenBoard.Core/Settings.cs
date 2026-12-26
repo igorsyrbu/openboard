@@ -307,21 +307,89 @@ public sealed class AppSettings
         Changed?.Invoke(key);
     }
 
+    private static readonly JsonWriterOptions IndentedWriter = new() { Indented = true };
+    private bool dirEnsured;
+
     private void Save()
     {
         if (path is null) return;
         string text;
-        lock (gate) text = values.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+        lock (gate) text = SerializeObject(values);
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            var temporary = path + ".tmp";
-            File.WriteAllText(temporary, text);
-            File.Move(temporary, path, overwrite: true);
+            WriteAtomic(text);
+        }
+        catch (DirectoryNotFoundException)
+        {
+            dirEnsured = false;
+            try
+            {
+                WriteAtomic(text);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+            }
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
         }
+    }
+
+    private static string SerializeObject(JsonObject obj)
+    {
+        using var buffer = new MemoryStream(512);
+        using (var writer = new Utf8JsonWriter(buffer, IndentedWriter))
+        {
+            WriteNode(writer, obj);
+        }
+        return System.Text.Encoding.UTF8.GetString(buffer.GetBuffer(), 0, (int)buffer.Length);
+    }
+
+    private static void WriteNode(Utf8JsonWriter writer, JsonNode? node)
+    {
+        switch (node)
+        {
+            case null:
+                writer.WriteNullValue();
+                break;
+            case JsonObject obj:
+                writer.WriteStartObject();
+                foreach (var (k, v) in obj)
+                {
+                    writer.WritePropertyName(k);
+                    WriteNode(writer, v);
+                }
+                writer.WriteEndObject();
+                break;
+            case JsonArray arr:
+                writer.WriteStartArray();
+                foreach (var item in arr) WriteNode(writer, item);
+                writer.WriteEndArray();
+                break;
+            case JsonValue val:
+                if (val.TryGetValue<string>(out var s)) writer.WriteStringValue(s);
+                else if (val.TryGetValue<bool>(out var b)) writer.WriteBooleanValue(b);
+                else if (val.TryGetValue<int>(out var i)) writer.WriteNumberValue(i);
+                else if (val.TryGetValue<long>(out var l)) writer.WriteNumberValue(l);
+                else if (val.TryGetValue<double>(out var d)) writer.WriteNumberValue(d);
+                else if (val.TryGetValue<decimal>(out var dec)) writer.WriteNumberValue(dec);
+                else if (val.TryGetValue<JsonElement>(out var el)) el.WriteTo(writer);
+                else writer.WriteNullValue();
+                break;
+        }
+    }
+
+    private void WriteAtomic(string text)
+    {
+        if (!dirEnsured)
+        {
+            var dir = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            dirEnsured = true;
+        }
+        var temporary = path + ".tmp";
+        File.WriteAllText(temporary, text);
+        File.Move(temporary, path!, overwrite: true);
     }
 }
 

@@ -8,6 +8,7 @@ using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using OpenBoard.Core;
 using Windows.UI;
+using Colors = Microsoft.UI.Colors;
 
 namespace OpenBoard.App;
 

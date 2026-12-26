@@ -19,7 +19,7 @@ using Windows.UI.Core;
 
 namespace OpenBoard.App;
 
-public sealed class MainWindow : Window
+public sealed partial class MainWindow : Window
 {
     public AppModel Model { get; }
     public AppSettings Settings => Model.Settings;
@@ -1099,7 +1099,7 @@ public sealed class MainWindow : Window
     }
 }
 
-public sealed class ResizeGrip : Grid
+public sealed partial class ResizeGrip : Grid
 {
     public event Action<double>? Resized;
     public event Action? Finished;
