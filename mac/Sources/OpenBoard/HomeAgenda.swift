@@ -6,11 +6,11 @@ struct HomeAgenda {
     /// Past its due date.
     private(set) var late: [TaskItem] = []
     private(set) var today: [TaskItem] = []
-    /// Due in the six days after today.
-    private(set) var week: [TaskItem] = []
-    /// In progress, with no due date this week.
+    /// Coming up: due in the six days after today.
+    private(set) var comingUp: [TaskItem] = []
+    /// In progress, with no due date before then.
     private(set) var started: [TaskItem] = []
-    /// What to pick up after that: To Do items with no due date this week, a project at a time.
+    /// What to pick up after that: To Do items with no due date before then, a project at a time.
     private(set) var next: [TaskItem] = []
     /// Finished today, the latest first.
     private(set) var finishedToday: [TaskItem] = []
@@ -29,8 +29,8 @@ struct HomeAgenda {
             .sorted { ($0.element.dueDate ?? "", $0.offset) < ($1.element.dueDate ?? "", $1.offset) }.map(\.element)
         late = dated.filter { ($0.dueDate ?? "") < day }
         today = dated.filter { $0.dueDate == day }
-        week = dated.filter { ($0.dueDate ?? "") > day && ($0.dueDate ?? "") <= horizon }
-        let placed = Set((late + today + week).map(\.id))
+        comingUp = dated.filter { ($0.dueDate ?? "") > day && ($0.dueDate ?? "") <= horizon }
+        let placed = Set((late + today + comingUp).map(\.id))
         let rest = ranked.filter { !placed.contains($0.id) }
         started = rest.filter { $0.status == .doing }
         var waiting = Dictionary(grouping: rest.filter { $0.status == .todo }, by: \.projectId)
@@ -59,7 +59,7 @@ struct HomeAgenda {
     }
 
     /// All of it, in the order to do it.
-    var queue: [TaskItem] { late + today + started + week + next }
+    var queue: [TaskItem] { late + today + started + comingUp + next }
 
     /// "One thing is late and two are due today. Claude is working on “Write the About page”."
     var summary: String {

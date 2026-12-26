@@ -60,7 +60,7 @@ struct HomeWeekPage: View {
 
     private var range: String {
         let last = Calendar.current.date(byAdding: .day, value: 6, to: .now) ?? .now
-        let due = agenda.today.count + agenda.week.count
+        let due = agenda.today.count + agenda.comingUp.count
         let days = (Date.now..<last).formatted(.interval.day().month(.wide))
         return due == 0 ? days : "\(days), \(due) due"
     }
@@ -118,7 +118,7 @@ struct HomeWeekPage: View {
     private func day(_ offset: Int) -> some View {
         let key = Day.string(daysFromToday: offset)
         let date = Day.date(from: key) ?? .now
-        let tasks = agenda.week.filter { $0.dueDate == key }
+        let tasks = agenda.comingUp.filter { $0.dueDate == key }
         return VStack(alignment: .leading, spacing: 18) {
             HStack(alignment: .bottom) {
                 VStack(alignment: .leading, spacing: 3) {

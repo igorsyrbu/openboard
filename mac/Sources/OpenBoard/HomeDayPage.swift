@@ -55,7 +55,7 @@ struct HomeDayPage: View {
     private var byTime: some View {
         group("Late", agenda.late, color: .red, circle: .red) { HomeAgenda.dueNote($0) }
         group("Today", agenda.today, color: .primary, circle: accent) { _ in nil }
-        group("This week", agenda.week) { HomeAgenda.dueNote($0) }
+        group("Coming up", agenda.comingUp) { HomeAgenda.dueNote($0) }
         group("In progress", agenda.started, circle: .orange) { _ in nil }
         group("Up next", agenda.next, limit: 4) { HomeAgenda.dueNote($0) }
     }

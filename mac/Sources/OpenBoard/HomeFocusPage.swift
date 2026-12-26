@@ -60,7 +60,7 @@ struct HomeFocusPage: View {
         if agenda.late.contains(where: { $0.id == task.id }), let since = HomeAgenda.dueNote(task) { return "Late \(since)." }
         if agenda.today.contains(where: { $0.id == task.id }) { return "Due today." }
         if task.status == .doing { return "You have started this." }
-        if let due = HomeAgenda.dueNote(task), agenda.week.contains(where: { $0.id == task.id }) { return "Due \(due == "tomorrow" ? due : "on \(due)")." }
+        if let due = HomeAgenda.dueNote(task), agenda.comingUp.contains(where: { $0.id == task.id }) { return "Due \(due == "tomorrow" ? due : "on \(due)")." }
         return "Next on your list."
     }
 
