@@ -810,7 +810,7 @@ public sealed class MainWindow : Window
         }
         if (key is SettingKey.AppIcon or SettingKey.AppIconLook)
         {
-            AppIcon.Apply(this, Settings);
+            AppIcon.Apply(this, Settings, refreshShortcuts: true);
             titleBarIcon.Source = AppIcon.Source(Settings);
             return;
         }
