@@ -67,6 +67,14 @@ impl Filter {
             && (self.labels.is_empty() || self.labels.iter().any(|id| task.label_ids.contains(id)))
             && self.module.as_ref().is_none_or(|id| task.module_id.as_ref() == Some(id))
     }
+
+    /// Module and label IDs to auto-assign to a new work item, intersected with the project's
+    /// existing modules and labels so stale filter IDs are ignored.
+    pub fn assign_context(&self, modules: &[Module], labels: &[TaskLabel]) -> (Option<String>, Vec<String>) {
+        let module_id = self.module.as_ref().filter(|id| modules.iter().any(|m| &m.id == *id)).cloned();
+        let label_ids = labels.iter().filter(|l| self.labels.contains(&l.id)).map(|l| l.id.clone()).collect();
+        (module_id, label_ids)
+    }
 }
 
 #[derive(Default)]
@@ -149,6 +157,29 @@ pub type A = Rc<App>;
 
 fn settings_path() -> PathBuf {
     glib::user_config_dir().join("OpenBoard/settings")
+}
+
+/// Applies `state`'s active module and label filters to `current` when it belongs to `state.pid`.
+fn apply_filter_to_task(store: &ProjectStore, state: &State, mut current: TaskItem) -> (TaskItem, Vec<CoreError>) {
+    if state.pid != current.project_id {
+        return (current, Vec::new());
+    }
+    let (module_id, label_ids) = state.filter.assign_context(&state.modules, &state.labels);
+    let mut errors = Vec::new();
+    if let Some(module_id) = module_id {
+        let edited = TaskItem { module_id: Some(module_id), ..current.clone() };
+        match store.update_task(edited) {
+            Ok(updated) => current = updated,
+            Err(error) => errors.push(error),
+        }
+    }
+    if !label_ids.is_empty() {
+        match store.set_task_labels(current.id.clone(), label_ids) {
+            Ok(labeled) => current = labeled,
+            Err(error) => errors.push(error),
+        }
+    }
+    (current, errors)
 }
 
 impl App {
@@ -330,6 +361,22 @@ impl App {
     pub fn select(self: &Rc<Self>, id: Option<String>) {
         self.st.borrow_mut().selected = id;
         self.refresh();
+    }
+
+    /// Applies the active project's module and label filters to a freshly created task.
+    pub fn apply_filter_to_new_task(self: &Rc<Self>, created: TaskItem) -> TaskItem {
+        let before = created.clone();
+        let (updated, errors) = {
+            let s = self.st.borrow();
+            apply_filter_to_task(&self.store, &s, created)
+        };
+        if updated != before {
+            self.refresh();
+        }
+        for error in errors {
+            self.error(&error.to_string());
+        }
+        updated
     }
 
     /// Shows a work item of any project on its board.
@@ -789,5 +836,73 @@ mod tests {
             assert_eq!(state.keyboard_move_target(1), state.lanes.get(i + 1).map(target));
             assert_eq!(state.keyboard_move_target(-1), state.lanes[..i].last().map(target));
         }
+    }
+
+    #[test]
+    fn filter_assign_context_seeds_valid_module_and_labels() {
+        let store = ProjectStore::open(":memory:".into()).unwrap();
+        let project = store.create_project("Filtered".into()).unwrap();
+        let bug = store.create_label(project.id.clone(), "Bug".into(), "red".into()).unwrap();
+        let design = store.create_label(project.id.clone(), "Design".into(), "pink".into()).unwrap();
+        let launch = store.create_module(project.id.clone(), "Launch".into(), String::new()).unwrap();
+        let modules = vec![launch.clone()];
+        let labels = vec![bug.clone(), design.clone()];
+
+        // Empty filter -> nothing assigned
+        let empty = Filter::default();
+        assert_eq!(empty.assign_context(&modules, &labels), (None, vec![]));
+
+        // Single label filter
+        let single = Filter::label(&bug.id);
+        assert_eq!(single.assign_context(&modules, &labels), (None, vec![bug.id.clone()]));
+
+        // Multiple labels + module filter, ignoring stale IDs
+        let combined = Filter {
+            labels: [bug.id.clone(), design.id.clone(), "stale-label".into()].into_iter().collect(),
+            module: Some(launch.id.clone()),
+            ..Default::default()
+        };
+        assert_eq!(
+            combined.assign_context(&modules, &labels),
+            (Some(launch.id.clone()), vec![bug.id.clone(), design.id.clone()])
+        );
+
+        let stale_module = Filter { module: Some("stale-module".into()), ..Default::default() };
+        assert_eq!(stale_module.assign_context(&modules, &labels), (None, vec![]));
+
+        // End-to-end: apply_filter_to_task updates matching-project items and ignores other projects.
+        let other = store.create_project("Other".into()).unwrap();
+        let todo = store.lanes(project.id.clone()).unwrap().into_iter().find(|l| l.status == TaskStatus::Todo).unwrap();
+        let other_todo =
+            store.lanes(other.id.clone()).unwrap().into_iter().find(|l| l.status == TaskStatus::Todo).unwrap();
+
+        let state = State {
+            pid: project.id.clone(),
+            filter: combined.clone(),
+            modules: modules.clone(),
+            labels: labels.clone(),
+            ..Default::default()
+        };
+
+        let task = store.create_task(todo.id, "Filtered task".into(), false).unwrap();
+        let (updated, errors) = apply_filter_to_task(&store, &state, task);
+        assert!(errors.is_empty());
+        assert_eq!(updated.module_id.as_deref(), Some(launch.id.as_str()));
+        let expected_labels: HashSet<&str> = [bug.id.as_str(), design.id.as_str()].into_iter().collect();
+        assert_eq!(updated.label_ids.iter().map(String::as_str).collect::<HashSet<_>>(), expected_labels);
+        assert!(combined.matches(&updated));
+        let stored = store.tasks(project.id).unwrap().into_iter().find(|t| t.id == updated.id).unwrap();
+        assert_eq!(stored.module_id.as_deref(), Some(launch.id.as_str()));
+        assert_eq!(stored.label_ids.iter().map(String::as_str).collect::<HashSet<_>>(), expected_labels);
+
+        // Task in a different project is left untouched even with active filters.
+        let other_task = store.create_task(other_todo.id, "Other task".into(), false).unwrap();
+        let (other_updated, other_errors) = apply_filter_to_task(&store, &state, other_task);
+        assert!(other_errors.is_empty());
+        assert_eq!(other_updated.module_id, None);
+        assert!(other_updated.label_ids.is_empty());
+        let other_stored = store.tasks(other.id).unwrap().into_iter().find(|t| t.id == other_updated.id).unwrap();
+        assert_eq!(other_stored.module_id, None);
+        assert!(other_stored.label_ids.is_empty());
     }
 }

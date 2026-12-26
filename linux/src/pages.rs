@@ -376,8 +376,10 @@ fn column(app: &A, s: &State, key: &str, lane: &Lane) -> gtk::Box {
     let (a, lane_id, top) = (app.clone(), lane.id.clone(), at_top.clone());
     entry.connect_activate(move |entry| {
         let title = entry.text().to_string();
-        if !title.trim().is_empty() {
-            a.act(a.store.create_task(lane_id.clone(), title, top.get()));
+        if !title.trim().is_empty()
+            && let Some(created) = a.act(a.store.create_task(lane_id.clone(), title, top.get()))
+        {
+            a.apply_filter_to_new_task(created);
         }
     });
     let focus = gtk::EventControllerFocus::new();
