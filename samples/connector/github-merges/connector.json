@@ -1,0 +1,15 @@
+{
+  "contract": 1,
+  "id": "github-merges",
+  "name": "GitHub PR merges",
+  "version": "0.1.0",
+  "run": { "macos": "merges.py", "linux": "merges.py", "windows": "run.cmd" },
+  "mode": "schedule",
+  "every": "15m",
+  "permissions": ["read", "write-tasks"],
+  "check": true,
+  "project_settings": [
+    { "key": "repository", "type": "text", "label": "Public GitHub repository", "required": true,
+      "help": "Enter owner/repo. A task moves to Done when all its GitHub pull request evidence links have merged here." }
+  ]
+}
