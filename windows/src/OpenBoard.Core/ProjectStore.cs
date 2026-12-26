@@ -25,6 +25,9 @@ public sealed class ProjectStore : IDisposable
 
     public static string DefaultPath() => Native.DefaultStorePath();
 
+    public string CheckProjectKey(string key) =>
+        Call<string>("check_project_key", new System.Text.Json.Nodes.JsonObject { ["key"] = key });
+
     public static string AgentGuide() => Native.Guide();
 
     public void Dispose() => handle.Dispose();

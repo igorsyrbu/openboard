@@ -22,14 +22,14 @@ in any app; every ❌ below is an absent feature, not a broken one.
 
 ## Summary
 
-Counts generated mechanically from the tables below (128 feature rows; a cell's first
+Counts generated mechanically from the tables below (129 feature rows; a cell's first
 symbol decides it, so "❌ GUI · ✅ CLI" counts as ❌).
 
 | Platform | ✅ Full | ◐ Partial | ❌ Missing in GUI | Rows |
 |---|---|---|---|---|
-| macOS | 104 | 11 | 13 | 128 |
-| Windows | 96 | 21 | 11 | 128 |
-| Linux | 41 | 52 | 35 | 128 |
+| macOS | 104 | 11 | 14 | 129 |
+| Windows | 97 | 21 | 11 | 129 |
+| Linux | 41 | 52 | 36 | 129 |
 
 Headline gaps:
 
@@ -52,6 +52,7 @@ Headline gaps:
 
 | Feature | macOS | Windows | Linux |
 |---|---|---|---|
+| First-run onboarding | ❌ | ✅ Welcome screen, data import and first-project guidance | ❌ |
 | Single main window, custom chrome | ✅ hidden titlebar, traffic lights over sidebar | ✅ tall titlebar with menu bar and search button | ◐ hidden titlebar; only the sidebar top drags the window (own colored window-control dots, hidden with the sidebar) |
 | Sidebar resize by dragging its edge | ✅ 210–320pt, persisted | ✅ 210–320pt, persisted on release | ❌ fixed 240px minimum, no handle |
 | Hide/show sidebar | ✅ ⌘S, animated | ✅ title bar button or Ctrl+S, animated | ✅ Ctrl+S, not animated; below 1100px it also hides while a task is open |

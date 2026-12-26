@@ -115,12 +115,29 @@ public sealed class AppModel : INotifyPropertyChanged
     private HashSet<string> blockedTaskIds = new();
     private string? lastSpaceId;
     private long seenDataVersion;
+    private bool isShowingWelcome;
+    private bool creatingProjectFromWelcome;
+    private string? firstBoardId;
+    private bool firstTaskAdded;
+    public bool IsFirstBoard => firstBoardId is not null && firstBoardId == Destination.ProjectId;
+    public bool ShowFirstTaskAction => IsFirstBoard && !firstTaskAdded && Tasks.Count == 0 && !HasActiveFilters;
+    private readonly long defaultProjectGrain;
 
-    public AppModel(ProjectStore store, string storePath, AppSettings settings)
+    public bool IsShowingWelcome
+    {
+        get => isShowingWelcome;
+        private set => Set(ref isShowingWelcome, value);
+    }
+
+    public bool IsCreatingProjectFromWelcome => creatingProjectFromWelcome;
+
+    public AppModel(ProjectStore store, string storePath, AppSettings settings,
+        Onboarding.LaunchProfile? launchProfile = null, bool supportsDefaultGrain = true)
     {
         Store = store;
         StorePath = storePath;
         Settings = settings;
+        defaultProjectGrain = Onboarding.DefaultThemeGrain(supportsDefaultGrain);
         Projects = Attempt(() => store.Projects(false)) ?? new List<Project>();
         IndexProjects();
         var last = settings.String(SettingKey.LastProjectId);
@@ -134,6 +151,12 @@ public sealed class AppModel : INotifyPropertyChanged
         BindBoardProject();
         ReloadTasks();
         seenDataVersion = Attempt(() => store.DataVersion());
+        if (launchProfile is { } profile && !profile.StoreExistedBeforeOpen && !profile.SettingsExistedBeforeLoad &&
+            !profile.IsSeededTest && Projects.Count == 0)
+        {
+            var allProjects = Attempt(() => store.Projects(true)) ?? new List<Project>();
+            isShowingWelcome = Onboarding.ShouldShowWelcome(profile, settings, allProjects);
+        }
     }
 
     private void IndexProjects() =>
@@ -478,6 +501,12 @@ public sealed class AppModel : INotifyPropertyChanged
         IndexProjects();
         cachedLabelsByProject.Clear();
         cachedModulesByProject.Clear();
+        if (Projects.Count > 0 && IsShowingWelcome)
+        {
+            creatingProjectFromWelcome = false;
+            CompleteOnboarding();
+            IsShowingWelcome = false;
+        }
         Changed(nameof(Projects));
         ReloadPins();
         if (destination.ProjectId is { } id && !projectsById.ContainsKey(id))
@@ -520,6 +549,7 @@ public sealed class AppModel : INotifyPropertyChanged
         modulesById = Modules.ToDictionary(module => module.Id, StringComparer.Ordinal);
         LabelFilter = LabelFilter.Where(labelId => labelsById.ContainsKey(labelId)).ToHashSet();
         if (ModuleFilter is { } module && !modulesById.ContainsKey(module)) ModuleFilter = null;
+        if (IsFirstBoard && Tasks.Count > 0) firstTaskAdded = true;
         tasksByLane = Tasks.GroupBy(task => task.LaneId).ToDictionary(group => group.Key, group => group.ToList());
         blockedTaskIds = (Attempt(() => Store.BlockedTaskIds(destination.ProjectId)) ?? new List<string>()).ToHashSet();
         if (selectedTaskId is { } selected && Tasks.All(task => task.Id != selected)) SelectedTaskId = null;
@@ -911,8 +941,34 @@ public sealed class AppModel : INotifyPropertyChanged
     }
 
 
+    private void CompleteOnboarding()
+    {
+        if (Settings.Double(SettingKey.OnboardingVersion) < Onboarding.CurrentVersion)
+            Settings.Set(SettingKey.OnboardingVersion, Onboarding.CurrentVersion);
+    }
+
+    public void StartProjectFromWelcome()
+    {
+        creatingProjectFromWelcome = true;
+        IsShowingWelcome = false;
+        BeginNewProject();
+    }
+
+    public void SkipWelcome()
+    {
+        creatingProjectFromWelcome = false;
+        CompleteOnboarding();
+        IsShowingWelcome = false;
+        Destination = Destination.Home;
+    }
+
     public void BeginNewProject()
     {
+        if (IsShowingWelcome)
+        {
+            creatingProjectFromWelcome = true;
+            IsShowingWelcome = false;
+        }
         IsSidebarVisible = true;
         if (ProjectDraft is not null)
         {
@@ -930,7 +986,7 @@ public sealed class AppModel : INotifyPropertyChanged
         ProjectDraft = new Project
         {
             Id = DraftId, Icon = "folder", Color = Palette.Tokens[Projects.Count % Palette.Tokens.Length],
-            ThemeMode = ThemeMode.Auto, ThemeIntensity = 50,
+            ThemeMode = ThemeMode.Auto, ThemeIntensity = 50, ThemeGrain = defaultProjectGrain,
         };
         DraftKeyEdited = false;
     }
@@ -960,9 +1016,23 @@ public sealed class AppModel : INotifyPropertyChanged
         get
         {
             if (ProjectDraft is not { } draft) return "";
-            if (DraftKeyEdited) return draft.Key.ToUpperInvariant();
+            if (DraftKeyEdited) return draft.Key.Trim().ToUpperInvariant();
             try { return Store.SuggestProjectKey(draft.Name); }
             catch (CoreException) { return ""; }
+        }
+    }
+
+    public string? DraftKeyError
+    {
+        get
+        {
+            if (!DraftKeyEdited || ProjectDraft is not { } draft) return null;
+            try
+            {
+                Store.CheckProjectKey(draft.Key);
+                return null;
+            }
+            catch (CoreException error) { return error.UserMessage; }
         }
     }
 
@@ -976,13 +1046,21 @@ public sealed class AppModel : INotifyPropertyChanged
             ThemeIntensity = draft.ThemeIntensity, ThemeGrain = draft.ThemeGrain,
         };
         if (Attempt(() => Store.CreateProjectFrom(draftProject)) is not { } project) return false;
+        var fromWelcome = creatingProjectFromWelcome || IsShowingWelcome;
+        creatingProjectFromWelcome = false;
+        if (fromWelcome)
+        {
+            firstBoardId = project.Id;
+            CompleteOnboarding();
+            IsShowingWelcome = false;
+        }
         ThemeEditorProjectId = null;
         Pager.FinishPending(this);
         Pager.Hold(null);
         ProjectDraft = null;
         Reload();
         Destination = Destination.Project(project.Id);
-        ProjectTab = ProjectTab.Overview;
+        ProjectTab = fromWelcome ? ProjectTab.WorkItems : ProjectTab.Overview;
         return true;
     }
 
@@ -990,6 +1068,15 @@ public sealed class AppModel : INotifyPropertyChanged
     {
         if (ProjectDraft is null) return;
         ThemeEditorProjectId = null;
+        if (creatingProjectFromWelcome)
+        {
+            creatingProjectFromWelcome = false;
+            Pager.FinishPending(this);
+            Pager.Hold(null);
+            ProjectDraft = null;
+            IsShowingWelcome = true;
+            return;
+        }
         if (SpaceId is { } back) Pager.Show(back, this);
         else ProjectDraft = null;
     }
@@ -1521,8 +1608,17 @@ public sealed class AppModel : INotifyPropertyChanged
 
     public ImportSummary? ImportJson(string json, ImportMode mode)
     {
+        var wasWelcome = IsShowingWelcome || creatingProjectFromWelcome;
         var summary = Attempt(() => Store.ImportJson(json, mode));
         Reload();
+        if (summary is not null && wasWelcome && Projects.Count > 0)
+        {
+            creatingProjectFromWelcome = false;
+            CompleteOnboarding();
+            IsShowingWelcome = false;
+            Destination = Destination.Project(Projects[0].Id);
+            ProjectTab = ProjectTab.WorkItems;
+        }
         return summary;
     }
 

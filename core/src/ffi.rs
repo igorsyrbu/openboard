@@ -174,6 +174,8 @@ fn dispatch(store: &ProjectStore, method: &str, args: &Value) -> Result<Result<V
         "projects" => to_json(store.projects(a.get("include_archived")?)),
         "create_project" => to_json(store.create_project(a.get("name")?)),
         "create_project_from" => to_json(store.create_project_from(a.get::<NewProject>("draft")?)),
+        // A key being typed, before there is a project to save it on.
+        "check_project_key" => to_json(crate::model::normalized_key(&a.get::<String>("key")?)),
         "suggest_project_key" => to_json(store.suggest_project_key(a.get("name")?)),
         "rename_project" => to_json(store.rename_project(a.get("id")?, a.get("name")?)),
         "update_project" => to_json(store.update_project(a.get::<Project>("project")?)),
@@ -541,6 +543,16 @@ mod tests {
         assert_eq!(project["key"], "AM");
         assert_eq!(project["theme_colors"], json!(["#F2A65A"]));
         assert_eq!(project["theme_mode"], "dark");
+    }
+
+    #[test]
+    fn checks_a_project_key_before_there_is_a_project() {
+        let store = store();
+        assert_eq!(ok(call(&store, "check_project_key", &json!({ "key": " web2 " }))), "WEB2");
+        for key in ["", "1AB", "A!", "TOOLONG"] {
+            let answer = call(&store, "check_project_key", &json!({ "key": key }));
+            assert_eq!(answer["error"]["kind"], "invalid_input", "{key}");
+        }
     }
 
     #[test]
