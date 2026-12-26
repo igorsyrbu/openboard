@@ -58,6 +58,8 @@ const TASK_COLUMNS: &str = "t.id, t.project_id, t.lane_id, t.title, t.notes, t.s
      t.kind, t.cycle_id, t.module_id, t.archived_at, t.agent, t.agent_session, t.agent_claim, t.commit_id, t.commit_date";
 
 pub(crate) fn prepare(conn: &Connection) -> Result<(), CoreError> {
+    // Ensure migrations never emit change_feed rows even if a connection address is reused.
+    feed::clear_session(conn);
     // The app and the `openboard` command can write at once; wait for the other instead of failing.
     // A 512 KB page cache instead of SQLite's 2 MB: a store is small, and the system's file cache
     // holds the rest.
@@ -838,20 +840,27 @@ pub(crate) fn device_id(conn: &Connection) -> Result<String, CoreError> {
     Ok(conn.prepare_cached("SELECT id FROM device")?.query_row([], |row| row.get(0))?)
 }
 
-/// The clock for a local edit made now, saved as the store's latest. Call it inside the edit's
-/// write transaction, so two connections never hand out the same clock.
-pub(crate) fn next_clock(conn: &Connection) -> Result<String, CoreError> {
+/// This store's device id and a freshly ticked clock for a local edit made now, fetched and
+/// advanced in one lookup. Call inside the edit's write transaction so two connections never hand
+/// out the same clock.
+pub(crate) fn next_device_and_clock(conn: &Connection) -> Result<(String, String), CoreError> {
     let (device, last): (String, String) =
         conn.prepare_cached("SELECT id, clock FROM device")?.query_row([], |row| Ok((row.get(0)?, row.get(1)?)))?;
     let clock = Clock::tick(Clock::parse(&last).as_ref(), now_millis(), &device).to_string();
     conn.prepare_cached("UPDATE device SET clock = ?1")?.execute([&clock])?;
-    Ok(clock)
+    Ok((device, clock))
+}
+
+/// The clock for a local edit made now, saved as the store's latest. Call it inside the edit's
+/// write transaction, so two connections never hand out the same clock.
+pub(crate) fn next_clock(conn: &Connection) -> Result<String, CoreError> {
+    Ok(next_device_and_clock(conn)?.1)
 }
 
 /// Saves a history entry. A local edit is `stamped` with this device and a new clock; history read
 /// from an export file keeps neither, since it was made before it got here.
 pub(crate) fn record_change(conn: &Connection, change: &TaskChange, stamped: bool) -> Result<(), CoreError> {
-    let (device, clock) = if stamped { (device_id(conn)?, next_clock(conn)?) } else { Default::default() };
+    let (device, clock) = if stamped { next_device_and_clock(conn)? } else { Default::default() };
     conn.prepare_cached(
         "INSERT INTO task_change (task_id, at, field, old_value, new_value, actor, device, clock, outcome)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
@@ -908,9 +917,24 @@ pub(crate) fn record_change_raw(
     old_raw: &serde_json::Value,
     new_raw: &serde_json::Value,
 ) -> Result<(), CoreError> {
-    record_change(conn, change, true)?;
-    conn.prepare_cached("UPDATE task_change SET old_raw = ?1, new_raw = ?2 WHERE seq = last_insert_rowid()")?
-        .execute(params![old_raw.to_string(), new_raw.to_string()])?;
+    let (device, clock) = next_device_and_clock(conn)?;
+    conn.prepare_cached(
+        "INSERT INTO task_change (task_id, at, field, old_value, new_value, actor, device, clock, outcome, old_raw, new_raw)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+    )?
+    .execute(params![
+        change.task_id,
+        change.at,
+        change.field,
+        change.old_value,
+        change.new_value,
+        change.actor,
+        device,
+        clock,
+        change.outcome,
+        old_raw.to_string(),
+        new_raw.to_string()
+    ])?;
     Ok(())
 }
 
@@ -1333,12 +1357,11 @@ pub(crate) fn key_is_taken(conn: &Connection, key: &str, project_id: &str) -> Re
         .is_some())
 }
 
-/// Hands out the project's next task number and advances the counter.
+/// Hands out the project's next task number and advances the counter in one statement.
 pub(crate) fn take_task_number(conn: &Connection, project_id: &str) -> Result<i64, CoreError> {
-    let number: i64 =
-        conn.query_row("SELECT next_number FROM project WHERE id = ?1", [project_id], |row| row.get(0))?;
-    conn.execute("UPDATE project SET next_number = ?2 WHERE id = ?1", params![project_id, number + 1])?;
-    Ok(number)
+    Ok(conn
+        .prepare_cached("UPDATE project SET next_number = next_number + 1 WHERE id = ?1 RETURNING next_number - 1")?
+        .query_row([project_id], |row| row.get(0))?)
 }
 
 /// Keeps the counter above every number in use, for example after an import.
@@ -1706,9 +1729,31 @@ pub(crate) fn upsert_task(conn: &Connection, task: &TaskItem) -> Result<(), Core
     in_write(conn, || {
         let before = crate::db::task(conn, &task.id).ok();
         write_task(conn, task)?;
-        let after = crate::db::task(conn, &task.id)?;
         let target = Target { entity: "task", id: &task.id, project_id: &task.project_id };
-        feed::record_row(conn, &target, before.as_ref(), &after, &["sort_order", "label_ids"])
+        match before {
+            None => feed::record_task_create(conn, &target, task),
+            Some(before) => feed::record_task_diff(conn, &target, &before, task),
+        }
+    })
+}
+
+/// Inserts a newly created task and records its feed entry without redundant before/after SELECTs
+/// or `serde_json::Value` DOM allocation.
+pub(crate) fn insert_task(conn: &Connection, task: &TaskItem) -> Result<(), CoreError> {
+    in_write(conn, || {
+        write_task(conn, task)?;
+        let target = Target { entity: "task", id: &task.id, project_id: &task.project_id };
+        feed::record_task_create(conn, &target, task)
+    })
+}
+
+/// Updates an existing task whose `before` state is already loaded, diffing fields directly without
+/// redundant SQLite SELECTs or cloning unchanged multi-KB fields into JSON.
+pub(crate) fn update_task_known(conn: &Connection, before: &TaskItem, after: &TaskItem) -> Result<(), CoreError> {
+    in_write(conn, || {
+        write_task(conn, after)?;
+        let target = Target { entity: "task", id: &after.id, project_id: &after.project_id };
+        feed::record_task_diff(conn, &target, before, after)
     })
 }
 

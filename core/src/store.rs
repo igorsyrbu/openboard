@@ -27,6 +27,13 @@ pub struct ProjectStore {
     attachments_dir: Option<PathBuf>,
 }
 
+impl Drop for ProjectStore {
+    fn drop(&mut self) {
+        let connection = self.connection.lock().unwrap_or_else(|e| e.into_inner());
+        crate::feed::clear_session(&connection);
+    }
+}
+
 #[uniffi::export]
 impl ProjectStore {
     #[uniffi::constructor]
@@ -419,7 +426,7 @@ impl ProjectStore {
         } else {
             order.push(task.id.clone());
         }
-        db::upsert_task(&transaction, &task)?;
+        db::insert_task(&transaction, &task)?;
         db::set_task_order(&transaction, &order)?;
         record(&transaction, &task.id, "created", "", &lane.name, &self.current_actor())?;
         let created = db::task(&transaction, &task.id)?;
@@ -1658,7 +1665,7 @@ fn write_task_edit(
         module_id: task.module_id,
         ..saved.clone()
     };
-    db::upsert_task(connection, &edited)?;
+    db::update_task_known(connection, saved, &edited)?;
     record_edits(connection, saved, &edited, actor)?;
     Ok(edited)
 }
