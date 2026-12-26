@@ -150,6 +150,10 @@ final class AppModel {
     var moduleFilter: String?
 
     var isSidebarVisible = true
+    /// The hidden sidebar is slid in over the page while the pointer is on it (`ContentView`).
+    @ObservationIgnored var isSidebarPeeking = false
+    /// How far each project's sidebar page is scrolled (`SpacePage`).
+    @ObservationIgnored var sidebarScrollOffsets: [String: CGFloat] = [:]
     var isFullScreen = false
     /// In full screen, the center line of the traffic lights while the menu bar shows them.
     var fullScreenLightsY: CGFloat?

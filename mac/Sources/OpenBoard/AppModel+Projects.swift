@@ -124,8 +124,10 @@ extension AppModel {
     }
 
     /// Opens the theme editor beside the sidebar, sliding to the project first if it isn't showing.
+    /// The theme editor opens beside the sidebar. A peeking one stays as it is while the editor is open: shown
+    /// beside the page instead, it would swap for the other copy, and the editor's anchor with it.
     func editTheme(of project: Project) {
-        bringForward(project)
+        bringForward(project, showsSidebar: !isSidebarPeeking)
         themeEditorProjectID = project.id
     }
 
@@ -165,8 +167,8 @@ extension AppModel {
     }
 
     /// Slides the sidebar to `project` if it isn't showing, for actions that open beside its page.
-    func bringForward(_ project: Project) {
-        isSidebarVisible = true
+    func bringForward(_ project: Project, showsSidebar: Bool = true) {
+        if showsSidebar { isSidebarVisible = true }
         if projectDraft != nil || spaceID != project.id || destination != .project(project.id) {
             pager.show(project.id, model: self)
         }

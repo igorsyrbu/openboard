@@ -18,6 +18,8 @@ struct ContentView: View {
     /// once it's there.
     @ViewState private var isDocking = false
     @ViewState private var windowWidth: CGFloat = 0
+    /// The theme's size behind the whole window, title bar included: the peeking sidebar draws it the same.
+    @ViewState private var backgroundSize: CGSize = .zero
 
     private var inset: CGFloat {
         guard showsFrame, !(model.isFullScreen && inFullScreen == .hide) else { return 0 }
@@ -58,7 +60,7 @@ struct ContentView: View {
             }
             .animation(.snappy(duration: 0.25), value: model.showsInspector)
             if isPeeking {
-                PeekingSidebar(model: model, width: width, cornerRadius: cornerRadius, isDocking: isDocking) {
+                PeekingSidebar(model: model, width: width, windowSize: backgroundSize, cornerRadius: cornerRadius, isDocking: isDocking) {
                     if !isDocking { isPeeking = false }
                 }
                 .transition(.move(edge: .leading).combined(with: .opacity))
@@ -91,7 +93,10 @@ struct ContentView: View {
         // screen macOS shows them with the menu bar instead, so they stay there for it.
         .background(WindowControls(isHidden: !model.isSidebarVisible && !isPeeking && !model.isFullScreen))
         .background(MainWindowSetup { model.fullScreenLightsY = $0 })
-        .background { WindowBackground(model: model) }
+        .background {
+            WindowBackground(model: model)
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { backgroundSize = $0 }
+        }
         .ignoresSafeArea()
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { windowWidth = $0 }
         .overlay {
@@ -167,32 +172,59 @@ private struct FullScreenLights: View {
 }
 
 /// The hidden sidebar, slid in over the page while the pointer is on it, with the traffic lights and
-/// its own sidebar button. Leaving it slides it out.
+/// its own sidebar button. Leaving it slides it out, except while one of its popovers is open (the
+/// project list, the theme editor): they are windows of their own, so the pointer on them is outside.
 private struct PeekingSidebar: View {
     let model: AppModel
     let width: CGFloat
+    let windowSize: CGSize
     let cornerRadius: Double
     let isDocking: Bool
     let dismiss: () -> Void
     private static let inset = 4.0
     @ViewState private var leaveTask: Task<Void, Never>?
 
+    private var holdsPopover: Bool {
+        model.isShowingProjectList || model.themeEditorProjectID != nil
+    }
+
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: isDocking ? 0 : max(10, cornerRadius), style: .continuous)
         let inset = isDocking ? 0 : Self.inset
         SidebarView(model: model, windowInset: inset)
             .frame(width: width)
-            .background { WindowBackground(model: model).clipShape(shape) }
+            // The theme as it lies across the window, under the sidebar beside the page too, so a theme of two or
+            // three colors keeps them when the sidebar docks.
+            .background {
+                Color.clear
+                    .overlay(alignment: .topLeading) {
+                        WindowBackground(model: model)
+                            .frame(width: windowSize.width, height: windowSize.height)
+                            .offset(x: -inset, y: -inset)
+                    }
+                    .clipShape(shape)
+                    // Drawn as large as the window, but only the sidebar takes clicks and the pointer.
+                    .contentShape(shape)
+            }
             .clipShape(shape)
             .overlay(shape.strokeBorder(.separator.opacity(isDocking ? 0 : 0.7), lineWidth: 0.5))
             .shadow(color: .black.opacity(isDocking ? 0 : 0.25), radius: 18, y: 6)
             .padding(inset)
+            .onAppear { model.isSidebarPeeking = true }
+            .onDisappear {
+                model.isSidebarPeeking = false
+                leaveTask?.cancel()
+            }
             .onHover { inside in
                 leaveTask?.cancel()
                 guard !inside else { return }
-                // A short grace period, so crossing the gap to a popover or menu doesn't close it.
                 leaveTask = Task {
-                    try? await Task.sleep(for: .milliseconds(350))
+                    // Not while one of its popovers is open, also one opened during the grace period: it goes
+                    // once that closes. The grace period lets the pointer cross the gap to a popover or menu.
+                    repeat {
+                        while holdsPopover && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
+                        try? await Task.sleep(for: .milliseconds(350))
+                    } while holdsPopover && !Task.isCancelled
                     if !Task.isCancelled { dismiss() }
                 }
             }

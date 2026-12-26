@@ -169,6 +169,16 @@ private struct SpacePage: View {
     let project: Project
     let isCurrent: Bool
     @AppStorage(SettingKey.sidebarShowsPlanning) private var showsPlanning = true
+    /// How far the page is scrolled. The peeking sidebar and the one beside the page are two copies, so the
+    /// model keeps it, and the copy that takes over starts where the other was.
+    @ViewState private var position: ScrollPosition
+
+    init(model: AppModel, project: Project, isCurrent: Bool) {
+        self.model = model
+        self.project = project
+        self.isCurrent = isCurrent
+        _position = ViewState(initialValue: ScrollPosition(y: model.sidebarScrollOffsets[project.id] ?? 0))
+    }
 
     private var isOpen: Bool {
         model.destination == .project(project.id)
@@ -234,6 +244,10 @@ private struct SpacePage: View {
             .padding(.bottom, 12)
         }
         .scrollIndicators(.never)
+        .scrollPosition($position)
+        .onScrollGeometryChange(for: CGFloat.self, of: { $0.contentOffset.y }) { _, offset in
+            model.sidebarScrollOffsets[project.id] = offset
+        }
         .contextMenu {
             ProjectMenu(model: model, project: project)
             Divider()
