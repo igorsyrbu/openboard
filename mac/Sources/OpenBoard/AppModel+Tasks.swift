@@ -30,7 +30,10 @@ extension AppModel {
         guard let target else { return }
         var draft = TaskDraft(projectID: projectID, laneID: target.id)
         if projectID == selectedProject?.id {
-            draft.moduleID = moduleFilter
+            if let moduleFilter, modules(forProject: projectID).contains(where: { $0.id == moduleFilter }) {
+                draft.moduleID = moduleFilter
+            }
+            draft.labelIDs = labelFilter.intersection(labels(forProject: projectID).map(\.id))
         }
         taskDraft = draft
     }
@@ -111,9 +114,15 @@ extension AppModel {
     func addTask(titled title: String, in lane: Lane) -> Bool {
         guard var task = attempt({ try store.createTask(laneId: lane.id, title: title, atTop: newTasksGoOnTop) })
         else { return false }
-        if moduleFilter != nil {
-            task.moduleId = moduleFilter
-            attempt { try store.updateTask(task: task) }
+        if lane.projectId == selectedProject?.id {
+            if let moduleFilter, modules.contains(where: { $0.id == moduleFilter }) {
+                task.moduleId = moduleFilter
+                attempt { try store.updateTask(task: task) }
+            }
+            let filteredLabels = labelFilter.intersection(labels.map(\.id))
+            if !filteredLabels.isEmpty {
+                attempt { try store.setTaskLabels(taskId: task.id, labelIds: Array(filteredLabels)) }
+            }
         }
         reloadTasks()
         return true
