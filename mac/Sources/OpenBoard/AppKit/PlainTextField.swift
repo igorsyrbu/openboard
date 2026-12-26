@@ -13,6 +13,8 @@ struct PlainTextField: NSViewRepresentable {
     var wraps = false
     /// Takes the keyboard as soon as it is in the window.
     var focusesOnAppear = false
+    /// Takes the keyboard with all its text selected, then calls `onSelectAll`.
+    var selectsAll = false
     /// Optional compact presentation while unfocused; editing always uses the full bound text.
     var displayText: String?
     var isEditable = true
@@ -21,7 +23,9 @@ struct PlainTextField: NSViewRepresentable {
     var onSubmit: () -> Void = {}
     var onMove: ((Int) -> Void)?
     var onCancel: (() -> Void)?
+    var onBeginEditing: () -> Void = {}
     var onEndEditing: () -> Void = {}
+    var onSelectAll: () -> Void = {}
 
     func makeNSView(context: Context) -> Field {
         let field = Field()
@@ -51,6 +55,8 @@ struct PlainTextField: NSViewRepresentable {
         field.isSelectable = isEditable
         field.alignment = alignment
         field.onActivate = onActivate
+        field.onSelectAll = onSelectAll
+        if selectsAll { field.selectAllSoon() }
         if startsEditing {
             DispatchQueue.main.async { [weak field] in
                 guard let field else { return }
@@ -82,6 +88,9 @@ struct PlainTextField: NSViewRepresentable {
 
     final class Field: NSTextField {
         var focusesOnAppear = false
+        var onSelectAll: () -> Void = {}
+        /// A select-all asked for and not done yet: a field that is still joining the window does it once there.
+        private var wantsSelectAll = false
         var onActivate: () -> Void = {}
         override var acceptsFirstResponder: Bool { isEditable }
         override func mouseDown(with event: NSEvent) {
@@ -97,8 +106,22 @@ struct PlainTextField: NSViewRepresentable {
             return accepted
         }
 
+        func selectAllSoon() {
+            guard !wantsSelectAll else { return }
+            wantsSelectAll = true
+            if window != nil { DispatchQueue.main.async { [weak self] in self?.selectAllIfWanted() } }
+        }
+
+        private func selectAllIfWanted() {
+            guard wantsSelectAll, window != nil else { return }
+            wantsSelectAll = false
+            selectText(nil)
+            onSelectAll()
+        }
+
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
+            if wantsSelectAll, window != nil { DispatchQueue.main.async { [weak self] in self?.selectAllIfWanted() } }
             guard focusesOnAppear, window != nil else { return }
             DispatchQueue.main.async { [weak self] in
                 guard let self, let window = self.window else { return }
@@ -117,6 +140,10 @@ struct PlainTextField: NSViewRepresentable {
             (field as? Field)?.fullText = field.stringValue
             parent.text = field.stringValue
             if parent.wraps { field.invalidateIntrinsicContentSize() }
+        }
+
+        func controlTextDidBeginEditing(_ notification: Notification) {
+            parent.onBeginEditing()
         }
 
         func controlTextDidEndEditing(_ notification: Notification) {

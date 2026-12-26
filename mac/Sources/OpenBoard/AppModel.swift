@@ -130,10 +130,16 @@ final class AppModel {
         }
     }
     var selectedTaskID: String? {
-        didSet { if renamingTaskID != nil && renamingTaskID != selectedTaskID { renamingTaskID = nil } }
+        didSet {
+            if renamingTaskID != nil && renamingTaskID != selectedTaskID { renamingTaskID = nil }
+            if panelTitleTaskID != nil && panelTitleTaskID != selectedTaskID { panelTitleTaskID = nil }
+        }
     }
     /// The task whose title is being edited in place on its card or row.
     var renamingTaskID: String?
+    /// The task whose title the side panel should select for typing, on pages whose rows have no field
+    /// of their own (Home and Overview).
+    var panelTitleTaskID: String?
     var addingTaskInLaneID: String?
     var dragging: DraggedTask?
     /// The task that was just dropped; its card skips the move animation for a moment.

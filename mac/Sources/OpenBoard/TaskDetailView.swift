@@ -69,6 +69,8 @@ struct TaskPanel: View {
         .frame(maxHeight: .infinity, alignment: .top)
         .environment(\.colorScheme, model.spaceScheme(tint: tint) ?? systemScheme)
         .onExitCommand { model.selectedTaskID = nil }
+        // Rename from Home or Overview edits the title here.
+        .onChange(of: model.panelTitleTaskID, initial: true) { if model.panelTitleTaskID != nil { tab = .details } }
         #if TEST_TOOLS
         .onReceive(NotificationCenter.default.publisher(for: Notification.Name("OpenBoardTestSelectHistoryTab"))) { _ in
             tab = .history
@@ -81,6 +83,8 @@ struct TaskDetailView: View {
     let model: AppModel
     let task: TaskItem
     @ViewState private var draft: TaskItem
+    /// The title when typing in it began: what Escape puts back.
+    @ViewState private var titleBeforeTyping: String?
     /// Title, notes, and commit ID save when you pause, press Return, click ✓, or leave the field, not per key.
     @ViewState private var pendingTextSave: Task<Void, Never>?
     /// How long typing must pause before text fields save on their own.
@@ -107,6 +111,8 @@ struct TaskDetailView: View {
         ScrollViewReader { proxy in
             details
                 .onChange(of: task.id) { proxy.scrollTo(Self.top, anchor: .top) }
+                // Rename selects the title: it shows, even with the panel scrolled down to the notes.
+                .onChange(of: model.panelTitleTaskID) { if model.panelTitleTaskID != nil { proxy.scrollTo(Self.top, anchor: .top) } }
         }
     }
 
@@ -127,9 +133,22 @@ struct TaskDetailView: View {
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             PlainTextField(
                                 placeholder: "Title", text: $draft.title, font: Self.titleFont, wraps: true,
-                                onSubmit: saveText, onEndEditing: saveText
+                                selectsAll: model.panelTitleTaskID == task.id,
+                                onSubmit: saveTitle,
+                                // Like Escape in a rename on the board, Escape puts back the title from before the
+                                // typing, even saved after a pause. With nothing to put back it closes the panel.
+                                onCancel: isTitleUnchanged ? nil : {
+                                    draft.title = titleBeforeTyping ?? task.title
+                                    saveText()
+                                },
+                                onBeginEditing: { titleBeforeTyping = task.title },
+                                onEndEditing: {
+                                    titleBeforeTyping = nil
+                                    saveText()
+                                },
+                                onSelectAll: { model.panelTitleTaskID = nil }
                             )
-                            if isTitleUnsaved { SaveTextButton(action: saveText) }
+                            if isTitleUnsaved { SaveTextButton(action: saveTitle) }
                         }
                     }
                     .padding(12)
@@ -253,6 +272,8 @@ struct TaskDetailView: View {
             // Another work item selected: save this one's typing, then show the new one.
             if old.id != new.id {
                 saveText(from: old)
+                // What Escape puts back belongs to the item it was typed in.
+                titleBeforeTyping = nil
                 // Stop editing the title, so typing doesn't carry on into the next item's.
                 if let window = NSApp.keyWindow, (window.firstResponder as? NSTextView)?.isFieldEditor == true {
                     window.makeFirstResponder(nil)
@@ -286,6 +307,12 @@ struct TaskDetailView: View {
         }
     }
 
+    /// Nothing for Escape to put back in the title; spaces at the ends don't count, as the store trims them.
+    private var isTitleUnchanged: Bool {
+        draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            == (titleBeforeTyping ?? task.title).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     /// The store trims titles, so a trailing space being typed isn't an unsaved change.
     private var isTitleUnsaved: Bool {
         draft.title.trimmingCharacters(in: .whitespacesAndNewlines) != task.title
@@ -302,6 +329,12 @@ struct TaskDetailView: View {
 
     private func saveText() {
         saveText(from: task)
+    }
+
+    /// Return or ✓ in the title: saved, so Escape no longer puts back the title from before.
+    private func saveTitle() {
+        saveText()
+        if titleBeforeTyping != nil { titleBeforeTyping = draft.title }
     }
 
     /// `base` is the task the draft was made from: `task`, except just after another one was selected.

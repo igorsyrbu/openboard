@@ -196,10 +196,7 @@ struct TaskMenu: View {
     var body: some View {
         let lanes = model.lanes(forProject: task.projectId)
         let labels = model.labels(forProject: task.projectId)
-        Button("Rename") {
-            model.selectedTaskID = task.id
-            model.renamingTaskID = task.id
-        }
+        Button("Rename") { model.beginRename(task) }
         PinMenuItem(model: model, kind: .task, itemID: task.id, projectID: task.projectId)
         Divider()
         Picker("Status", selection: Binding(

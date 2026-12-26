@@ -130,7 +130,7 @@ struct PaletteCommand: Identifiable {
             let id = model.identifier(of: task)
             commands += [
                 PaletteCommand(id: "task-rename", title: "Rename \(id)", symbol: "pencil", shortcut: "⇧⌘R",
-                               keywords: "title task") { $0.renamingTaskID = task.id },
+                               keywords: "title task") { $0.beginRename(task) },
                 PaletteCommand(id: "task-add-link", title: "Add Link to \(id)…", symbol: "link", shortcut: "⌘L",
                                keywords: "blocks relates evidence dependency") { $0.taskAddingLink = task },
                 PaletteCommand(id: "task-attach-file", title: "Attach File to \(id)…", symbol: "paperclip", shortcut: "⇧⌘A",

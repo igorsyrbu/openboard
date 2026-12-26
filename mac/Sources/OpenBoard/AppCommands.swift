@@ -224,7 +224,7 @@ struct AppCommands: Commands {
             Button("Open…") { if let model, let selectedTask { model.openInSheet(selectedTask) } }
                 .keyboardShortcut("o")
                 .disabled(selectedTask == nil)
-            Button("Rename") { if let model, let selectedTask { model.renamingTaskID = selectedTask.id } }
+            Button("Rename") { if let model, let selectedTask { model.beginRename(selectedTask) } }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
                 .disabled(selectedTask == nil)
             Button("Add Link…") { if let model, let selectedTask { model.taskAddingLink = selectedTask } }

@@ -161,6 +161,29 @@ extension AppModel {
         save(edited, from: task)
     }
 
+    /// Starts editing a work item's title: in place where its card or row shows, and otherwise in the side
+    /// panel: on Home and Overview, whose rows have no field for it, and for a card the board hides.
+    func beginRename(_ task: TaskItem) {
+        selectedTaskID = task.id
+        if showsTitleInPlace(task) {
+            renamingTaskID = task.id
+        } else {
+            panelTitleTaskID = task.id
+        }
+    }
+
+    /// Whether the board or list shows the item, with a title to edit in place: not in a folded lane, the
+    /// hidden Backlog column, or among Done items older than the board shows.
+    private func showsTitleInPlace(_ task: TaskItem) -> Bool {
+        guard destination == .project(task.projectId), projectTab == .workItems,
+              let lane = lanes.first(where: { $0.id == task.laneId }) else { return false }
+        let cutoff = defaults.choice(SettingKey.doneWindow, default: DoneWindow.month).cutoffMillis
+        guard visibleTasks(in: lane, doneCutoff: cutoff).contains(where: { $0.id == task.id }) else { return false }
+        if defaults.choice(SettingKey.workLayout, default: WorkLayout.kanban) == .list { return true }
+        let showsBacklog = defaults.object(forKey: SettingKey.showBacklogColumn) as? Bool ?? true
+        return !isFolded(lane) && (lane.status != .backlog || showsBacklog)
+    }
+
     /// Selects the task, or starts renaming it when it is already selected (like a name in Finder).
     func clickTitle(of task: TaskItem) {
         if selectedTaskID == task.id {
