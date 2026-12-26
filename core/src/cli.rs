@@ -221,7 +221,8 @@ pub(crate) fn cli_actor_from(value: Option<String>) -> String {
 /// MCP over stdio: one JSON-RPC message per line in, one per line out.
 fn serve_mcp(store: &std::sync::Arc<ProjectStore>) -> i32 {
     let stdin = std::io::stdin();
-    let mut stdout = std::io::stdout();
+    let stdout = std::io::stdout();
+    let mut out = std::io::BufWriter::new(stdout.lock());
     for line in stdin.lock().lines() {
         let Ok(line) = line else { break };
         if line.trim().is_empty() {
@@ -235,7 +236,11 @@ fn serve_mcp(store: &std::sync::Arc<ProjectStore>) -> i32 {
             })),
         };
         if let Some(answer) = answer
-            && writeln!(stdout, "{answer}").and_then(|_| stdout.flush()).is_err()
+            && serde_json::to_writer(&mut out, &answer)
+                .map_err(std::io::Error::from)
+                .and_then(|_| out.write_all(b"\n"))
+                .and_then(|_| out.flush())
+                .is_err()
         {
             break;
         }

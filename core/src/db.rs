@@ -38,6 +38,7 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
     ensure_added_columns,
     ensure_module_archive_and_task_agent,
     add_attachments,
+    add_task_project_indexes,
 ];
 
 pub(crate) const DEFAULT_LANES: [(&str, TaskStatus); 4] = [
@@ -56,13 +57,17 @@ const TASK_COLUMNS: &str = "t.id, t.project_id, t.lane_id, t.title, t.notes, t.s
      t.sort_order, t.created_at, t.completed_at, t.number, \
      (SELECT group_concat(tl.label_id, ',') FROM task_label tl WHERE tl.task_id = t.id), \
      t.kind, t.cycle_id, t.module_id, t.archived_at, t.agent, t.agent_session, t.agent_claim, t.commit_id, t.commit_date";
+const TASK_COLUMNS_BULK: &str = "t.id, t.project_id, t.lane_id, t.title, t.notes, t.status, t.priority, t.due_date, \
+     t.sort_order, t.created_at, t.completed_at, t.number, \
+     t.kind, t.cycle_id, t.module_id, t.archived_at, t.agent, t.agent_session, t.agent_claim, t.commit_id, t.commit_date";
 
 pub(crate) fn prepare(conn: &Connection) -> Result<(), CoreError> {
     // The app and the `openboard` command can write at once; wait for the other instead of failing.
-    // A 512 KB page cache instead of SQLite's 2 MB: a store is small, and the system's file cache
-    // holds the rest.
+    // A 512 KB page cache keeps idle memory small (the system's file cache holds the rest),
+    // while 64 MB mmap avoids macOS purgeable page pin/unpin overhead on reads.
+    // Leave SQLite's default synchronous = FULL so writes remain durable across crashes and non-WAL fallbacks.
     conn.execute_batch(
-        "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA cache_size = -512;",
+        "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA cache_size = -512; PRAGMA mmap_size = 67108864;",
     )?;
     // One migration per transaction, each reading the version inside it: the store opens its
     // connection with BEGIN IMMEDIATE, so a second process opening the file at the same moment waits
@@ -412,6 +417,16 @@ fn add_attachments(conn: &Connection) -> Result<(), CoreError> {
         );
         CREATE INDEX IF NOT EXISTS attachment_by_task ON attachment (task_id, created_at, id);
         ",
+    )?;
+    Ok(())
+}
+
+/// Restores `task_by_project` (dropped by earlier `task` table rebuilds) and indexes `(project_id, number)`
+/// so `tasks_in_project` and `task_by_number` avoid full table scans.
+fn add_task_project_indexes(conn: &Connection) -> Result<(), CoreError> {
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS task_by_project ON task (project_id, sort_order);
+         CREATE INDEX IF NOT EXISTS task_by_project_number ON task (project_id, number);",
     )?;
     Ok(())
 }
@@ -917,7 +932,7 @@ pub(crate) fn record_change_raw(
 /// History of a project and its lanes, labels, cycles, modules, and pins, newest first, as agents
 /// see it (`change` is the id `restore_change` takes).
 pub(crate) fn item_changes(conn: &Connection, project_id: &str) -> Result<Vec<serde_json::Value>, CoreError> {
-    let mut statement = conn.prepare(
+    let mut statement = conn.prepare_cached(
         "SELECT seq, entity, entity_id, at, field, old_value, new_value, actor, outcome, reason FROM entity_change
          WHERE project_id = ?1 ORDER BY seq DESC",
     )?;
@@ -1163,6 +1178,78 @@ fn task_from_row(row: &Row) -> rusqlite::Result<TaskItem> {
         commit_id: row.get(20)?,
         commit_date: row.get(21)?,
     })
+}
+
+fn task_from_row_bulk(row: &Row) -> rusqlite::Result<TaskItem> {
+    Ok(TaskItem {
+        id: row.get(0)?,
+        project_id: row.get(1)?,
+        lane_id: row.get(2)?,
+        title: row.get(3)?,
+        notes: row.get(4)?,
+        status: row.get(5)?,
+        priority: row.get(6)?,
+        due_date: row.get(7)?,
+        sort_order: row.get(8)?,
+        created_at: row.get(9)?,
+        completed_at: row.get(10)?,
+        number: row.get(11)?,
+        label_ids: Vec::new(),
+        kind: row.get(12)?,
+        cycle_id: row.get(13)?,
+        module_id: row.get(14)?,
+        archived_at: row.get(15)?,
+        agent: row.get(16)?,
+        agent_session: row.get(17)?,
+        agent_claim: row.get(18)?,
+        commit_id: row.get(19)?,
+        commit_date: row.get(20)?,
+    })
+}
+
+fn attach_labels(tasks: &mut [TaskItem], mut by_task: HashMap<String, Vec<String>>) {
+    for task in tasks {
+        if let Some(ids) = by_task.remove(&task.id) {
+            task.label_ids = ids;
+        }
+    }
+}
+
+fn task_labels_for_project(conn: &Connection, project_id: &str) -> Result<HashMap<String, Vec<String>>, CoreError> {
+    let mut statement = conn.prepare_cached(
+        "SELECT tl.task_id, tl.label_id FROM task_label tl
+         JOIN task t ON t.id = tl.task_id
+         WHERE t.project_id = ?1
+         ORDER BY tl.task_id, tl.label_id",
+    )?;
+    let mut by_task: HashMap<String, Vec<String>> = HashMap::new();
+    let mut rows = statement.query([project_id])?;
+    while let Some(row) = rows.next()? {
+        by_task.entry(row.get(0)?).or_default().push(row.get(1)?);
+    }
+    Ok(by_task)
+}
+
+fn task_labels_all(conn: &Connection) -> Result<HashMap<String, Vec<String>>, CoreError> {
+    let mut statement = conn.prepare_cached("SELECT task_id, label_id FROM task_label ORDER BY task_id, label_id")?;
+    let mut by_task: HashMap<String, Vec<String>> = HashMap::new();
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        by_task.entry(row.get(0)?).or_default().push(row.get(1)?);
+    }
+    Ok(by_task)
+}
+
+/// Active `(open_count, done_count)` for a project without loading task rows.
+pub(crate) fn task_counts_in_project(conn: &Connection, project_id: &str) -> Result<(usize, usize), CoreError> {
+    let (total, done): (i64, i64) = conn
+        .prepare_cached(
+            "SELECT COUNT(*), COALESCE(SUM(status = 'done'), 0) FROM task WHERE project_id = ?1 AND archived_at IS NULL",
+        )?
+        .query_row([project_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    let done = done.max(0) as usize;
+    let total = total.max(0) as usize;
+    Ok((total.saturating_sub(done), done))
 }
 
 fn cycle_from_row(row: &Row) -> rusqlite::Result<Cycle> {
@@ -1473,21 +1560,27 @@ pub(crate) fn write_lane_order(conn: &Connection, ordered_ids: &[String]) -> Res
 
 pub(crate) fn tasks_in_project(conn: &Connection, project_id: &str) -> Result<Vec<TaskItem>, CoreError> {
     let sql = format!(
-        "SELECT {TASK_COLUMNS} FROM task t WHERE t.project_id = ?1 AND t.archived_at IS NULL ORDER BY t.sort_order"
+        "SELECT {TASK_COLUMNS_BULK} FROM task t WHERE t.project_id = ?1 AND t.archived_at IS NULL ORDER BY t.sort_order"
     );
     let mut statement = conn.prepare_cached(&sql)?;
-    let rows = statement.query_map([project_id], task_from_row)?;
-    Ok(rows.collect::<Result<_, _>>()?)
+    let mut tasks: Vec<TaskItem> = statement.query_map([project_id], task_from_row_bulk)?.collect::<Result<_, _>>()?;
+    if !tasks.is_empty() {
+        attach_labels(&mut tasks, task_labels_for_project(conn, project_id)?);
+    }
+    Ok(tasks)
 }
 
 /// The project's archived tasks, most recently archived first.
 pub(crate) fn archived_tasks_in_project(conn: &Connection, project_id: &str) -> Result<Vec<TaskItem>, CoreError> {
     let sql = format!(
-        "SELECT {TASK_COLUMNS} FROM task t WHERE t.project_id = ?1 AND t.archived_at IS NOT NULL ORDER BY t.archived_at DESC"
+        "SELECT {TASK_COLUMNS_BULK} FROM task t WHERE t.project_id = ?1 AND t.archived_at IS NOT NULL ORDER BY t.archived_at DESC"
     );
     let mut statement = conn.prepare_cached(&sql)?;
-    let rows = statement.query_map([project_id], task_from_row)?;
-    Ok(rows.collect::<Result<_, _>>()?)
+    let mut tasks: Vec<TaskItem> = statement.query_map([project_id], task_from_row_bulk)?.collect::<Result<_, _>>()?;
+    if !tasks.is_empty() {
+        attach_labels(&mut tasks, task_labels_for_project(conn, project_id)?);
+    }
+    Ok(tasks)
 }
 
 pub(crate) fn task_ids_in_lane(conn: &Connection, lane_id: &str) -> Result<Vec<String>, CoreError> {
@@ -1505,15 +1598,27 @@ pub(crate) fn write_task_order(conn: &Connection, ordered_ids: &[String]) -> Res
 }
 
 pub(crate) fn all_tasks(conn: &Connection) -> Result<Vec<TaskItem>, CoreError> {
-    let sql = format!("SELECT {TASK_COLUMNS} FROM task t ORDER BY t.project_id, t.lane_id, t.sort_order");
+    let sql = format!("SELECT {TASK_COLUMNS_BULK} FROM task t ORDER BY t.project_id, t.lane_id, t.sort_order");
     let mut statement = conn.prepare_cached(&sql)?;
-    let rows = statement.query_map([], task_from_row)?;
-    Ok(rows.collect::<Result<_, _>>()?)
+    let mut tasks: Vec<TaskItem> = statement.query_map([], task_from_row_bulk)?.collect::<Result<_, _>>()?;
+    if !tasks.is_empty() {
+        attach_labels(&mut tasks, task_labels_all(conn)?);
+    }
+    Ok(tasks)
+}
+
+pub(crate) fn next_task_sort_order(conn: &Connection, lane_id: &str, at_top: bool) -> Result<i64, CoreError> {
+    let sql = if at_top {
+        "SELECT COALESCE(MIN(sort_order), 1) - 1 FROM task WHERE lane_id = ?1"
+    } else {
+        "SELECT COALESCE(MAX(sort_order), 0) + 1 FROM task WHERE lane_id = ?1"
+    };
+    Ok(conn.prepare_cached(sql)?.query_row([lane_id], |row| row.get(0))?)
 }
 
 pub(crate) fn task(conn: &Connection, id: &str) -> Result<TaskItem, CoreError> {
     let sql = format!("SELECT {TASK_COLUMNS} FROM task t WHERE t.id = ?1");
-    conn.query_row(&sql, [id], task_from_row).optional()?.ok_or_else(|| CoreError::not_found(id))
+    conn.prepare_cached(&sql)?.query_row([id], task_from_row).optional()?.ok_or_else(|| CoreError::not_found(id))
 }
 
 /// If an import repeated a number, look through active tasks in sort order, then newest archived first.
