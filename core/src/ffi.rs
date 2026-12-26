@@ -153,6 +153,11 @@ pub fn call(store: &Arc<ProjectStore>, method: &str, arguments: &Value) -> Value
     }
 }
 
+/// Whether the `task` argument has `field` at all.
+fn given(args: &Value, field: &str) -> bool {
+    args.get("task").is_some_and(|task| task.get(field).is_some())
+}
+
 /// The outer `Result` is a bad call (unknown method, missing or malformed argument); the inner one is
 /// the store's own answer.
 fn dispatch(store: &ProjectStore, method: &str, args: &Value) -> Result<Result<Value, CoreError>, String> {
@@ -161,7 +166,9 @@ fn dispatch(store: &ProjectStore, method: &str, args: &Value) -> Result<Result<V
         "project_repository" => to_json(store.project_repository(a.get("project_id")?).map(Option::unwrap_or_default)),
         "set_project_repository" => to_json(store.set_project_repository(a.get("project_id")?, a.get("path")?)),
         "commit_details" => to_json(store.commit_details(a.get("project_id")?, a.get("id")?)),
-        "update_task_preserving_commit" => to_json(store.update_task_fields(a.get("task")?, false)),
+        "update_task_preserving_commit" => {
+            to_json(store.update_task_fields(a.get("task")?, false, given(args, "repeat_rule")))
+        }
         "set_task_commit" => {
             let base: TaskItem = a.get("task")?;
             let mut edited = base.clone();
@@ -211,8 +218,8 @@ fn dispatch(store: &ProjectStore, method: &str, args: &Value) -> Result<Result<V
         "update_task" => {
             // Older clients (including the Windows UI) do not serialize commit fields.
             // Omission preserves the stored reference; explicit null still unlinks it.
-            let update_commit = args.get("task").and_then(|task| task.get("commit_id")).is_some();
-            to_json(store.update_task_fields(a.get::<TaskItem>("task")?, update_commit))
+            let (commit, repeat) = (given(args, "commit_id"), given(args, "repeat_rule"));
+            to_json(store.update_task_fields(a.get::<TaskItem>("task")?, commit, repeat))
         }
         "update_task_from" => to_json(store.update_task_from(a.get::<TaskItem>("base")?, a.get::<TaskItem>("task")?)),
         "move_task" => to_json(store.move_task(a.get("id")?, a.get("lane_id")?, a.get("index")?)),
@@ -698,5 +705,24 @@ mod tests {
         drop(dst);
         drop(store);
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn an_app_that_doesnt_know_repeat_rules_keeps_them() {
+        let store = store();
+        let project = store.create_project("Web".into()).unwrap();
+        let lane = store.lanes(project.id).unwrap().remove(1);
+        let task = store.create_task(lane.id, "Review".into(), false).unwrap();
+        let task = store.update_task(TaskItem { repeat_rule: "weekly".into(), ..task }).unwrap();
+        for method in ["update_task", "update_task_preserving_commit"] {
+            let mut older = json!(task);
+            older.as_object_mut().unwrap().remove("repeat_rule");
+            older["title"] = json!(method);
+            let saved = ok(call(&store, method, &json!({ "task": older })));
+            assert_eq!((&saved["title"], &saved["repeat_rule"]), (&json!(method), &json!("weekly")));
+        }
+        let cleared =
+            ok(call(&store, "update_task", &json!({ "task": TaskItem { repeat_rule: String::new(), ..task } })));
+        assert_eq!(cleared["repeat_rule"], "");
     }
 }

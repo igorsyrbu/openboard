@@ -20,11 +20,11 @@ const FORMAT: &str = "openboard";
 /// version 4 task types, cycles, and modules, version 5 project themes, version 6 sidebar pins, version 7 task history, version 8 archived tasks,
 /// version 9 the agent that holds a task, version 10 commit metadata, version 11 history actor, version 12 work item links,
 /// version 13 History outcomes and outside links, version 14 archived modules,
-/// version 15 attachment metadata (files remain in `attachments/`).
+/// version 15 attachment metadata (files remain in `attachments/`), version 16 repeat rules.
 /// Older files still import:
 /// tasks land in lanes by status and get keys and numbers on the way in, and projects get the
 /// default theme.
-const VERSION: u32 = 15;
+const VERSION: u32 = 16;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 #[serde(rename_all = "lowercase")]
@@ -478,6 +478,11 @@ pub(crate) fn import(connection: &mut Connection, json: &str, mode: ImportMode) 
             db::record_change(&transaction, change, false)?;
         }
     }
+    // An item that repeats here and is finished in the file has its next one still to come.
+    let actor = crate::feed::actor(&transaction).unwrap_or_default();
+    for task in &file.tasks {
+        crate::store::start_next(&transaction, &task.id, &actor)?;
+    }
     // A pin whose item is missing or in another project is dropped, not an error. A pin for an item
     // that already has one replaces it.
     for pin in &file.pins {
@@ -562,12 +567,16 @@ fn place_task(connection: &Connection, task: &TaskItem, number: i64, version: u3
         TaskItem { lane_id: lane.id, number, cycle_id, module_id, ..task.clone() }.with_status(lane.status);
     let existing = db::task(connection, &placed.id).ok();
     let live_claim = existing.as_ref().is_some_and(|saved| saved.agent_session.holds());
-    // An older export cannot express an intentional unlink.
-    if version < 10
-        && let Some(saved) = existing
-    {
-        placed.commit_id = saved.commit_id;
-        placed.commit_date = saved.commit_date;
+    // An older export cannot express an intentional unlink, or that an item stopped repeating.
+    placed.repeat_rule = crate::repeat::normalized(&placed.repeat_rule)?;
+    if let Some(saved) = existing {
+        if version < 10 {
+            placed.commit_id = saved.commit_id;
+            placed.commit_date = saved.commit_date;
+        }
+        if version < 16 {
+            placed.repeat_rule = saved.repeat_rule;
+        }
     }
     db::upsert_task(connection, &placed)?;
     // `upsert_task` leaves the agent fields of a task already in the store alone. A claim live in the
@@ -667,6 +676,7 @@ fn validate(file: &ExportFile) -> Result<(), CoreError> {
         if let Some(due_date) = &task.due_date {
             validate_date(due_date).map_err(as_import_error)?;
         }
+        crate::repeat::normalized(&task.repeat_rule).map_err(as_import_error)?;
         if !task_ids.insert(task.id.as_str()) {
             return Err(CoreError::import(format!("Task id {} appears twice.", task.id)));
         }
@@ -1269,5 +1279,49 @@ mod tests {
         assert_eq!(fs::read(to.join(&keys[1])).unwrap(), b"fine");
         assert_eq!(fs::read_dir(&to).unwrap().count(), 1);
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn repeat_rules_travel_in_the_file_and_older_files_keep_them() {
+        let source = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        let project = source.create_project("Website".into()).unwrap();
+        let task = source.create_task(lane(&source, &project.id, TaskStatus::Todo).id, "Review".into(), true).unwrap();
+        source.update_task(TaskItem { repeat_rule: "2 weeks".into(), ..task.clone() }).unwrap();
+        let json = source.export_json().unwrap();
+
+        let copy = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        copy.import_json(json.clone(), ImportMode::Replace).unwrap();
+        assert_eq!(copy.task(task.id.clone()).unwrap().unwrap().repeat_rule, "2 weeks");
+
+        // A file from before rules can't say an item stopped repeating; one from now can.
+        let without = json.replace("\"repeat_rule\": \"2 weeks\",", "");
+        assert_ne!(without, json);
+        let older = without.replace(&format!("\"version\": {VERSION}"), "\"version\": 15");
+        copy.import_json(older, ImportMode::Merge).unwrap();
+        assert_eq!(copy.task(task.id.clone()).unwrap().unwrap().repeat_rule, "2 weeks");
+        copy.import_json(without, ImportMode::Merge).unwrap();
+        assert_eq!(copy.task(task.id).unwrap().unwrap().repeat_rule, "");
+
+        assert!(copy.import_json(json.replace("2 weeks", "sometimes"), ImportMode::Merge).is_err());
+    }
+
+    #[test]
+    fn an_older_file_that_finishes_a_repeating_item_makes_its_next_one() {
+        let store = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        let project = store.create_project("Website".into()).unwrap();
+        let task = store.create_task(lane(&store, &project.id, TaskStatus::Done).id, "Review".into(), true).unwrap();
+        let older = store.export_json().unwrap().replace(&format!("\"version\": {VERSION}"), "\"version\": 15");
+        store.set_task_status(task.id.clone(), TaskStatus::Todo).unwrap();
+        store.update_task(TaskItem { repeat_rule: "weekly".into(), ..task.clone() }).unwrap();
+
+        store.import_json(older.clone(), ImportMode::Merge).unwrap();
+        let open = |store: &ProjectStore| -> Vec<(i64, String)> {
+            let tasks = store.tasks(project.id.clone()).unwrap();
+            tasks.into_iter().filter(|t| t.status == TaskStatus::Todo).map(|t| (t.number, t.repeat_rule)).collect()
+        };
+        assert_eq!(open(&store), [(2, "weekly".to_string())]);
+        assert_eq!(store.task(task.id).unwrap().unwrap().repeat_rule, "");
+        store.import_json(older, ImportMode::Merge).unwrap();
+        assert_eq!(open(&store).len(), 1, "the same file again makes no other one");
     }
 }

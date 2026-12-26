@@ -166,6 +166,8 @@ public sealed record TaskItem
     public string? CycleId { get; set; }
     public string? ModuleId { get; set; }
     public long? ArchivedAt { get; set; }
+    /// How the work item repeats, like "weekly"; empty when it doesn't. It moves to the next one when this one is finished.
+    public string RepeatRule { get; set; } = "";
     /// The agent that holds the work item or held it last, like "claude". Only the claim and
     /// release calls change it and `AgentSession`; saving a task leaves them alone.
     public string Agent { get; set; } = "";

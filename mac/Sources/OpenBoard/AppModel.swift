@@ -552,8 +552,10 @@ final class AppModel {
     /// write was in flight, and leave a different project's currently loaded board alone.
     func acceptBoardMove(_ result: BoardMoveResult, ifUnchangedSince revision: UInt64) {
         // A concurrent edit or navigation may have changed ordering after this write began.
-        // Only that exceptional path needs an authoritative reload, after the worker has finished.
-        guard taskRevision == revision, let destination = result.destination else { reloadTasks(); return }
+        // So does finishing an item that repeats: the store made the next one, in another lane.
+        // Only those exceptional paths need an authoritative reload, after the worker has finished.
+        let startedNext = tasks.contains { $0.id == result.task.id && $0.repeatRule != result.task.repeatRule }
+        guard taskRevision == revision, !startedNext, let destination = result.destination else { reloadTasks(); return }
         let saved = result.task
         guard let taskIndex = tasks.firstIndex(where: { $0.id == saved.id }) else { return }
         taskRevision &+= 1

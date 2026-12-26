@@ -54,6 +54,7 @@ fn restore_task_entry(store: &ProjectStore, seq: i64) -> Result<(), CoreError> {
         "title" => edit(store, TaskItem { title: text(), ..task }),
         "notes" => edit(store, TaskItem { notes: text(), ..task }),
         "due date" => edit(store, TaskItem { due_date: optional(), ..task }),
+        "repeat" => edit(store, TaskItem { repeat_rule: text(), ..task }),
         "commit ID" => edit(store, TaskItem { commit_id: optional(), ..task }),
         "type" => edit(store, TaskItem { kind: kind(&entry)?, ..task }),
         "priority" => edit(store, TaskItem { priority: priority(&entry)?, ..task }),
@@ -301,7 +302,9 @@ fn bring_back_task(store: &ProjectStore, task: TaskItem) -> Result<(), CoreError
             outcome: String::new(),
             seq: 0,
         };
-        db::record_change(&connection, &change, true)
+        db::record_change(&connection, &change, true)?;
+        // It could have been finished while it was archived.
+        crate::store::start_next(&connection, &task.id, &actor).map(drop)
     })
 }
 
@@ -480,6 +483,29 @@ mod tests {
         let on_a = task(&a, &made.id);
         assert_eq!((on_a.title.as_str(), on_a.archived_at, &on_a.label_ids), ("Ship", None, &vec![bug.id]));
         assert_eq!(on_a.number, made.number);
+    }
+
+    #[test]
+    fn a_repeating_item_finished_in_the_archive_repeats_when_it_comes_back() {
+        let (a, b) = (store(), store());
+        let project = a.create_project("Web".into()).unwrap();
+        let made = a.create_task(lane(&a, &project, TaskStatus::Todo).id, "Check".into(), false).unwrap();
+        a.update_task(TaskItem { repeat_rule: "weekly".into(), ..made.clone() }).unwrap();
+        sync(&a, &b);
+        tick();
+        a.delete_task(made.id.clone()).unwrap();
+        sync(&a, &b);
+        tick();
+        b.set_task_status(made.id.clone(), TaskStatus::Done).unwrap();
+        tick();
+        b.restore_change(entry(&b, &made.id, "deleted", "")).unwrap();
+        sync(&b, &a);
+        for store in [&a, &b] {
+            let mut rules: Vec<_> =
+                store.tasks(project.id.clone()).unwrap().into_iter().map(|t| (t.number, t.repeat_rule)).collect();
+            rules.sort();
+            assert_eq!(rules, [(1, String::new()), (2, "weekly".to_string())]);
+        }
     }
 
     #[test]
