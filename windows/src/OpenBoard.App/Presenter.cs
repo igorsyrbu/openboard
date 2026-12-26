@@ -49,6 +49,7 @@ public sealed class Presenter
         Presentation.LaneRename => $"rename-lane:{Model.LaneBeingRenamed?.Id}",
         Presentation.LaneDeletion => $"delete-lane:{Model.LanePendingDeletion?.Id}",
         Presentation.ModuleDeletion => $"delete-module:{Model.ModulePendingDeletion?.Id}",
+        Presentation.LabelDeletion => $"delete-label:{Model.LabelPendingDeletion?.Id}",
         Presentation.TaskDeletion => $"delete-task:{Model.TaskPendingDeletion?.Id}",
         Presentation.AddLink => $"add-link:{Model.TaskAddingLink?.Id}",
         Presentation.ModuleEditor => $"module:{Model.ModuleBeingEdited?.Id}",
@@ -84,6 +85,7 @@ public sealed class Presenter
         Presentation.LaneRename when Model.LaneBeingRenamed is { } lane => Dialogs.RenameLane(shell, lane),
         Presentation.LaneDeletion when Model.LanePendingDeletion is { } lane => Dialogs.DeleteLane(shell, lane),
         Presentation.ModuleDeletion when Model.ModulePendingDeletion is { } module => Dialogs.DeleteModule(shell, module),
+        Presentation.LabelDeletion when Model.LabelPendingDeletion is { } label => Dialogs.DeleteLabel(shell, label),
         Presentation.TaskDeletion when Model.TaskPendingDeletion is { } task => Dialogs.DeleteTask(shell, task),
         Presentation.AddLink when Model.TaskAddingLink is { } task => Dialogs.AddLink(shell, task),
         Presentation.ModuleEditor when Model.ModuleBeingEdited is { } module => Dialogs.ModuleEditor(shell, module, isNew: false),
@@ -96,7 +98,7 @@ public sealed class Presenter
     {
         Prepare(dialog);
         var kind = key.Split(':')[0];
-        var isDestructive = kind is "delete-project" or "delete-lane" or "delete-task";
+        var isDestructive = kind is "delete-project" or "delete-lane" or "delete-label" or "delete-task";
         if (!isDestructive)
         {
             AttachDismissHandlers(dialog, dialog.Tag as Func<bool>);
@@ -149,6 +151,7 @@ public sealed class Presenter
             case "rename-lane": Model.LaneBeingRenamed = null; break;
             case "delete-lane": Model.LanePendingDeletion = null; break;
             case "delete-module": Model.ModulePendingDeletion = null; break;
+            case "delete-label": Model.LabelPendingDeletion = null; break;
             case "delete-task": Model.TaskPendingDeletion = null; break;
             case "add-link": Model.TaskAddingLink = null; break;
             case "module": Model.ModuleBeingEdited = null; break;

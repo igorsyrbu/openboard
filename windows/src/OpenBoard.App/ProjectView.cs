@@ -1017,6 +1017,7 @@ public sealed class ProjectView
             card.HorizontalAlignment = HorizontalAlignment.Stretch;
             card.VerticalAlignment = VerticalAlignment.Stretch;
             card.Id($"label-card-{label.Name}", label.Name);
+            card.ContextFlyout = Parts.LabelMenu(shell, label);
             grid.Children.Add(card);
         }
         return grid.Id("labels-page", "Project labels");

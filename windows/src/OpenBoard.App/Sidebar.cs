@@ -308,11 +308,14 @@ public sealed class SidebarView
                 column.Children.Add(Section("labels", "Labels", labels.Select(label =>
                 {
                     var selected = isCurrent && Model.ProjectTab == ProjectTab.WorkItems && Model.LabelFilter.Count == 1 && Model.LabelFilter.Contains(label.Id);
-                    return NavItem("", label.Name, selected, () =>
+                    var row = NavItem("", label.Name, selected, () =>
                     {
                         Model.Destination = Destination.Project(project.Id);
                         Model.ShowWorkItems(label: label);
                     }, $"sidebar-label-{label.Name}", icon: new Grid { Width = 16, Children = { Ui.Dot(Ui.Token(label.Color), 9).Center() } });
+                    // Without its own menu a right-click falls through to the project's, and its Delete.
+                    row.ContextFlyout = Parts.LabelMenu(shell, label);
+                    return row;
                 }).ToList()));
             }
         }
