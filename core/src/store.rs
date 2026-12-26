@@ -1861,7 +1861,7 @@ pub(crate) fn next_in_series(connection: &Connection, task: &TaskItem) -> Result
 /// this; changes from another device don't, since that device sends the next item too. An item has
 /// one next item ever (see `repeat::next_id`): when that's here already, only the rule goes.
 /// Returns the task as it is now.
-fn start_next(connection: &Connection, id: &str, actor: &str) -> Result<TaskItem, CoreError> {
+pub(crate) fn start_next(connection: &Connection, id: &str, actor: &str) -> Result<TaskItem, CoreError> {
     let task = db::task(connection, id)?;
     if task.status != TaskStatus::Done || task.archived_at.is_some() || task.repeat_rule.is_empty() {
         return Ok(task);

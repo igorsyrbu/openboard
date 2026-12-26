@@ -351,6 +351,23 @@ pub fn run_batch(store: &Arc<ProjectStore>, calls: &[Value]) -> Result<Vec<Value
     run_batch_checked(store, calls, &|_, _| Ok(()))
 }
 
+/// Several store calls in one transaction: the first that fails takes the others back. Inside a
+/// batch it's part of the batch's own.
+fn all_or_nothing<T>(store: &ProjectStore, work: impl FnOnce() -> Result<T, CoreError>) -> Result<T, CoreError> {
+    if !store.connection().is_autocommit() {
+        return work();
+    }
+    store.connection().execute_batch("BEGIN IMMEDIATE")?;
+    let result = work().and_then(|value| {
+        store.connection().execute_batch("COMMIT")?;
+        Ok(value)
+    });
+    if result.is_err() {
+        let _ = store.connection().execute_batch("ROLLBACK");
+    }
+    result
+}
+
 /// A tool call's check before it runs (a connector's permissions).
 pub type CallCheck<'a> = &'a dyn Fn(&str, &Value) -> Result<(), CoreError>;
 
@@ -1207,22 +1224,34 @@ fn update_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
         ));
     }
 
-    if task != saved {
-        task = store.update_task(task)?;
-    }
+    let edited = task;
+    let lane = lane.filter(|lane| lane.id != saved.lane_id);
+    let reopens = saved.status == TaskStatus::Done && lane.as_ref().is_some_and(|lane| lane.status != TaskStatus::Done);
     let mut sorted_old = saved.label_ids.clone();
     sorted_old.sort();
     let mut sorted_new = labels.clone();
     sorted_new.sort();
-    if sorted_old != sorted_new {
-        task = store.set_task_labels(task.id.clone(), labels)?;
-    }
-    if let Some(session) = session {
-        task = store.set_agent_session(task.id.clone(), session, agent, claim)?;
-    }
-    if let Some(lane) = lane.filter(|lane| lane.id != task.lane_id) {
-        task = store.move_task(task.id.clone(), lane.id, 0)?;
-    }
+    // A repeat set on an item in Done starts the next one right then, with the labels it has: so
+    // labels go first, and so does the move of an item that's no longer done.
+    let task = all_or_nothing(store, || {
+        let mut task = saved.clone();
+        if sorted_old != sorted_new {
+            task = store.set_task_labels(task.id, labels)?;
+        }
+        if reopens && let Some(lane) = &lane {
+            task = store.move_task(task.id, lane.id.clone(), 0)?;
+        }
+        if edited != saved {
+            task = store.update_task(edited)?;
+        }
+        if let Some(session) = session {
+            task = store.set_agent_session(task.id, session, agent, claim)?;
+        }
+        if !reopens && let Some(lane) = lane {
+            task = store.move_task(task.id, lane.id, 0)?;
+        }
+        Ok(task)
+    })?;
     let mut value = context.task_json(&task, true);
     if repeats {
         name_next_item(store, &context, &task, &mut value)?;
@@ -3264,6 +3293,32 @@ mod tests {
         let logged = run(&store, "create_task", logged).unwrap();
         assert_eq!((&logged["id"], &logged["next_item"]), (&json!("WEB-3"), &json!("WEB-4")));
         assert_eq!(run(&store, "get_task", json!({ "id": "WEB-4" })).unwrap()["labels"], json!(["Bug"]));
+    }
+
+    #[test]
+    fn one_call_can_reopen_an_item_and_make_it_repeat() {
+        let store = store();
+        let add = |title: &str| json!({ "project": "WEB", "title": title, "status": "done" });
+        run(&store, "create_task", add("Check")).unwrap();
+        let reopened =
+            run(&store, "update_task", json!({ "id": "WEB-1", "status": "todo", "repeat": "weekly" })).unwrap();
+        assert_eq!(
+            (&reopened["status"], &reopened["repeat"], &reopened["next_item"]),
+            (&json!("todo"), &json!("weekly"), &Value::Null)
+        );
+        assert_eq!(run(&store, "list_tasks", json!({ "project": "WEB" })).unwrap().as_array().unwrap().len(), 1);
+
+        // Labels given with the repeat reach the next one.
+        run(&store, "create_task", add("Log")).unwrap();
+        let args = json!({ "id": "WEB-2", "repeat": "daily", "add_labels": ["Bug"] });
+        assert_eq!(run(&store, "update_task", args).unwrap()["next_item"], "WEB-3");
+        assert_eq!(run(&store, "get_task", json!({ "id": "WEB-3" })).unwrap()["labels"], json!(["Bug"]));
+
+        // WEB-3 goes on with it: the call is refused, and nothing of it stays.
+        let args = json!({ "id": "WEB-2", "status": "todo", "repeat": "daily", "remove_labels": ["Bug"] });
+        assert!(run(&store, "update_task", args).unwrap_err().to_string().contains("follows"));
+        let kept = run(&store, "get_task", json!({ "id": "WEB-2" })).unwrap();
+        assert_eq!((&kept["status"], &kept["labels"]), (&json!("done"), &json!(["Bug"])));
     }
 
     #[test]

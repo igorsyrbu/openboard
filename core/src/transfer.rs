@@ -478,6 +478,11 @@ pub(crate) fn import(connection: &mut Connection, json: &str, mode: ImportMode) 
             db::record_change(&transaction, change, false)?;
         }
     }
+    // An item that repeats here and is finished in the file has its next one still to come.
+    let actor = crate::feed::actor(&transaction).unwrap_or_default();
+    for task in &file.tasks {
+        crate::store::start_next(&transaction, &task.id, &actor)?;
+    }
     // A pin whose item is missing or in another project is dropped, not an error. A pin for an item
     // that already has one replaces it.
     for pin in &file.pins {
@@ -563,6 +568,7 @@ fn place_task(connection: &Connection, task: &TaskItem, number: i64, version: u3
     let existing = db::task(connection, &placed.id).ok();
     let live_claim = existing.as_ref().is_some_and(|saved| saved.agent_session.holds());
     // An older export cannot express an intentional unlink, or that an item stopped repeating.
+    placed.repeat_rule = crate::repeat::normalized(&placed.repeat_rule)?;
     if let Some(saved) = existing {
         if version < 10 {
             placed.commit_id = saved.commit_id;
@@ -1297,5 +1303,25 @@ mod tests {
         assert_eq!(copy.task(task.id).unwrap().unwrap().repeat_rule, "");
 
         assert!(copy.import_json(json.replace("2 weeks", "sometimes"), ImportMode::Merge).is_err());
+    }
+
+    #[test]
+    fn an_older_file_that_finishes_a_repeating_item_makes_its_next_one() {
+        let store = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        let project = store.create_project("Website".into()).unwrap();
+        let task = store.create_task(lane(&store, &project.id, TaskStatus::Done).id, "Review".into(), true).unwrap();
+        let older = store.export_json().unwrap().replace(&format!("\"version\": {VERSION}"), "\"version\": 15");
+        store.set_task_status(task.id.clone(), TaskStatus::Todo).unwrap();
+        store.update_task(TaskItem { repeat_rule: "weekly".into(), ..task.clone() }).unwrap();
+
+        store.import_json(older.clone(), ImportMode::Merge).unwrap();
+        let open = |store: &ProjectStore| -> Vec<(i64, String)> {
+            let tasks = store.tasks(project.id.clone()).unwrap();
+            tasks.into_iter().filter(|t| t.status == TaskStatus::Todo).map(|t| (t.number, t.repeat_rule)).collect()
+        };
+        assert_eq!(open(&store), [(2, "weekly".to_string())]);
+        assert_eq!(store.task(task.id).unwrap().unwrap().repeat_rule, "");
+        store.import_json(older, ImportMode::Merge).unwrap();
+        assert_eq!(open(&store).len(), 1, "the same file again makes no other one");
     }
 }

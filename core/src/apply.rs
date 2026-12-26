@@ -712,7 +712,7 @@ pub(crate) fn shown(conn: &Connection, line: &Line) -> Result<Shown, CoreError> 
                 names.sort();
                 names.join(", ")
             }
-            "repeat_rule" => crate::repeat::words(value.as_str().unwrap_or_default()),
+            "repeat_rule" => crate::repeat::words(value.as_str().unwrap_or_default()).to_string(),
             _ => match value {
                 Value::Null => String::new(),
                 Value::String(text) => text.clone(),

@@ -52,14 +52,6 @@ impl Rule {
         })
     }
 
-    /// How History and agents see it: without the day a monthly rule remembers.
-    pub fn words(self) -> String {
-        match self {
-            Self::Monthly(_) => "monthly".into(),
-            other => other.to_string(),
-        }
-    }
-
     /// The first date on the rule after both `due` and `today`, so finishing late skips the dates
     /// that went by, and the rule to go on with. Without a due date it counts from today. `None`
     /// past the year 9999, where dates end.
@@ -118,9 +110,9 @@ pub(crate) fn normalized(text: &str) -> Result<String, CoreError> {
     if text.trim().is_empty() { Ok(String::new()) } else { Ok(Rule::parse(text)?.to_string()) }
 }
 
-/// A stored rule as people see it; empty when there is none.
-pub(crate) fn words(stored: &str) -> String {
-    Rule::parse(stored).map(Rule::words).unwrap_or_default()
+/// A stored rule as people see it: without the day a monthly one remembers.
+pub(crate) fn words(stored: &str) -> &str {
+    if stored.starts_with("monthly ") { "monthly" } else { stored }
 }
 
 /// The id of the item that follows `id`. It's always the same one, so two devices that finish an
@@ -132,13 +124,21 @@ pub(crate) fn next_id(id: &str) -> String {
 
 /// `notes` with every checklist box empty again. Code blocks stay as they are.
 pub(crate) fn unticked(notes: &str) -> String {
-    let mut in_code = false;
+    // The mark that opened the code block we're in, and how many of it.
+    let mut fence: Option<(char, usize)> = None;
     let lines: Vec<String> = notes
         .split('\n')
         .map(|line| {
             let text = line.trim_start();
-            if text.starts_with("```") || text.starts_with("~~~") {
-                in_code = !in_code;
+            if let Some(mark) = text.chars().next().filter(|mark| matches!(mark, '`' | '~')) {
+                let rest = text.trim_start_matches(mark);
+                let length = text.len() - rest.len();
+                match fence {
+                    Some((open, least)) if mark == open && length >= least && rest.trim().is_empty() => fence = None,
+                    // "```code```" on one line is no block.
+                    None if length >= 3 && !(mark == '`' && rest.contains('`')) => fence = Some((mark, length)),
+                    _ => {}
+                }
             }
             let item = text.strip_prefix(['-', '*', '+']).or_else(|| {
                 let rest = text.trim_start_matches(|c: char| c.is_ascii_digit());
@@ -146,7 +146,7 @@ pub(crate) fn unticked(notes: &str) -> String {
             });
             match item.map(str::trim_start) {
                 Some(rest)
-                    if !in_code
+                    if fence.is_none()
                         && item != Some(rest)
                         && (rest.starts_with("[x] ") || rest.starts_with("[X] ") || rest == "[x]" || rest == "[X]") =>
                 {
@@ -272,6 +272,10 @@ mod tests {
             unticked(notes),
             "Intro [x] not a box\n- [ ] One\n  * [ ] Nested\n1. [ ] Numbered\n- [ ] Open\n-[x] no\n```\n- [x] code\n```\n- [ ]"
         );
+        // A fence closes with its own mark, and code within one line opens nothing.
+        assert_eq!(unticked("```make test```\n- [x] a"), "```make test```\n- [ ] a");
+        assert_eq!(unticked("````\n```\n~~~\n- [x] code\n````\n- [x] a"), "````\n```\n~~~\n- [x] code\n````\n- [ ] a");
+        assert_eq!(unticked("```sh\n- [x] code\n```sh\n- [x] code"), "```sh\n- [x] code\n```sh\n- [x] code");
         assert_eq!(unticked("- [x] été\r\n"), "- [ ] été\r\n");
     }
 }
