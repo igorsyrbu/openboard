@@ -112,13 +112,13 @@ Headline gaps:
 |---|---|---|---|
 | Inspector panel with Details/History tabs | ✅ 330pt right-side panel, Board tab (Kanban or List) | ✅ 356px column, resizable from 320px and persisted, Board tab (Kanban or List) | ✅ 360px column beside the page |
 | Inspector panel resize by dragging its edge | ✅ from 300pt until the page has 400pt left, persisted | ✅ from 320px, persisted | ❌ fixed 360px |
-| Expand panel to full edit sheet (⌘O) | ✅ | ✅ Ctrl+O | ❌ no expand sheet anywhere |
+| Expand panel to full editor (⌘O) | ✅ sheet | ✅ full-window editor, Ctrl+O; Esc asks about unsaved changes | ❌ no expand sheet anywhere |
 | Title/notes autosave with dirty indicator | ✅ 2s pause, Return, blur, or ✓ | ✅ 2s pause, ✓ buttons, Return, blur | ◐ Return or focus-leave only (title, notes, due); no ✓, no timer |
 | Status/Type/Priority/Module editing in panel | ✅ status moves task to top of lane | ✅ status moves task to top of lane | ✅ status moves task to end of lane |
 | Labels editor in panel | ✅ chips + "+" toggle menu | ✅ chips + toggle menu | ✅ checkboxes, saved when popover closes |
 | Due date editing | ✅ calendar picker with Today / No Due Date in panel; quick presets in sheet | ◐ calendar + clear (✕) in panel, no Today shortcut there; presets in sheet | ◐ calendar with Today, Clear and keyboard entry in the panel, no sheet presets |
 | Created/Completed timestamps in panel | ◐ Completed and Committed rows; Created only in History | ✅ Created, Updated, Completed | ◐ Created only |
-| New/Edit work-item sheet | ✅ 820pt; due date presets only (no calendar) | ◐ 820–900pt; due date presets only; no commit field | ◐ 520px create-only dialog (no edit mode); no labels or commit fields; free-text due; create-then-update in two steps, always at the lane end |
+| New/Edit work-item sheet | ✅ 820pt; due date presets only (no calendar) | ◐ new items in a sheet, existing items in the full-window editor, due date presets only, no commit field | ◐ 520px create-only dialog (no edit mode); no labels or commit fields; free-text due; create-then-update in two steps, always at the lane end |
 | "Create more" (keep entering tasks) | ✅ | ✅ | ❌ |
 | Copy task ID | ✅ panel, menus (⌥⌘C for full commit hash) | ✅ panel and card menu | ✅ click the ID in the panel or use the card and row context menus |
 | Delete task with optional confirmation | ✅ setting "Ask before deleting" | ✅ same setting | ◐ always confirms; no setting |
@@ -288,7 +288,7 @@ binary on all three platforms, and the GUIs above simply don't expose them.
   accepts up to ten characters in the key field. The core enforces five alphanumeric
   characters at most when saving.
 - Board lanes range from 240 to 380 pixels. Titles wrap to four lines. List rows show
-  all labels. Double-click a row to edit the work item. The sheet offers quick dates,
+  all labels. Double-click a row to edit the work item. The editor offers quick dates,
   while the panel has a clear button.
 - Use Ctrl+/ to see shortcuts. The Help menu also links to the agents guide.
   Context menu actions can lack a keyboard shortcut.

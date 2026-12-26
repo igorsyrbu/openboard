@@ -13,10 +13,14 @@ public sealed class Presenter
     private ContentDialog? current;
     private string? shownKey;
     private bool isPlainDialogOpen;
+    private UserControl? taskPage;
+    private readonly FrameAnimation pageMotion = new();
+    private Control? returnFocus;
+    private bool closingPage;
     private bool promptUnsaved;
     private TaskSheet.SheetSession? sheetSession;
     private TaskDraft? sheetBaseline;
-    public bool IsOpen => current is not null || isPlainDialogOpen;
+    public bool IsOpen => taskPage is not null || current is not null || isPlainDialogOpen;
     private readonly InfoBar errorBar = new() { Severity = InfoBarSeverity.Error, IsClosable = true, MaxWidth = 560 };
 
     public Presenter(MainWindow shell)
@@ -66,12 +70,69 @@ public sealed class Presenter
             current.Hide();
             return;
         }
+        if (taskPage is not null)
+        {
+            CloseTaskPage();
+            return;
+        }
         if (wanted is null) return;
-        if (Model.OpenPresentation == Presentation.NewTask && Model.TaskDraft is { } draft && sheetBaseline is null)
-            sheetBaseline = draft with { LabelIds = new HashSet<string>(draft.LabelIds) };
+        if (Model.OpenPresentation == Presentation.NewTask && Model.TaskDraft is { EditingTaskId: not null } draft)
+        {
+            shownKey = wanted;
+            returnFocus = FocusManager.GetFocusedElement(shell.Root.XamlRoot) as Control;
+            var page = new UserControl { Content = TaskSheet.EditPage(shell, draft, CloseTaskPage, AskThenCloseTaskPage) };
+            taskPage = page;
+            Grid.SetRow(page, 1);
+            shell.SetTaskPageVisible(true);
+            shell.Root.Children.Add(page);
+            pageMotion.Start(180, progress => AnimatePage(page, progress));
+            return;
+        }
+        if (Model.OpenPresentation == Presentation.NewTask && Model.TaskDraft is { } created && sheetBaseline is null)
+            sheetBaseline = created with { LabelIds = new HashSet<string>(created.LabelIds) };
         var dialog = Build();
         if (dialog is null) return;
         Show(dialog, wanted);
+    }
+
+    private static void AnimatePage(FrameworkElement page, double progress)
+    {
+        page.Opacity = progress;
+        page.Translation = new System.Numerics.Vector3(0, (float)(16 * (1 - progress)), 0);
+    }
+
+    /// Escape on the full-window editor: asks about unsaved changes, as the sheet does. The page stays
+    /// open behind the question, so Cancel goes back to it as it was.
+    private async void AskThenCloseTaskPage(TaskSheet.SheetSession session)
+    {
+        if (closingPage || isPlainDialogOpen) return;
+        if (!session.IsClean())
+        {
+            var choice = await ShowDialog(UnsavedDialog());
+            if (choice == ContentDialogResult.None) return;
+            if (choice == ContentDialogResult.Primary && !session.Save()) return;
+        }
+        CloseTaskPage();
+    }
+
+    private void CloseTaskPage()
+    {
+        if (taskPage is not { } page || closingPage) return;
+        closingPage = true;
+        page.IsEnabled = false;
+        var opacity = page.Opacity;
+        pageMotion.Start(130, progress => AnimatePage(page, opacity * (1 - progress)), () =>
+        {
+            shell.Root.Children.Remove(page);
+            shell.SetTaskPageVisible(false);
+            if (shownKey == WantedKey()) Model.TaskDraft = null;
+            taskPage = null;
+            shownKey = null;
+            closingPage = false;
+            if (returnFocus is { IsLoaded: true } control) control.Focus(FocusState.Programmatic);
+            returnFocus = null;
+            shell.Invalidate();
+        });
     }
 
     private ContentDialog? Build() => Model.OpenPresentation switch
