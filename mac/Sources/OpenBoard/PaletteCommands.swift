@@ -96,16 +96,21 @@ struct PaletteCommand: Identifiable {
                     model.projectTab = .workItems
                 })
             }
-            if case .project = model.destination {
-                for lane in model.lanes {
-                    let isFolded = model.isFolded(lane)
-                    commands.append(PaletteCommand(id: "fold-\(lane.id)", title: "\(isFolded ? "Unfold" : "Fold") \(lane.name)",
-                                                   symbol: isFolded ? "chevron.right" : "chevron.down",
-                                                   shortcut: lane.status == .backlog ? "⌥⌘B" : nil,
-                                                   keywords: "lane column board collapse hide show") {
-                        $0.setFolded(!isFolded, lanes: [lane])
-                    })
-                }
+            let foldable = model.foldableLanes
+            for lane in foldable {
+                let isFolded = model.isFolded(lane)
+                commands.append(PaletteCommand(id: "fold-\(lane.id)", title: "\(isFolded ? "Unfold" : "Fold") \(lane.name)",
+                                               symbol: isFolded ? "chevron.right" : "chevron.down",
+                                               shortcut: lane.status == .backlog ? "⌥⌘B" : nil,
+                                               keywords: "lane column board collapse hide show") {
+                    $0.setFolded(!isFolded, lanes: [lane])
+                })
+            }
+            if foldable.contains(where: model.isFolded) {
+                commands.append(PaletteCommand(id: "unfold-all", title: "Unfold All Lanes", symbol: "chevron.right.2",
+                                               shortcut: "⌥⇧⌘B", keywords: "lanes columns board expand show") {
+                    $0.setFolded(false, lanes: foldable)
+                })
             }
             for (index, group) in SwimlaneGroup.allCases.enumerated() {
                 commands.append(PaletteCommand(id: "swimlanes-\(group)", title: "Swimlanes: \(group.title)",

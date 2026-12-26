@@ -114,6 +114,8 @@ final class AppModel {
             boardDrag.leaveProject(model: self)
             selectedTaskID = nil
             addingTaskInLaneID = nil
+            newTaskTitles = [:]
+            lanesFoldedWhileTyping = []
             clearFilters()
             if case .project(let id) = destination {
                 defaults.set(id, forKey: SettingKey.lastProjectID)
@@ -135,6 +137,10 @@ final class AppModel {
     /// The task whose title is being edited in place on its card or row.
     var renamingTaskID: String?
     var addingTaskInLaneID: String?
+    /// Titles being typed for new tasks, by lane, kept while a lane is folded.
+    var newTaskTitles: [String: String] = [:]
+    /// Lanes folded while their new-task field was open: unfolded, they open it again.
+    var lanesFoldedWhileTyping: Set<String> = []
     var dragging: DraggedTask?
     /// The task that was just dropped; its card skips the move animation for a moment.
     var settlingTaskID: String?
@@ -475,6 +481,10 @@ final class AppModel {
         projectTab = .workItems
         clearFilters()
         selectedTaskID = task.id
+        // Its card shows, so a folded lane opens.
+        if let lane = lanes.first(where: { $0.id == task.laneId }), isFolded(lane) {
+            setFolded(false, lanes: [lane], reopensField: false)
+        }
     }
 
     // MARK: Filters

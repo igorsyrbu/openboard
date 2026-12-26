@@ -10,15 +10,51 @@ extension AppModel {
         defaults.choice(SettingKey.foldedLanes, default: FoldedLanes()).contains(lane)
     }
 
+    /// The lanes the open board shows as columns, which are the ones that can fold. None in List view, on
+    /// another tab, or away from a project; no Backlog when its column is hidden.
+    var foldableLanes: [Lane] {
+        foldableLanes(layout: defaults.choice(SettingKey.workLayout, default: WorkLayout.kanban),
+                      showsBacklog: defaults.object(forKey: SettingKey.showBacklogColumn) as? Bool ?? true)
+    }
+
+    func foldableLanes(layout: WorkLayout, showsBacklog: Bool) -> [Lane] {
+        guard case .project = destination, projectTab == .workItems, layout == .kanban else { return [] }
+        return showsBacklog ? lanes : boardLanes
+    }
+
+    /// The half-typed title of a new task in `lane`. Each lane keeps its own, so closing one lane's empty
+    /// field leaves another's alone.
+    func newTaskTitle(in lane: Lane) -> String {
+        newTaskTitles[lane.id] ?? ""
+    }
+
+    func setNewTaskTitle(_ title: String, in lane: Lane) {
+        newTaskTitles[lane.id] = title.isEmpty ? nil : title
+    }
+
     /// Folds lanes on the board to a strip without cards, or opens them again. What was open from a lane
-    /// closes with it, so folding hides its work items.
-    func setFolded(_ isFolded: Bool, lanes: [Lane]) {
+    /// closes with it, so folding hides its work items; a new-task field that was open waits with its
+    /// half-typed title and opens again with its lane, unless another lane's field is open by then,
+    /// swimlanes hide the field, or the lane only opens to show an item (`reopensField`). Only one field
+    /// is open at a time: the other lanes keep their titles for their + button.
+    func setFolded(_ isFolded: Bool, lanes: [Lane], reopensField: Bool = true) {
         var folded = defaults.choice(SettingKey.foldedLanes, default: FoldedLanes())
         for lane in lanes { folded.set(lane, folded: isFolded) }
+        let ids = Set(lanes.map(\.id))
         if isFolded {
-            let ids = Set(lanes.map(\.id))
-            if let id = addingTaskInLaneID, ids.contains(id) { addingTaskInLaneID = nil }
+            if let id = addingTaskInLaneID, ids.contains(id) {
+                if !newTaskTitle(in: lanes.first { $0.id == id }!).isEmpty { lanesFoldedWhileTyping.insert(id) }
+                addingTaskInLaneID = nil
+            }
             if let task = selectedTask, ids.contains(task.laneId) { selectedTaskID = nil }
+        } else {
+            let waiting = lanes.filter { lanesFoldedWhileTyping.contains($0.id) }
+            lanesFoldedWhileTyping.subtract(ids)
+            if reopensField, addingTaskInLaneID == nil,
+               defaults.choice(SettingKey.swimlanes, default: SwimlaneGroup.none) == .none,
+               let lane = waiting.first(where: { !newTaskTitle(in: $0).isEmpty }) {
+                addingTaskInLaneID = lane.id
+            }
         }
         defaults.set(folded.rawValue, forKey: SettingKey.foldedLanes)
     }

@@ -17,6 +17,11 @@ struct PlainTextField: NSViewRepresentable {
     var displayText: String?
     var isEditable = true
     var alignment: NSTextAlignment = .natural
+    /// With `focusesOnAppear`: the caret goes after the text instead of selecting it, so typing carries on.
+    var placesCaretAtEnd = false
+    /// Takes the keyboard again whenever it changes. SwiftUI may keep a field that left the page and show
+    /// the same one again later, without it joining the window anew.
+    var focusRequest = 0
     var onActivate: () -> Void = {}
     var onSubmit: () -> Void = {}
     var onMove: ((Int) -> Void)?
@@ -38,6 +43,8 @@ struct PlainTextField: NSViewRepresentable {
         field.lineBreakMode = wraps ? .byWordWrapping : .byTruncatingTail
         field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         field.focusesOnAppear = focusesOnAppear
+        field.placesCaretAtEnd = placesCaretAtEnd
+        field.focusRequest = focusRequest
         return field
     }
 
@@ -56,6 +63,10 @@ struct PlainTextField: NSViewRepresentable {
                 guard let field else { return }
                 field.window?.makeFirstResponder(field)
             }
+        }
+        if field.focusRequest != focusRequest {
+            field.focusRequest = focusRequest
+            field.focusSoon()
         }
         field.font = font
         field.placeholderString = placeholder
@@ -89,6 +100,8 @@ struct PlainTextField: NSViewRepresentable {
         }
         var fullText = ""
         var restingText = ""
+        var placesCaretAtEnd = false
+        var focusRequest = 0
 
         override func becomeFirstResponder() -> Bool {
             stringValue = fullText
@@ -100,9 +113,17 @@ struct PlainTextField: NSViewRepresentable {
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             guard focusesOnAppear, window != nil else { return }
+            focusSoon()
+        }
+
+        func focusSoon() {
             DispatchQueue.main.async { [weak self] in
-                guard let self, let window = self.window else { return }
+                // Already typing in it: asking again would end the editing first.
+                guard let self, let window = self.window, self.currentEditor() == nil else { return }
                 window.makeFirstResponder(self)
+                if self.placesCaretAtEnd {
+                    self.currentEditor()?.selectedRange = NSRange(location: (self.stringValue as NSString).length, length: 0)
+                }
             }
         }
     }

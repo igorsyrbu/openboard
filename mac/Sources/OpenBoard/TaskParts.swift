@@ -254,18 +254,24 @@ struct NewTaskField: View {
     let model: AppModel
     let lane: Lane
     var cardStyle = true
-    @ViewState private var title = ""
+    /// How often the field has shown: each time it takes the keyboard (`PlainTextField.focusRequest`).
+    @ViewState private var showings = 0
+
+    /// Kept in the model, so folding the lane doesn't lose it.
+    private var title: Binding<String> {
+        Binding { model.newTaskTitle(in: lane) } set: { model.setNewTaskTitle($0, in: lane) }
+    }
 
     var body: some View {
         PlainTextField(
-            placeholder: "Task title", text: $title,
+            placeholder: "Task title", text: title,
             font: .systemFont(ofSize: 13, weight: .medium),
-            wraps: true, focusesOnAppear: true,
+            wraps: true, focusesOnAppear: true, placesCaretAtEnd: true, focusRequest: showings,
             onSubmit: {
-                if model.addTask(titled: title, in: lane) { title = "" }
+                if model.addTask(titled: title.wrappedValue, in: lane) { title.wrappedValue = "" }
             },
             onCancel: close,
-            onEndEditing: { if title.isEmpty { close() } }
+            onEndEditing: { if title.wrappedValue.isEmpty { close() } }
         )
             .padding(cardStyle ? 12 : 0)
             .background {
@@ -280,10 +286,11 @@ struct NewTaskField: View {
                         .strokeBorder(.tint, lineWidth: 1.5)
                 }
             }
+            .onAppear { showings += 1 }
     }
 
     private func close() {
-        title = ""
+        title.wrappedValue = ""
         if model.addingTaskInLaneID == lane.id { model.addingTaskInLaneID = nil }
     }
 }
