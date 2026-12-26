@@ -142,10 +142,37 @@ public class BasicsTests
             Assert.Equal("Yesterday", Day.Label("2026-06-14"));
             Assert.True(Day.IsOverdue("2026-06-01"));
             Assert.Equal("2 work items", Day.Counted(2, "work item"));
+            var todayOffset = Day.TodayOffset();
+            Assert.Equal(new DateTime(2026, 6, 15, 0, 0, 0), todayOffset.DateTime);
+            Assert.Equal(Day.Today, Day.String(todayOffset.DateTime));
         }
         finally
         {
             Day.Now = () => DateTime.Now;
+        }
+    }
+
+    [Fact]
+    public void OutsideClickDismissalDefaultsOnPersistsAndIsSearchable()
+    {
+        var folder = Directory.CreateTempSubdirectory("openboard-settings-");
+        var path = Path.Combine(folder.FullName, "settings.json");
+        try
+        {
+            var settings = AppSettings.Load(path);
+            Assert.True(settings.Bool(SettingKey.DismissDialogsOnOutsideClick));
+            settings.Set(SettingKey.DismissDialogsOnOutsideClick, false);
+            Assert.False(AppSettings.Load(path).Bool(SettingKey.DismissDialogsOnOutsideClick));
+            foreach (var query in new[] { "outside", "dialog", "backdrop" })
+            {
+                var match = SettingEntry.Matching(query).First();
+                Assert.Equal(SettingKey.DismissDialogsOnOutsideClick, match.Id);
+                Assert.Equal(SettingsTab.General, match.Pane);
+            }
+        }
+        finally
+        {
+            folder.Delete(true);
         }
     }
 
@@ -339,6 +366,47 @@ public class AppIconTests
             Assert.NotEqual(light, dark);
             Assert.Contains(light.Where((_, index) => index % 4 == 3), alpha => alpha == 255);
             Assert.Equal(0, light[3]);
+        }
+    }
+
+    [Fact]
+    public void IconFilesAreDistinctPerStyleAndLook()
+    {
+        var files = new HashSet<string>();
+        foreach (var style in Enum.GetValues<AppIconStyle>())
+        {
+            foreach (var look in Enum.GetValues<AppIconLook>())
+            {
+                var file = AppIconArt.FileName(style, look);
+                Assert.EndsWith(".ico", file);
+                Assert.True(files.Add(file), $"Duplicate icon file name: {file}");
+            }
+        }
+    }
+
+    [Fact]
+    public async Task ConcurrentIconWritesSucceedWithoutLeavingTempFiles()
+    {
+        var folder = Directory.CreateTempSubdirectory("openboard-icons-");
+        try
+        {
+            var tasks = Enumerable.Range(0, 8)
+                .Select(_ => Task.Run(() => AppIconArt.EnsureIconFile(folder.FullName, AppIconStyle.Columns, AppIconLook.Dark)))
+                .ToArray();
+            var paths = await Task.WhenAll(tasks);
+            var expected = Path.Combine(folder.FullName, AppIconArt.FileName(AppIconStyle.Columns, AppIconLook.Dark));
+            Assert.All(paths, path => Assert.Equal(expected, path));
+            var bytes = File.ReadAllBytes(expected);
+            Assert.True(bytes.Length > 6);
+            Assert.Equal((byte)0, bytes[0]);
+            Assert.Equal((byte)0, bytes[1]);
+            Assert.Equal((byte)1, bytes[2]);
+            Assert.Equal((byte)0, bytes[3]);
+            Assert.Empty(Directory.GetFiles(folder.FullName, "*.tmp"));
+        }
+        finally
+        {
+            folder.Delete(true);
         }
     }
 

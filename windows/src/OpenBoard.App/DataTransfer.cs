@@ -18,6 +18,7 @@ public static class DataTransfer
 
     private static async Task Save(MainWindow shell, Window? owner, string name, Func<string?> json)
     {
+        if (shell.IsClosing) return;
         string? path = TestFile(shell);
         if (path is null)
         {
@@ -27,7 +28,7 @@ public static class DataTransfer
             var file = await picker.PickSaveFileAsync();
             path = file?.Path;
         }
-        if (path is null || json() is not { } text) return;
+        if (shell.IsClosing || path is null || json() is not { } text) return;
         try
         {
             var temp = path + ".tmp";
@@ -36,7 +37,7 @@ public static class DataTransfer
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            shell.ShowError(error.Message);
+            if (!shell.IsClosing) shell.ShowError(error.Message);
         }
     }
 
@@ -45,6 +46,7 @@ public static class DataTransfer
 
     public static async Task Import(MainWindow shell, Window? owner = null)
     {
+        if (shell.IsClosing) return;
         string? path = TestFile(shell);
         if (path is null)
         {
@@ -54,7 +56,7 @@ public static class DataTransfer
             var file = await picker.PickSingleFileAsync();
             path = file?.Path;
         }
-        if (path is null) return;
+        if (shell.IsClosing || path is null) return;
         string json;
         try
         {
@@ -62,9 +64,11 @@ public static class DataTransfer
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            shell.ShowError(error.Message);
+            if (!shell.IsClosing) shell.ShowError(error.Message);
             return;
         }
+        if (shell.IsClosing) return;
+        using var _ = shell.HideOwnedSecondary();
         shell.Activate();
         var question = new ContentDialog
         {
@@ -80,6 +84,7 @@ public static class DataTransfer
             DefaultButton = ContentDialogButton.Primary,
         }.Id("import-question");
         var answer = await shell.ShowDialog(question);
+        if (shell.IsClosing) return;
         ImportMode? mode = answer switch
         {
             ContentDialogResult.Primary => ImportMode.Merge,
@@ -87,6 +92,7 @@ public static class DataTransfer
             _ => null,
         };
         if (mode is not { } chosen || shell.Model.ImportJson(json, chosen) is not { } summary) return;
+        if (shell.IsClosing) return;
         var missing = shell.Model.RestoreAttachments(path)?.Missing ?? 0;
         var note = missing > 0 ? $" {Day.Counted(missing, "attached file")} couldn’t be found." : "";
         await shell.ShowDialog(new ContentDialog

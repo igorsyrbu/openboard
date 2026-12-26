@@ -45,7 +45,18 @@ waiting=$(jq -r 'group_by(.workflow_id) | map(max_by(.run_number))
   | map(select(.conclusion | IN("success", "skipped", "neutral") | not) | .name) | join(", ")' <<< "$runs")
 [[ -z "$waiting" ]] || refuse "its checks haven't passed ($waiting)."
 
+# The names and contents of the workflow files at a commit or branch.
+workflows() { gh api "$api/contents/.github/workflows?ref=$1" --jq '[.[] | [.name, .sha]] | sort'; }
+
 # GitHub itself refuses a closed or draft pull request, conflicts, and, with "sha", newer commits.
-gh api --method PUT "$api/pulls/$PR/merge" -f merge_method=merge -f sha="$sha" > /dev/null \
-  || refuse "GitHub refused. Check that it's open, not a draft, and has no conflicts or new commits."
+# Its own words go in the answer (only stderr is kept).
+if ! error=$(gh api --method PUT "$api/pulls/$PR/merge" -f merge_method=merge -f sha="$sha" 2>&1 > /dev/null); then
+  reason="GitHub refused the merge: \`$(printf %s "$error" | tr '`\n\r' "'  ")\`"
+  # A branch behind main's workflow files can be refused too: this token may not change them.
+  if ours=$(workflows main) && theirs=$(workflows "$sha") && [[ "$ours" != "$theirs" ]]; then
+    reason+=$'\n\n'"This branch's \`.github/workflows\` differs from \`main\`'s, which is the likely reason. "
+    reason+="Merge \`main\` into the branch, wait for the checks, then comment \`/merge-windows\` again."
+  fi
+  refuse "$reason"
+fi
 answer "Merged."
