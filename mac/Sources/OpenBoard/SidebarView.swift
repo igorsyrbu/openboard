@@ -8,7 +8,7 @@ import SwiftUI
 struct SidebarView: View {
     @Bindable var model: AppModel
     /// How far in from the window's corner the sidebar sits while it peeks. The traffic lights stay where
-    /// they are, so the sidebar button makes up for it to share their line.
+    /// they are, so the sidebar and Home buttons make up for it to share their line.
     var windowInset = 0.0
     @AppStorage(SettingKey.themeTint) private var tint: ThemeTint = .window
     @Environment(\.colorScheme) private var systemScheme
@@ -49,8 +49,9 @@ struct SidebarView: View {
                 Spacer()
                 // Across from the sidebar button and away from the project's own pages: Home is for all projects.
                 HomeButton(model: model)
-                    // On the search field's right edge.
+                    // On the search field's right edge, and on the sidebar button's line while it peeks.
                     .padding(.trailing, -6)
+                    .offset(y: -windowInset)
             }
             .animation(.easeOut(duration: 0.15), value: model.fullScreenLightsY)
             .frame(height: Sidebar.titleBarRowHeight)
