@@ -856,7 +856,7 @@ fn home(app: &A, s: &State) -> gtk::Widget {
     title.append(&ui::lbl(&date, "dim"));
     body.append(&title);
 
-    let (today, week) = (ui::today(), ui::day_from_today(7));
+    let (today, week) = (ui::today(), ui::end_of_this_week());
     let all: Vec<(Project, Vec<TaskItem>)> =
         s.projects.iter().map(|p| (p.clone(), app.store.tasks(p.id.clone()).unwrap_or_default())).collect();
     let (overdue, due_week, doing) =

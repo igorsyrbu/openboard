@@ -213,6 +213,58 @@ pub fn day_from_today(days: i32) -> String {
         .unwrap_or_default()
 }
 
+/// The last day of this week, by the person's region: Sunday where weeks start on Monday, Saturday
+/// where they start on Sunday.
+pub fn end_of_this_week() -> String {
+    glib::DateTime::now_local().ok().map(|now| end_of_week(&now, first_weekday())).unwrap_or_default()
+}
+
+/// The last day of the week that holds `date`, `YYYY-MM-DD`. `first_day` is the day weeks start on,
+/// numbered as glib numbers days: 1 is Monday, 7 is Sunday.
+pub fn end_of_week(date: &glib::DateTime, first_day: i32) -> String {
+    date.add_days((first_day - date.day_of_week() + 6).rem_euclid(7))
+        .and_then(|day| day.format("%Y-%m-%d"))
+        .map(|text| text.to_string())
+        .unwrap_or_default()
+}
+
+/// The day weeks start on in the region (`LC_TIME`), 1 Monday to 7 Sunday, read the way GTK's own
+/// calendar reads it. Monday where the C library can't say (glibc has it, musl doesn't).
+fn first_weekday() -> i32 {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        // `_NL_TIME_WEEK_1STDAY` and `_NL_TIME_FIRST_WEEKDAY` from glibc's <langinfo.h>.
+        const WEEK_1STDAY: i32 = 0x20066;
+        const FIRST_WEEKDAY: i32 = 0x20068;
+        unsafe extern "C" {
+            fn nl_langinfo(item: i32) -> *const std::ffi::c_char;
+        }
+        // SAFETY: both items exist in glibc. The first answer is a number in the pointer's place,
+        // read as the first four bytes, like glibc's union; the second is a string of at least one byte.
+        let (origin, first) = unsafe {
+            let origin = (nl_langinfo(WEEK_1STDAY) as usize).to_ne_bytes();
+            (u32::from_ne_bytes([origin[0], origin[1], origin[2], origin[3]]), *nl_langinfo(FIRST_WEEKDAY) as i32)
+        };
+        week_start(origin, first)
+    }
+    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+    1
+}
+
+/// glibc counts `first` from `origin`, a date that is a Sunday (19971130) or a Monday (19971201):
+/// with a Sunday origin, 1 is Sunday and 2 is Monday.
+fn week_start(origin: u32, first: i32) -> i32 {
+    let shift = match origin {
+        19971130 => 6,
+        19971201 => 0,
+        _ => return 1,
+    };
+    if !(1..=7).contains(&first) {
+        return 1;
+    }
+    (first - 1 + shift) % 7 + 1
+}
+
 pub fn parse_day(day: &str) -> Option<glib::DateTime> {
     let mut parts = day.split('-').map(|part| part.parse::<i32>().ok());
     let (y, m, d) = (parts.next()??, parts.next()??, parts.next()??);
@@ -1068,5 +1120,32 @@ mod tests {
         assert!(parse_day("soon").is_none());
         assert_eq!(due_text("soon"), "soon");
         assert_eq!(due_text(&today()), "Today");
+    }
+
+    #[test]
+    fn week_ends_the_day_before_the_regions_first_day() {
+        let day = |d| glib::DateTime::from_local(2026, 12, d, 12, 0, 0.0).unwrap();
+        // Saturday 19, Sunday 20, Monday 21 December 2026, in a week that starts on Monday.
+        assert_eq!(end_of_week(&day(19), 1), "2026-12-20");
+        assert_eq!(end_of_week(&day(20), 1), "2026-12-20");
+        assert_eq!(end_of_week(&day(21), 1), "2026-12-27");
+        // Weeks that start on Sunday or on Saturday.
+        assert_eq!(end_of_week(&day(19), 7), "2026-12-19");
+        assert_eq!(end_of_week(&day(20), 7), "2026-12-26");
+        assert_eq!(end_of_week(&day(19), 6), "2026-12-25");
+        // Into the next year.
+        assert_eq!(end_of_week(&day(30), 1), "2027-01-03");
+    }
+
+    #[test]
+    fn week_start_follows_glibc_counting() {
+        // en_US, de_DE and ar_EG all count from the Sunday 19971130.
+        assert_eq!(week_start(19971130, 1), 7);
+        assert_eq!(week_start(19971130, 2), 1);
+        assert_eq!(week_start(19971130, 7), 6);
+        assert_eq!(week_start(19971201, 1), 1);
+        assert_eq!(week_start(0, 1), 1);
+        assert_eq!(week_start(19971130, 0), 1);
+        assert!((1..=7).contains(&first_weekday()));
     }
 }
