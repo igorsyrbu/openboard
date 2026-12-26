@@ -25,6 +25,9 @@ public sealed class ProjectStore : IDisposable
 
     public static string DefaultPath() => Native.DefaultStorePath();
 
+    public string CheckProjectKey(string key) =>
+        Call<string>("check_project_key", new System.Text.Json.Nodes.JsonObject { ["key"] = key });
+
     public static string AgentGuide() => Native.Guide();
 
     public void Dispose() => handle.Dispose();
@@ -33,8 +36,6 @@ public sealed class ProjectStore : IDisposable
     public List<Project> Projects(bool includeArchived) => Call<List<Project>>("projects", new { include_archived = includeArchived });
     public Project CreateProject(string name) => Call<Project>("create_project", new { name });
     public Project CreateProjectFrom(NewProject draft) => Call<Project>("create_project_from", new { draft });
-    /// The key as it would be saved; throws with what's wrong with it.
-    public string CheckProjectKey(string key) => Call<string>("check_project_key", new { key });
     public string SuggestProjectKey(string name) => Call<string>("suggest_project_key", new { name });
     public Project RenameProject(string id, string name) => Call<Project>("rename_project", new { id, name });
     public Project UpdateProject(Project project) => Call<Project>("update_project", new { project });
@@ -84,6 +85,8 @@ public sealed class ProjectStore : IDisposable
     public List<TaskChange> TaskHistory(string taskId) => Call<List<TaskChange>>("task_history", new { task_id = taskId });
     public void RestoreChange(string change) => Run("restore_change", new { change });
 
+    public List<OutsideLink> OutsideLinks(string taskId) =>
+        Call<List<OutsideLink>>("outside_links", new { task_id = taskId, connector = (string?)null });
     public List<ItemLink> ItemLinks(string? taskId = null) => Call<List<ItemLink>>("item_links", new { task_id = taskId });
     public ItemLink CreateItemLink(string sourceItem, LinkKind kind, string? targetItem, string? targetRef) =>
         Call<ItemLink>("create_item_link", new { source_item = sourceItem, kind, target_item = targetItem, target_ref = targetRef });

@@ -33,6 +33,7 @@ public sealed class MainWindow : Window
     private readonly MenuBar menuBar = new();
     private readonly Grid titleBar = new() { Height = 48 };
     // SemiBold, so the wordmark doesn't read as another menu and still matches the rest of the Windows UI. Same weight in both themes.
+    private readonly Image titleBarIcon = new() { Width = 16, Height = 16, Margin = new Thickness(16, 0, 10, 0) };
     private readonly TextBlock titleBarName = Ui.Text("OpenBoard", 14, FontWeights.SemiBold).Margin(0, 0, 12, 0);
     private readonly Border sidebarOutline = new()
     {
@@ -70,13 +71,26 @@ public sealed class MainWindow : Window
     private readonly RectangleGeometry inspectorClip = new();
     private readonly SpringAnimation inspectorMotion = new();
     private readonly TranslateTransform inspectorPosition = new();
-    private readonly TaskPanel taskPanel;
-    internal void AttachImage() => taskPanel.AttachImageAsync();
-    internal void AttachFiles() => taskPanel.AttachFilesAsync();
-    private readonly HomeView home;
+    private TaskPanel? taskPanel;
+    private TaskPanel EnsureTaskPanel()
+    {
+        if (taskPanel is not null) return taskPanel;
+        taskPanel = new TaskPanel(this);
+        taskPanel.Element.Width = InspectorWidth;
+        if (pageGrid.ActualHeight > 0) taskPanel.Element.Height = pageGrid.ActualHeight;
+        taskPanel.Element.RenderTransform = inspectorPosition;
+        inspectorHost.Children.Add(taskPanel.Element);
+        return taskPanel;
+    }
+    internal void AttachImage() => EnsureTaskPanel().AttachImageAsync();
+    internal void AttachFiles() => EnsureTaskPanel().AttachFilesAsync();
+    private HomeView? home;
+    private HomeView EnsureHome() => home ??= new HomeView(this);
     private readonly WelcomeView welcome;
-    private readonly ProjectView projectView;
-    private readonly Presenter presenter;
+    private ProjectView? projectView;
+    private ProjectView EnsureProjectView() => projectView ??= new ProjectView(this);
+    private Presenter? presenter;
+    private Presenter EnsurePresenter() => presenter ??= new Presenter(this);
     private readonly SearchPalette palette;
     private readonly Border edgePeek = new() { Width = 6, Background = Ui.Solid(Colors.Transparent), HorizontalAlignment = HorizontalAlignment.Left };
     private const double ScrollOrigin = 1800;
@@ -111,6 +125,12 @@ public sealed class MainWindow : Window
     private string? shownProjectId;
     private bool shownInspector;
     private SettingsWindow? settingsWindow;
+    private SettingsWindow? hiddenSecondary;
+    private bool hiddenSecondaryClosed;
+    private Windows.Foundation.TypedEventHandler<object, WindowEventArgs>? hiddenSecondaryClosedHandler;
+    private int ownedSecondaryHideDepth;
+    internal Window? OwnedSecondaryWindow => settingsWindow;
+    internal bool IsClosing { get; private set; }
 
     public MainWindow(AppModel model, Launch launch)
     {
@@ -133,11 +153,7 @@ public sealed class MainWindow : Window
         Backdrop = new ThemeBackdrop(this);
         Sidebar = new SidebarView(this);
         model.Pager = Sidebar.Pager;
-        taskPanel = new TaskPanel(this);
-        home = new HomeView(this);
         welcome = new WelcomeView(this);
-        projectView = new ProjectView(this);
-        presenter = new Presenter(this);
         palette = new SearchPalette(this);
 
         BuildLayout();
@@ -149,6 +165,7 @@ public sealed class MainWindow : Window
         Settings.Changed += OnSettingChanged;
         Root.ActualThemeChanged += (_, _) =>
         {
+            if (!Root.IsLoaded) return;
             Ui.IsDark = Root.ActualTheme == ElementTheme.Dark;
             UpdateChromeTheme();
             RenderNow();
@@ -166,8 +183,10 @@ public sealed class MainWindow : Window
         backups.Tick += (_, _) => RunBackup();
         backups.Start();
         if (!launch.IsTest) RunBackup();
+        AppWindow.Closing += (_, _) => IsClosing = true;
         Closed += (_, _) =>
         {
+            IsClosing = true;
             SaveBounds();
             poll.Stop();
             backups.Stop();
@@ -196,7 +215,7 @@ public sealed class MainWindow : Window
         Root.Children.Add(Backdrop.Element);
         Grid.SetRowSpan(Backdrop.Element, 2);
 
-        var icon = new Image { Width = 16, Height = 16, Source = AppIcon.Source(Settings), Margin = new Thickness(16, 0, 10, 0) };
+        titleBarIcon.Source = AppIcon.Source(Settings);
         sidebarOutline.Child = sidebarRail;
         sidebarOutline.BorderBrush = sidebarRail.Background = Ui.TextPrimary;
         sidebarToggleButton.Content = sidebarOutline;
@@ -215,7 +234,7 @@ public sealed class MainWindow : Window
         titleBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         titleBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(140) });
         titleBar.Background = Ui.Solid(Colors.Transparent);
-        titleBar.Children.Add(icon);
+        titleBar.Children.Add(titleBarIcon);
         Grid.SetColumn(titleBarName, 1);
         titleBar.Children.Add(titleBarName);
         Grid.SetColumn(sidebarToggleButton, 2);
@@ -270,12 +289,9 @@ public sealed class MainWindow : Window
             inspectorClip.Rect = new Windows.Foundation.Rect(0, 0, e.NewSize.Width, e.NewSize.Height);
         pageGrid.SizeChanged += (_, e) =>
         {
-            taskPanel.Element.Height = e.NewSize.Height;
+            if (taskPanel is not null) taskPanel.Element.Height = e.NewSize.Height;
             if (shownInspector && !inspectorMotion.IsRunning) SetInspectorWidth();
         };
-        taskPanel.Element.Width = InspectorWidth;
-        taskPanel.Element.RenderTransform = inspectorPosition;
-        inspectorHost.Children.Add(taskPanel.Element);
         Grid.SetColumn(inspectorHost, 1);
         pageGrid.Children.Add(inspectorHost);
         inspectorGrip.HorizontalAlignment = HorizontalAlignment.Left;
@@ -407,7 +423,7 @@ public sealed class MainWindow : Window
         }), true);
         Root.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, e) =>
         {
-            if (Model.OpenPresentation is not null || Model.IsDragging || presenter.IsOpen || projectView.IsFilterOpen) return;
+            if (Model.OpenPresentation is not null || Model.IsDragging || presenter?.IsOpen == true || projectView?.IsFilterOpen == true) return;
             var properties = e.GetCurrentPoint(Root).Properties;
             if (properties.IsXButton1Pressed)
             {
@@ -444,7 +460,7 @@ public sealed class MainWindow : Window
     }
 
     private bool CanScrollProjects() => Settings.Bool(SettingKey.SwipeBetweenProjects) &&
-        Model.OpenPresentation is null && !Model.IsDragging && !presenter.IsOpen && !projectView.IsFilterOpen &&
+        Model.OpenPresentation is null && !Model.IsDragging && presenter?.IsOpen != true && projectView?.IsFilterOpen != true &&
         (Root.XamlRoot is not { } xamlRoot || FocusManager.GetFocusedElement(xamlRoot) is not (TextBox or RichEditBox));
 
     private void UpdateProjectScrollSurface(bool shifted)
@@ -541,7 +557,7 @@ public sealed class MainWindow : Window
 
     private void SyncMenuBar()
     {
-        if (projectView.IsFilterOpen) return;
+        if (projectView?.IsFilterOpen == true) return;
         var task = Model.SelectedTask;
         var sig = string.Concat(
             string.Join('|', Model.Projects.Take(9).Select(p => p.Key + ":" + p.Name)),
@@ -567,7 +583,7 @@ public sealed class MainWindow : Window
     public void RenderNow()
     {
         renderQueued = false;
-        if (Model.OpenPresentation is not null) projectView.DismissFilters();
+        if (Model.OpenPresentation is not null) projectView?.DismissFilters();
         Ui.OverlayTint = Settings.Bool(SettingKey.TintedOverlays) ? Backdrop.CurrentTheme().Base : null;
         SyncMenuBar();
         SyncShortcuts();
@@ -589,7 +605,7 @@ public sealed class MainWindow : Window
             body.Visibility = Visibility.Collapsed;
             welcome.Element.Visibility = Visibility.Visible;
             welcome.Render();
-            presenter.Sync();
+            if (Model.OpenPresentation is not null || presenter is not null) EnsurePresenter().Sync();
             palette.Sync();
             UpdateProjectScrollSurface(false);
             return;
@@ -600,13 +616,15 @@ public sealed class MainWindow : Window
         Sidebar.Render();
         if (Model.Destination.IsHome || Model.SelectedProject is null)
         {
-            if (!ReferenceEquals(pageHost.Content, home.Element)) pageHost.Content = home.Element;
-            home.Render();
+            var homeView = EnsureHome();
+            if (!ReferenceEquals(pageHost.Content, homeView.Element)) pageHost.Content = homeView.Element;
+            homeView.Render();
         }
         else
         {
-            if (!ReferenceEquals(pageHost.Content, projectView.Element)) pageHost.Content = projectView.Element;
-            projectView.Render();
+            var projView = EnsureProjectView();
+            if (!ReferenceEquals(pageHost.Content, projView.Element)) pageHost.Content = projView.Element;
+            projView.Render();
         }
         var projectId = Model.SelectedProject?.Id;
         if (projectId != shownProjectId)
@@ -615,7 +633,7 @@ public sealed class MainWindow : Window
             Motion.Nudge(pageHost, x: Sidebar.Pager.Direction * 8);
         }
         SyncInspector();
-        presenter.Sync();
+        if (Model.OpenPresentation is not null || presenter is not null) EnsurePresenter().Sync();
         palette.Sync();
         UpdateProjectScrollSurface(ShiftIsDown());
     }
@@ -625,7 +643,7 @@ public sealed class MainWindow : Window
         var shows = Model.ShowsInspector && Model.SelectedTask is not null;
         if (shows)
         {
-            taskPanel.Render();
+            EnsureTaskPanel().Render();
             if (!shownInspector)
             {
                 shownInspector = true;
@@ -642,11 +660,11 @@ public sealed class MainWindow : Window
         if (shownInspector)
         {
             shownInspector = false;
-            taskPanel.FlushPending();
+            taskPanel?.FlushPending();
             inspectorMotion.AnimateTo(0, SpringParameters.Panel, LayoutInspector, () =>
             {
                 LayoutInspector(0);
-                if (!shownInspector) taskPanel.Render();
+                if (!shownInspector) taskPanel?.Render();
             });
             return;
         }
@@ -654,7 +672,7 @@ public sealed class MainWindow : Window
         if (!inspectorMotion.IsRunning)
         {
             LayoutInspector(0);
-            taskPanel.Render();
+            taskPanel?.Render();
         }
     }
 
@@ -666,14 +684,14 @@ public sealed class MainWindow : Window
 
     private void LayoutInspector(double rawWidth)
     {
-        taskPanel.Element.Width = InspectorWidth;
+        if (taskPanel is not null) taskPanel.Element.Width = InspectorWidth;
         inspectorGrip.Visibility = shownInspector && !inspectorMotion.IsRunning ? Visibility.Visible : Visibility.Collapsed;
         var visible = Math.Clamp(rawWidth, 0, InspectorWidth);
         inspectorColumn.Width = new GridLength(visible);
         inspectorHost.Width = visible;
         inspectorHost.Visibility = visible > 0.5 ? Visibility.Visible : Visibility.Collapsed;
         inspectorPosition.X = (InspectorWidth - visible) * 0.25;
-        taskPanel.Element.Opacity = Math.Clamp(visible / (InspectorWidth * 0.65), 0, 1);
+        if (taskPanel is not null) taskPanel.Element.Opacity = Math.Clamp(visible / (InspectorWidth * 0.65), 0, 1);
     }
 
     private void UpdateSidebarToggle()
@@ -756,7 +774,7 @@ public sealed class MainWindow : Window
                 SyncMenuBar();
                 return;
             case nameof(AppModel.SelectedTaskId):
-                if (!renderQueued && projectView.TryUpdateSelection(Model.SelectedTaskId))
+                if (!renderQueued && projectView?.TryUpdateSelection(Model.SelectedTaskId) == true)
                 {
                     SyncInspector();
                     SyncMenuBar();
@@ -780,7 +798,7 @@ public sealed class MainWindow : Window
                     Backdrop.Render();
                     Sidebar.ApplyTheme();
                     NewProjectPage.Update(this);
-                    home.UpdateDraftPreview();
+                    home?.UpdateDraftPreview();
                     return;
                 }
                 if (!hasDraft) NewProjectPage.Reset();
@@ -813,6 +831,7 @@ public sealed class MainWindow : Window
         if (key is SettingKey.AppIcon or SettingKey.AppIconLook)
         {
             AppIcon.Apply(this, Settings);
+            titleBarIcon.Source = AppIcon.Source(Settings);
             return;
         }
         if (key is SettingKey.LastProjectId or SettingKey.LastBackupAt or SettingKey.WindowBounds or SettingKey.SidebarWidth or SettingKey.InspectorWidth or SettingKey.OnboardingVersion) return;
@@ -871,7 +890,77 @@ public sealed class MainWindow : Window
 
     public string? LastError { get; set; }
 
-    public void ShowError(string message) => presenter.ShowError(message);
+    public void ShowError(string message)
+    {
+        LastError = message;
+        if (settingsWindow is { IsVisibleForErrors: true } settings) settings.ShowError(message);
+        else EnsurePresenter().ShowError(message);
+    }
+
+    internal IDisposable HideOwnedSecondary()
+    {
+        if (ownedSecondaryHideDepth == 0 && settingsWindow is { } secondary)
+        {
+            var wasVisible = false;
+            try { wasVisible = secondary.AppWindow.IsVisible; }
+            catch (System.Runtime.InteropServices.COMException) { }
+            if (wasVisible)
+            {
+                hiddenSecondary = secondary;
+                hiddenSecondaryClosed = false;
+                hiddenSecondaryClosedHandler = (_, _) => hiddenSecondaryClosed = true;
+                secondary.Closed += hiddenSecondaryClosedHandler;
+                try { secondary.AppWindow.Hide(); }
+                catch (System.Runtime.InteropServices.COMException)
+                {
+                    secondary.Closed -= hiddenSecondaryClosedHandler;
+                    hiddenSecondaryClosedHandler = null;
+                    hiddenSecondary = null;
+                }
+            }
+        }
+        ownedSecondaryHideDepth++;
+        return new ActionScope(RestoreOwnedSecondary);
+    }
+
+    private void RestoreOwnedSecondary()
+    {
+        if (ownedSecondaryHideDepth <= 0) return;
+        ownedSecondaryHideDepth--;
+        if (ownedSecondaryHideDepth > 0) return;
+        var secondary = hiddenSecondary;
+        var closed = hiddenSecondaryClosed;
+        var handler = hiddenSecondaryClosedHandler;
+        hiddenSecondary = null;
+        hiddenSecondaryClosed = false;
+        hiddenSecondaryClosedHandler = null;
+        if (secondary is not null && handler is not null)
+        {
+            secondary.Closed -= handler;
+        }
+        var ownerMinimized = false;
+        if (!IsClosing)
+        {
+            try { ownerMinimized = AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized }; }
+            catch (System.Runtime.InteropServices.COMException) { }
+        }
+        if (OwnedWindowPolicy.ShouldRestoreOwnedWindow(
+                wasHidden: secondary is not null,
+                secondaryClosed: closed,
+                sameInstance: ReferenceEquals(settingsWindow, secondary),
+                ownerClosing: IsClosing,
+                ownerMinimized: ownerMinimized))
+        {
+            try { secondary!.AppWindow.Show(); }
+            catch (System.Runtime.InteropServices.COMException) { }
+        }
+    }
+
+    private sealed class ActionScope(Action onDispose) : IDisposable
+    {
+        private Action? callback = onDispose;
+        public void Dispose() => Interlocked.Exchange(ref callback, null)?.Invoke();
+    }
 
     public void OpenSettings()
     {
@@ -889,13 +978,20 @@ public sealed class MainWindow : Window
         settingsWindow?.Reveal(tab, settingId);
     }
 
-    public void ShowAbout() => _ = presenter.Alert("About OpenBoard",
+    public void ShowAbout() => _ = ShowAlert("About OpenBoard",
         $"Version {typeof(MainWindow).Assembly.GetName().Version?.ToString(3)}\n\nA local project manager. Your data stays in\n{Model.StorePath}");
 
-    public void ShowAgentGuide() => _ = presenter.Alert("Agents and the openboard command",
+    public void ShowAgentGuide() => _ = ShowAlert("Agents and the openboard command",
         "OpenBoard ships an openboard command next to the app. Agents read and change work items with it, or with its MCP server:\n\n" +
         "claude mcp add openboard -- openboard mcp\n\nTurn on Settings › General › “Add openboard to PATH” to use it from any terminal. " +
         "Every change shows in the app within a second, and each edit is kept in the work item's History.");
+
+    private async Task ShowAlert(string title, string message)
+    {
+        if (IsClosing) return;
+        using var _ = HideOwnedSecondary();
+        await EnsurePresenter().Alert(title, message);
+    }
 
     public void ShowShortcuts()
     {
@@ -946,10 +1042,19 @@ public sealed class MainWindow : Window
         _ = ShowDialog(dialog);
     }
 
-    public Task<bool> Confirm(string title, string message, string confirm, bool destructive = true) =>
-        presenter.Confirm(title, message, confirm, destructive);
+    public async Task<bool> Confirm(string title, string message, string confirm, bool destructive = true)
+    {
+        if (IsClosing) return false;
+        using var _ = HideOwnedSecondary();
+        return await EnsurePresenter().Confirm(title, message, confirm, destructive);
+    }
 
-    public Task<ContentDialogResult> ShowDialog(ContentDialog dialog) => presenter.ShowDialog(dialog);
+    public async Task<ContentDialogResult> ShowDialog(ContentDialog dialog)
+    {
+        if (IsClosing) return ContentDialogResult.None;
+        using var _ = HideOwnedSecondary();
+        return await EnsurePresenter().ShowDialog(dialog);
+    }
 
     public nint Handle => WinRT.Interop.WindowNative.GetWindowHandle(this);
 

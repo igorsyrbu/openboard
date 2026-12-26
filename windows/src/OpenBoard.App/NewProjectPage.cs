@@ -46,8 +46,15 @@ public static class NewProjectPage
         {
             model.EditDraft(project => project with { Name = name.Text });
         };
+        var isNameComposing = Ui.TrackComposition(name);
         void HandleKey(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
         {
+            if (ReferenceEquals(sender, name)
+                && CompositionGuard.ShouldSuppressKey(isNameComposing(), e.Key is VirtualKey.Enter or VirtualKey.Escape))
+            {
+                e.Handled = true;
+                return;
+            }
             if (e.Key is not (VirtualKey.Enter or VirtualKey.Escape) || model.OpenPresentation is not null) return;
             e.Handled = true;
             if (e.Key == VirtualKey.Escape) model.CancelNewProject();
