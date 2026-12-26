@@ -112,6 +112,148 @@ pub unsafe extern "C" fn ob_store_call(
     owned(answer.to_string())
 }
 
+fn owned_bytes(bytes: Vec<u8>, out_len: *mut usize) -> *mut u8 {
+    if out_len.is_null() {
+        return std::ptr::null_mut();
+    }
+    let boxed = bytes.into_boxed_slice();
+    let len = boxed.len();
+    let ptr = Box::into_raw(boxed) as *mut u8;
+    // SAFETY: caller provides a valid writable pointer (null was rejected above).
+    unsafe { *out_len = len };
+    ptr
+}
+
+/// Direct `PRAGMA data_version` polling without JSON framing or string allocation.
+/// Returns `-1` if the handle is null or SQLite reports an error.
+///
+/// # Safety
+/// `handle` must be null or a live handle from [`ob_store_open`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ob_store_data_version(handle: *const StoreHandle) -> i64 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return -1;
+        }
+        // SAFETY: a non-null handle is live, per the contract above.
+        let store = unsafe { &(*handle).store };
+        store.data_version().unwrap_or(-1)
+    }))
+    .unwrap_or(-1)
+}
+
+/// Returns a compact binary-encoded snapshot (`kind`: 0 = workspace, 1 = project, 2 = home,
+/// 3 = all active pins). Writes the byte length to `*out_len`. Free the returned buffer with
+/// [`ob_bytes_free`]. Returns null if `out_len` is null.
+///
+/// # Safety
+/// `handle` must be null or live; `project_id` and `selected_task_id` must be null or NUL-terminated
+/// UTF-8 strings; `out_len` must be null or a valid writable pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ob_store_snapshot_bin(
+    handle: *const StoreHandle,
+    kind: u32,
+    project_id: *const c_char,
+    selected_task_id: *const c_char,
+    out_len: *mut usize,
+) -> *mut u8 {
+    if out_len.is_null() {
+        return std::ptr::null_mut();
+    }
+    let bytes = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return crate::wire::encode_error(4, "The store is not open.");
+        }
+        // SAFETY: a non-null handle is live.
+        let store = unsafe { &(*handle).store };
+        // SAFETY: caller passes null or NUL-terminated strings.
+        let project_id = match unsafe { optional_text(project_id) } {
+            Ok(v) => v,
+            Err(msg) => return crate::wire::encode_error(4, &msg),
+        };
+        let selected_task_id = match unsafe { optional_text(selected_task_id) } {
+            Ok(v) => v,
+            Err(msg) => return crate::wire::encode_error(4, &msg),
+        };
+        match kind {
+            0 => match store.workspace_snapshot(project_id.as_deref(), selected_task_id.as_deref()) {
+                Ok(snap) => crate::wire::encode_workspace_snapshot(&snap),
+                Err(err) => crate::wire::encode_core_error(&err),
+            },
+            1 => match project_id.as_deref() {
+                Some(pid) => match store.project_snapshot(pid, selected_task_id.as_deref()) {
+                    Ok(snap) => crate::wire::encode_project_snapshot(&snap),
+                    Err(err) => crate::wire::encode_core_error(&err),
+                },
+                None => crate::wire::encode_error(4, "Missing argument 'project_id'."),
+            },
+            2 => match store.home_snapshot(selected_task_id.as_deref()) {
+                Ok(snap) => crate::wire::encode_home_snapshot(&snap),
+                Err(err) => crate::wire::encode_core_error(&err),
+            },
+            3 => match store.all_active_pins() {
+                Ok(pins) => crate::wire::encode_pins(&pins),
+                Err(err) => crate::wire::encode_core_error(&err),
+            },
+            _ => crate::wire::encode_error(4, "Unknown snapshot kind."),
+        }
+    }))
+    .unwrap_or_else(|_| crate::wire::encode_error(0, "The store panicked."));
+    owned_bytes(bytes, out_len)
+}
+
+/// Binary-encoded search results (without multi-KB task notes) for fast UI search palettes.
+/// Free the returned buffer with [`ob_bytes_free`]. Returns null if `out_len` is null.
+///
+/// # Safety
+/// `handle` must be null or live; `query` must be null or NUL-terminated UTF-8; `out_len` must be
+/// null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ob_store_search_bin(
+    handle: *const StoreHandle,
+    query: *const c_char,
+    limit: u32,
+    out_len: *mut usize,
+) -> *mut u8 {
+    if out_len.is_null() {
+        return std::ptr::null_mut();
+    }
+    let bytes = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return crate::wire::encode_error(4, "The store is not open.");
+        }
+        // SAFETY: a non-null handle is live.
+        let store = unsafe { &(*handle).store };
+        // SAFETY: caller passes null or NUL-terminated UTF-8.
+        let query = match unsafe { text(query) } {
+            Ok(q) => q,
+            Err(msg) => return crate::wire::encode_error(4, &msg),
+        };
+        match store.search_summary(&query, limit) {
+            Ok(results) => crate::wire::encode_search_results(&results),
+            Err(err) => crate::wire::encode_core_error(&err),
+        }
+    }))
+    .unwrap_or_else(|_| crate::wire::encode_error(0, "The store panicked."));
+    owned_bytes(bytes, out_len)
+}
+
+/// Frees a byte buffer returned by [`ob_store_snapshot_bin`] or [`ob_store_search_bin`].
+///
+/// # Safety
+/// `ptr` and `len` must match a single unfreed return from [`ob_store_snapshot_bin`] or
+/// [`ob_store_search_bin`], or `ptr` is null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ob_bytes_free(ptr: *mut u8, len: usize) {
+    if !ptr.is_null() {
+        let _ = catch_unwind(AssertUnwindSafe(|| {
+            // SAFETY: reconstructed from `Box::into_raw(bytes.into_boxed_slice())` in `owned_bytes`.
+            let slice = std::ptr::slice_from_raw_parts_mut(ptr, len);
+            drop(unsafe { Box::from_raw(slice) });
+        }));
+    }
+}
+
 /// Frees a string this library returned. Null is ignored.
 ///
 /// # Safety
@@ -207,6 +349,7 @@ fn dispatch(store: &ProjectStore, method: &str, args: &Value) -> Result<Result<V
         "delete_lane" => to_json(store.delete_lane(a.get("id")?, a.get("move_tasks_to")?)),
 
         "tasks" => to_json(store.tasks(a.get("project_id")?)),
+        "task" => to_json(store.task_optional(&a.get::<String>("id")?)),
         "create_task" => to_json(store.create_task(a.get("lane_id")?, a.get("title")?, a.get("at_top")?)),
         "update_task" => {
             // Older clients (including the Windows UI) do not serialize commit fields.
@@ -698,5 +841,131 @@ mod tests {
         drop(dst);
         drop(store);
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn binary_snapshots_search_and_data_version_abi() {
+        let mut error = std::ptr::null_mut();
+        let path = CString::new(crate::store::IN_MEMORY).unwrap();
+        let handle = unsafe { ob_store_open(path.as_ptr(), &mut error) };
+        assert!(!handle.is_null());
+        assert!(error.is_null());
+
+        let version = unsafe { ob_store_data_version(handle) };
+        assert!(version >= 0);
+        assert_eq!(unsafe { ob_store_data_version(std::ptr::null()) }, -1);
+
+        let store = unsafe { &(*handle).store };
+        let project = store.create_project("Alpha".into()).unwrap();
+        let archived_project = store.create_project("ArchivedProj".into()).unwrap();
+        let lane = store.lanes(project.id.clone()).unwrap()[1].clone();
+        let archived_lane = store.lanes(archived_project.id.clone()).unwrap()[1].clone();
+
+        let mut task1 = store.create_task(lane.id.clone(), "Binary wire".into(), false).unwrap();
+        task1.notes = "SecretNoteToken111".into();
+        let task1 = store.update_task(task1).unwrap();
+
+        let mut task2 = store.create_task(lane.id.clone(), "Second task".into(), false).unwrap();
+        task2.notes = "SecretNoteToken222".into();
+        let task2 = store.update_task(task2).unwrap();
+
+        let mut archived_task = store.create_task(archived_lane.id.clone(), "Hidden task".into(), false).unwrap();
+        archived_task.notes = "SecretNoteToken333".into();
+        let archived_task = store.update_task(archived_task).unwrap();
+
+        store.pin_item(PinKind::Task, task1.id.clone()).unwrap();
+        store.pin_item(PinKind::Task, archived_task.id.clone()).unwrap();
+        store.set_project_archived(archived_project.id.clone(), true).unwrap();
+
+        // Direct store rules: snapshots omit non-selected notes, hydrate selected task, and skip archived projects.
+        let ws = store.workspace_snapshot(Some(&project.id), Some(&task1.id)).unwrap();
+        assert_eq!(ws.active_project_id.as_deref(), Some(project.id.as_str()));
+        assert_eq!(ws.projects.len(), 1);
+        assert_eq!(ws.pins.len(), 1);
+        assert_eq!(ws.pins[0].item_id, task1.id);
+        assert_eq!(ws.tasks.iter().find(|t| t.id == task1.id).unwrap().notes, "SecretNoteToken111");
+        assert_eq!(ws.tasks.iter().find(|t| t.id == task2.id).unwrap().notes, "");
+
+        let ps = store.project_snapshot(&project.id, Some(&task2.id)).unwrap();
+        assert_eq!(ps.tasks.iter().find(|t| t.id == task1.id).unwrap().notes, "");
+        assert_eq!(ps.tasks.iter().find(|t| t.id == task2.id).unwrap().notes, "SecretNoteToken222");
+
+        let home = store.home_snapshot(Some(&task1.id)).unwrap();
+        assert_eq!(home.tasks.len(), 2);
+        assert_eq!(home.tasks.iter().find(|t| t.id == task1.id).unwrap().notes, "SecretNoteToken111");
+        assert_eq!(home.tasks.iter().find(|t| t.id == task2.id).unwrap().notes, "");
+
+        let active_pins = store.all_active_pins().unwrap();
+        assert_eq!(active_pins.len(), 1);
+        assert_eq!(active_pins[0].item_id, task1.id);
+
+        // search_summary matches words inside notes while returning empty notes.
+        let summary_search = store.search_summary("SecretNoteToken222", 10).unwrap();
+        assert_eq!(summary_search.tasks.len(), 1);
+        assert_eq!(summary_search.tasks[0].id, task2.id);
+        assert_eq!(summary_search.tasks[0].notes, "");
+
+        // task_optional & JSON dispatch return full notes when found and None/null when missing.
+        assert_eq!(store.task_optional(&task1.id).unwrap().unwrap().notes, "SecretNoteToken111");
+        assert!(store.task_optional("missing-id").unwrap().is_none());
+        let hydrated = ok(call(store, "task", &json!({ "id": task1.id })));
+        assert_eq!(hydrated["notes"], "SecretNoteToken111");
+        assert!(ok(call(store, "task", &json!({ "id": "missing-id" }))).is_null());
+
+        // Null out_len safely returns null without allocating.
+        assert!(
+            unsafe { ob_store_snapshot_bin(handle, 0, std::ptr::null(), std::ptr::null(), std::ptr::null_mut()) }
+                .is_null()
+        );
+        assert!(
+            unsafe { ob_store_search_bin(handle, CString::new("Binary").unwrap().as_ptr(), 10, std::ptr::null_mut()) }
+                .is_null()
+        );
+
+        // Binary snapshots: selected task's notes are encoded, non-selected notes are absent from the wire buffer.
+        let pid_c = CString::new(project.id.clone()).unwrap();
+        let tid_c = CString::new(task1.id.clone()).unwrap();
+        for (kind, pid, tid, expect_present, expect_absent) in [
+            (0u32, pid_c.as_ptr(), tid_c.as_ptr(), Some("SecretNoteToken111"), Some("SecretNoteToken222")),
+            (1u32, pid_c.as_ptr(), std::ptr::null(), None, Some("SecretNoteToken111")),
+            (2u32, std::ptr::null(), tid_c.as_ptr(), Some("SecretNoteToken111"), Some("SecretNoteToken222")),
+            (3u32, std::ptr::null(), std::ptr::null(), None, None),
+        ] {
+            let mut len = 0usize;
+            let ptr = unsafe { ob_store_snapshot_bin(handle, kind, pid, tid, &mut len) };
+            assert!(!ptr.is_null());
+            assert!(len >= 3);
+            let slice = unsafe { std::slice::from_raw_parts(ptr, len) };
+            assert_eq!(slice[0], crate::wire::WIRE_VERSION);
+            assert_eq!(slice[1], 0);
+            if let Some(needle) = expect_present {
+                assert!(slice.windows(needle.len()).any(|w| w == needle.as_bytes()));
+            }
+            if let Some(needle) = expect_absent {
+                assert!(!slice.windows(needle.len()).any(|w| w == needle.as_bytes()));
+            }
+            unsafe { ob_bytes_free(ptr, len) };
+        }
+
+        // Unknown snapshot kind encodes wire error [WIRE_VERSION, 1 (err), 4 (bad_call)].
+        let mut err_len = 0usize;
+        let err_ptr = unsafe { ob_store_snapshot_bin(handle, 99, std::ptr::null(), std::ptr::null(), &mut err_len) };
+        assert!(!err_ptr.is_null());
+        let err_slice = unsafe { std::slice::from_raw_parts(err_ptr, err_len) };
+        assert_eq!(&err_slice[..3], &[crate::wire::WIRE_VERSION, 1, 4]);
+        unsafe { ob_bytes_free(err_ptr, err_len) };
+
+        // Binary search matches the note body yet omits the note bytes from the encoded wire buffer.
+        let mut search_len = 0usize;
+        let query_c = CString::new("SecretNoteToken222").unwrap();
+        let search_ptr = unsafe { ob_store_search_bin(handle, query_c.as_ptr(), 20, &mut search_len) };
+        assert!(!search_ptr.is_null());
+        let search_slice = unsafe { std::slice::from_raw_parts(search_ptr, search_len) };
+        assert_eq!(&search_slice[..2], &[crate::wire::WIRE_VERSION, 0]);
+        assert!(search_slice.windows(b"Second task".len()).any(|w| w == b"Second task"));
+        assert!(!search_slice.windows(b"SecretNoteToken222".len()).any(|w| w == b"SecretNoteToken222"));
+        unsafe { ob_bytes_free(search_ptr, search_len) };
+
+        unsafe { ob_store_close(handle) };
     }
 }

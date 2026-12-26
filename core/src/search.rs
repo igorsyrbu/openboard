@@ -42,6 +42,27 @@ struct IndexedTask {
 
 impl SearchIndex {
     pub(crate) fn search(&mut self, conn: &Connection, query: &str, limit: u32) -> Result<SearchResults, CoreError> {
+        self.search_inner(conn, query, limit, true)
+    }
+
+    /// Like [`Self::search`], but omits multi-KB markdown `notes` from returned tasks for UI search
+    /// palettes and compact binary FFI snapshots.
+    pub(crate) fn search_summary(
+        &mut self,
+        conn: &Connection,
+        query: &str,
+        limit: u32,
+    ) -> Result<SearchResults, CoreError> {
+        self.search_inner(conn, query, limit, false)
+    }
+
+    fn search_inner(
+        &mut self,
+        conn: &Connection,
+        query: &str,
+        limit: u32,
+        include_notes: bool,
+    ) -> Result<SearchResults, CoreError> {
         let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
         if words.is_empty() {
             return Ok(SearchResults::default());
@@ -92,7 +113,19 @@ impl SearchIndex {
         scored_tasks.sort_by(|(a_score, a), (b_score, b)| {
             b_score.cmp(a_score).then(b.created_at.cmp(&a.created_at)).then(b.number.cmp(&a.number))
         });
-        results.tasks = scored_tasks.into_iter().take(limit as usize).map(|(_, task)| task.clone()).collect();
+        results.tasks = scored_tasks
+            .into_iter()
+            .take(limit as usize)
+            .map(|(_, task)| {
+                if include_notes {
+                    task.clone()
+                } else {
+                    let mut summary = task.clone();
+                    summary.notes.clear();
+                    summary
+                }
+            })
+            .collect();
         Ok(results)
     }
 }
