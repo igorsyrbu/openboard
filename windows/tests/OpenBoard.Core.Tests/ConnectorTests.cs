@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using OpenBoard.Core;
 using Xunit;
 
@@ -28,20 +29,20 @@ public class ConnectorTests
         try
         {
             Assert.False(other.Hub("start").GetBoolean());
-            Assert.Equal(id, store.Hub("inspect", new { folder }).GetProperty("id").GetString());
-            store.Hub("add", new { folder });
-            Assert.Throws<CoreException>(() => store.Hub("enable", new { id, projectId, enabled = true }));
-            store.Hub("set", new { id, projectId, key = "source", valueJson = "\"demo\"" });
-            store.Hub("enable", new { id, projectId, enabled = true });
-            Assert.True(store.Hub("project", new { id, projectId }).GetProperty("enabled").GetBoolean());
-            Assert.False(store.Hub("project", new { id, projectId = projects[1].Id }).GetProperty("enabled").GetBoolean());
+            Assert.Equal(id, store.Hub("inspect", new JsonObject { ["folder"] = folder }).GetProperty("id").GetString());
+            store.Hub("add", new JsonObject { ["folder"] = folder });
+            Assert.Throws<CoreException>(() => store.Hub("enable", new JsonObject { ["id"] = id, ["project_id"] = projectId, ["enabled"] = true }));
+            store.Hub("set", new JsonObject { ["id"] = id, ["project_id"] = projectId, ["key"] = "source", ["value_json"] = "\"demo\"" });
+            store.Hub("enable", new JsonObject { ["id"] = id, ["project_id"] = projectId, ["enabled"] = true });
+            Assert.True(store.Hub("project", new JsonObject { ["id"] = id, ["project_id"] = projectId }).GetProperty("enabled").GetBoolean());
+            Assert.False(store.Hub("project", new JsonObject { ["id"] = id, ["project_id"] = projects[1].Id }).GetProperty("enabled").GetBoolean());
             Assert.Single(store.Hub("list").EnumerateArray());
             if (OperatingSystem.IsWindows())
             {
-                store.Hub("run", new { id });
+                store.Hub("run", new JsonObject { ["id"] = id });
                 Assert.True(SpinWait.SpinUntil(() =>
                 {
-                    var last = store.Hub("get", new { id }).GetProperty("last_run");
+                    var last = store.Hub("get", new JsonObject { ["id"] = id }).GetProperty("last_run");
                     return last.ValueKind == System.Text.Json.JsonValueKind.Object
                         && last.GetProperty("status").GetString() == "Imported";
                 }, TimeSpan.FromSeconds(10)));

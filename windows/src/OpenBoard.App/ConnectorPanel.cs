@@ -1,11 +1,12 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using OpenBoard.Core;
 
 namespace OpenBoard.App;
 
-internal sealed class ConnectorPanel : UserControl
+internal sealed partial class ConnectorPanel : UserControl
 {
     private readonly ProjectStore store;
     private readonly Window owner;
@@ -62,7 +63,7 @@ internal sealed class ConnectorPanel : UserControl
         try
         {
             if (!Directory.Exists(folder)) { message.Text = "Select a connector folder first."; return; }
-            var info = store.Hub("inspect", new { folder });
+            var info = store.Hub("inspect", new JsonObject { ["folder"] = folder });
             var prompt = new ContentDialog
             {
                 XamlRoot = XamlRoot, Title = Text(info, "name") + " " + Text(info, "version"),
@@ -71,9 +72,9 @@ internal sealed class ConnectorPanel : UserControl
             };
             if (await prompt.ShowAsync() == ContentDialogResult.Primary)
             {
-                if (store.Hub("inspect", new { folder }).GetRawText() != info.GetRawText())
+                if (store.Hub("inspect", new JsonObject { ["folder"] = folder }).GetRawText() != info.GetRawText())
                     throw new InvalidOperationException("The connector changed. Review it again.");
-                Execute("add", new { folder });
+                Execute("add", new JsonObject { ["folder"] = folder });
             }
         }
         catch (Exception error) { message.Text = error.Message; }
@@ -91,7 +92,7 @@ internal sealed class ConnectorPanel : UserControl
         catch (CoreException error) { message.Text = error.Message; }
     }
 
-    private async void Execute(string op, object args, bool refresh = true, Action? saved = null)
+    private async void Execute(string op, JsonObject args, bool refresh = true, Action? saved = null)
     {
         IsEnabled = false;
         message.Text = "Working…";
@@ -116,11 +117,11 @@ internal sealed class ConnectorPanel : UserControl
     private FrameworkElement Card(JsonElement info)
     {
         var id = Text(info, "id");
-        var scope = projectId is null ? info : store.Hub("project", new { id, projectId });
+        var scope = projectId is null ? info : store.Hub("project", new JsonObject { ["id"] = id, ["project_id"] = projectId });
         var enabled = scope.GetProperty("enabled").GetBoolean();
         var fields = Ui.Column(10);
         fields.Children.Add(Ui.Button(enabled ? "Disable" : "Enable",
-            () => Execute("enable", new { id, enabled = !enabled, projectId })));
+            () => Execute("enable", new JsonObject { ["id"] = id, ["enabled"] = !enabled, ["project_id"] = projectId })));
         foreach (var field in info.GetProperty(projectId is null ? "settings" : "project_settings").EnumerateArray())
             fields.Children.Add(Editor(id, field, scope.GetProperty("values")));
         if (projectId is null) Global(fields, id, info);
@@ -169,7 +170,12 @@ internal sealed class ConnectorPanel : UserControl
         var value = values.EnumerateArray().FirstOrDefault(v => Text(v, "key") == key);
         var raw = value.ValueKind == JsonValueKind.Object ? Text(value, "value_json") : "";
         if (raw == "") raw = Text(field, "default_json");
-        var current = raw == "" ? "" : JsonSerializer.Deserialize<JsonElement>(raw).ToString();
+        var current = "";
+        if (raw != "")
+        {
+            using var parsed = JsonDocument.Parse(raw);
+            current = parsed.RootElement.ToString();
+        }
         var label = Text(field, "label") + (field.GetProperty("required").GetBoolean() ? " *" : "");
         var editor = Ui.Column(5, Ui.Caption(label));
         var help = Text(field, "help");
@@ -221,8 +227,10 @@ internal sealed class ConnectorPanel : UserControl
             {
                 try
                 {
-                    foreach (var pair in JsonSerializer.Deserialize<Dictionary<string, string>>(current) ?? new())
-                        Add(pair.Key, pair.Value);
+                    using var doc = JsonDocument.Parse(current);
+                    if (doc.RootElement.ValueKind == JsonValueKind.Object)
+                        foreach (var pair in doc.RootElement.EnumerateObject())
+                            Add(pair.Name, pair.Value.ToString());
                 }
                 catch (JsonException) { editor.Children.Add(Ui.Caption("Invalid mapping. Clear it or replace the entries.")); }
             }
@@ -231,7 +239,7 @@ internal sealed class ConnectorPanel : UserControl
                 {
                     try
                     {
-                        var options = await Task.Run(() => store.Hub("options", new { id, name = Text(field, "options_from") }));
+                        var options = await Task.Run(() => store.Hub("options", new JsonObject { ["id"] = id, ["name"] = Text(field, "options_from") }));
                         choices.Clear();
                         foreach (var option in options.EnumerateArray())
                             choices.Add((Text(option, "label"), Text(option, "value")));
@@ -241,15 +249,16 @@ internal sealed class ConnectorPanel : UserControl
                 })));
             read = () =>
             {
-                var map = new Dictionary<string, string>();
+                var map = new JsonObject();
                 foreach (var row in rows)
                 {
                     var from = row.From.Text.Trim();
                     var to = row.To.Text.Trim();
-                    if (from.Length == 0 || to.Length == 0 || !map.TryAdd(from, to))
+                    if (from.Length == 0 || to.Length == 0 || map.ContainsKey(from))
                         throw new ArgumentException("Fill both columns and use each source once.");
+                    map[from] = to;
                 }
-                return JsonSerializer.Serialize(map);
+                return map.ToJsonString();
             };
         }
         else if (kind == "toggle")
@@ -261,7 +270,10 @@ internal sealed class ConnectorPanel : UserControl
         else
         {
             if (kind == "list" && raw.StartsWith('['))
-                current = string.Join(Environment.NewLine, JsonSerializer.Deserialize<string[]>(raw) ?? []);
+            {
+                using var doc = JsonDocument.Parse(raw);
+                current = string.Join(Environment.NewLine, doc.RootElement.EnumerateArray().Select(item => item.ToString()));
+            }
             var input = new TextBox { Text = current, PlaceholderText = Text(field, "placeholder"),
                 AcceptsReturn = kind is "list" or "mapping" };
             editor.Children.Add(input);
@@ -283,7 +295,7 @@ internal sealed class ConnectorPanel : UserControl
                 {
                     try
                     {
-                        var choices = await Task.Run(() => store.Hub("options", new { id, name = source }));
+                        var choices = await Task.Run(() => store.Hub("options", new JsonObject { ["id"] = id, ["name"] = source }));
                         picker.Items.Clear();
                         foreach (var option in choices.EnumerateArray())
                             picker.Items.Add(new ComboBoxItem { Content = Text(option, "label"), Tag = Text(option, "value") });
@@ -298,8 +310,8 @@ internal sealed class ConnectorPanel : UserControl
             try { text = read(); }
             catch (ArgumentException error) { message.Text = error.Message; return; }
             if (kind == "secret" && text.Length == 0) return;
-            Execute("set", new { id, key, projectId, valueJson = ConnectorField.Json(kind, text) }, false, afterSave);
-        }), Ui.Button("Clear", () => Execute("set", new { id, key, projectId }))));
+            Execute("set", new JsonObject { ["id"] = id, ["key"] = key, ["project_id"] = projectId, ["value_json"] = ConnectorField.Json(kind, text) }, false, afterSave);
+        }), Ui.Button("Clear", () => Execute("set", new JsonObject { ["id"] = id, ["key"] = key, ["project_id"] = projectId }))));
         return editor;
     }
 
@@ -320,7 +332,7 @@ internal sealed class ConnectorPanel : UserControl
             };
             fields.Children.Add(presets);
             fields.Children.Add(interval);
-            fields.Children.Add(Ui.Button("Set schedule", () => Execute("every", new { id, every = interval.Text })));
+            fields.Children.Add(Ui.Button("Set schedule", () => Execute("every", new JsonObject { ["id"] = id, ["every"] = interval.Text })));
         }
         var live = Ui.Column(8);
         fields.Children.Add(live);
@@ -331,10 +343,10 @@ internal sealed class ConnectorPanel : UserControl
             var path = Text(action, "input") == "" ? null : new TextBox { Header = Text(action, "input") + " path" };
             if (path != null) fields.Children.Add(Ui.Column(4, path, Browse(path, Text(action, "input"))));
             fields.Children.Add(Confirm(Text(action, "label"), () =>
-                Execute("action", new { id, action = Text(action, "id"), input = path?.Text })));
+                Execute("action", new JsonObject { ["id"] = id, ["action"] = Text(action, "id"), ["input"] = path?.Text })));
         }
-        fields.Children.Add(Ui.Row(8, Confirm("Reset", () => Execute("reset", new { id })),
-            Confirm("Remove", () => Execute("remove", new { id }))));
+        fields.Children.Add(Ui.Row(8, Confirm("Reset", () => Execute("reset", new JsonObject { ["id"] = id })),
+            Confirm("Remove", () => Execute("remove", new JsonObject { ["id"] = id }))));
     }
 
     private void RenderRun(StackPanel fields, string id, JsonElement info)
@@ -346,15 +358,15 @@ internal sealed class ConnectorPanel : UserControl
         fields.Children.Add(Ui.Caption(Text(info, "attention") + " " + Text(info, "live_status")));
         var running = info.GetProperty("running").GetBoolean();
         fields.Children.Add(Ui.Row(6,
-            Ui.Button(running ? "Stop" : "Run now", () => Execute(running ? "cancel" : "run", new { id }, false)),
-            info.GetProperty("check").GetBoolean() ? Ui.Button("Validate", () => Execute("check", new { id }, false)) : null,
-            Ui.Button("View log", () => Execute("log", new { id }, false))));
+            Ui.Button(running ? "Stop" : "Run now", () => Execute(running ? "cancel" : "run", new JsonObject { ["id"] = id }, false)),
+            info.GetProperty("check").GetBoolean() ? Ui.Button("Validate", () => Execute("check", new JsonObject { ["id"] = id }, false)) : null,
+            Ui.Button("View log", () => Execute("log", new JsonObject { ["id"] = id }, false))));
         var question = info.GetProperty("question");
         if (question.ValueKind == JsonValueKind.Object)
         {
             fields.Children.Add(new TextBlock { Text = Text(question, "title") + "\n" + Text(question, "message"), TextWrapping = TextWrapping.Wrap });
             foreach (var choice in question.GetProperty("choices").EnumerateArray())
-                fields.Children.Add(Confirm(Text(choice, "label"), () => Execute("action", new { id, action = Text(choice, "action") })));
+                fields.Children.Add(Confirm(Text(choice, "label"), () => Execute("action", new JsonObject { ["id"] = id, ["action"] = Text(choice, "action") })));
         }
     }
 
