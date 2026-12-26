@@ -2156,7 +2156,7 @@
     <comment>Setting title</comment>
   </data>
   <data name="Setting_AppIconFootnote" xml:space="preserve">
-    <value>标题栏和任务栏图标将立即更新。</value>
+    <value>标题栏和 Alt+Tab 中的图标会立即更新。Windows 可能需要更长时间才能在“开始”菜单和任务栏中显示新图标。</value>
     <comment>Icon settings footnote</comment>
   </data>
   <data name="Opt_Appearance_System" xml:space="preserve">

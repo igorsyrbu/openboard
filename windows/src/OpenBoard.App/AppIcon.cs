@@ -32,7 +32,7 @@ public static partial class AppIcon
         return AppIconArt.EnsureIconFile(folder, style, look);
     }
 
-    public static void Apply(Window window, AppSettings settings)
+    public static void Apply(Window window, AppSettings settings, bool refreshShortcuts = false)
     {
         try
         {
@@ -41,6 +41,7 @@ public static partial class AppIcon
             var state = EnsureState(window);
             state.File = file;
             ApplyWindowIcons(window, state, file);
+            if (refreshShortcuts) ShortcutIcons.Refresh(file);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or COMException)
         {

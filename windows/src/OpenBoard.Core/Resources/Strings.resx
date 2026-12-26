@@ -2156,7 +2156,7 @@ Turn on Settings › General › “Add openboard to PATH” to use it from any 
     <comment>Setting title</comment>
   </data>
   <data name="Setting_AppIconFootnote" xml:space="preserve">
-    <value>The title bar and taskbar icon change right away.</value>
+    <value>The title bar and Alt+Tab update immediately. Windows may take longer to show the new icon in Start and on the taskbar.</value>
     <comment>Icon settings footnote</comment>
   </data>
   <data name="Opt_Appearance_System" xml:space="preserve">
