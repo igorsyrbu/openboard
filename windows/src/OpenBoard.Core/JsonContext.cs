@@ -61,6 +61,8 @@ internal readonly record struct ImportedFileReq(string ImportedFile);
 [JsonSerializable(typeof(List<Project>))]
 [JsonSerializable(typeof(Pin))]
 [JsonSerializable(typeof(List<Pin>))]
+[JsonSerializable(typeof(List<OutsideLink>))]
+[JsonSerializable(typeof(System.Text.Json.JsonElement))]
 [JsonSerializable(typeof(ItemLink))]
 [JsonSerializable(typeof(List<ItemLink>))]
 [JsonSerializable(typeof(Attachment))]

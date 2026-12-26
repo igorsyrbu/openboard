@@ -21,7 +21,7 @@
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <EnableCoreMrtTooling>false</EnableCoreMrtTooling>
-    <SatelliteResourceLanguages>en-US</SatelliteResourceLanguages>
+    <SatelliteResourceLanguages>en-US;ar;es;zh-Hans</SatelliteResourceLanguages>
     <CoreLibraryDir Condition="'$(CoreLibraryDir)' == ''">$(MSBuildThisFileDirectory)../../../core/target/release/</CoreLibraryDir>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)' == 'Release'">

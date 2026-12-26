@@ -120,6 +120,9 @@ public sealed class ProjectStore : IDisposable
     public void RestoreChange(string change) =>
         Run("restore_change", new RestoreChangeReq(change), OpenBoardJsonContext.Default.RestoreChangeReq);
 
+    public List<OutsideLink> OutsideLinks(string taskId) =>
+        Call<List<OutsideLink>>("outside_links", new System.Text.Json.Nodes.JsonObject { ["task_id"] = taskId, ["connector"] = null });
+
     public List<ItemLink> ItemLinks(string? taskId = null) =>
         Call("item_links", new OptTaskIdReq(taskId), OpenBoardJsonContext.Default.OptTaskIdReq, OpenBoardJsonContext.Default.ListItemLink);
     public ItemLink CreateItemLink(string sourceItem, LinkKind kind, string? targetItem, string? targetRef) =>
@@ -196,6 +199,10 @@ public sealed class ProjectStore : IDisposable
         var json = JsonSerializer.Serialize(arguments, reqInfo);
         Native.Call(handle, method, json, utf8 => ParseAnswer<object>(method, utf8, resInfo: null, expectValue: false));
     }
+
+    // Dynamic JSON requests still use the generated metadata for their response.
+    private T Call<T>(string method, System.Text.Json.Nodes.JsonObject? arguments) =>
+        Native.Call(handle, method, arguments?.ToJsonString(), utf8 => ParseAnswer(method, utf8, Json.TypeInfo<T>(), expectValue: true))!;
 
     private TRes Call<TReq, TRes>(string method, TReq arguments, JsonTypeInfo<TReq> reqInfo, JsonTypeInfo<TRes> resInfo)
     {

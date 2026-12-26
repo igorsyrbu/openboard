@@ -266,6 +266,20 @@ public sealed record ItemLink
     public long CreatedAt { get; set; }
 }
 
+/// A link a connector made from a work item to one outside, like a GitHub issue.
+public sealed record OutsideLink
+{
+    public string Id { get; set; } = "";
+    public string TaskId { get; set; } = "";
+    public string Connector { get; set; } = "";
+    public string OutsideId { get; set; } = "";
+    public string Url { get; set; } = "";
+
+    /// The address to open, only when it's a web one: a connector could save anything here.
+    public Uri? WebAddress =>
+        Uri.TryCreate(Url, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps) ? uri : null;
+}
+
 public sealed record Attachment
 {
     public string Id { get; set; } = "";
@@ -385,6 +399,17 @@ public sealed record TaskChange
     public string Actor { get; set; } = "";
     /// What became of a change from another device: "applied", or "older" and "refused", which weren't written. Empty for one made here.
     public string Outcome { get; set; } = "";
+
+    /// The outcome in words, as the other apps say it; null for a change made here.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? OutcomeText => Outcome switch
+    {
+        "applied" => "Synced",
+        "older" => "Not applied: a newer edit won",
+        "refused" => "Refused",
+        "renumbered" => "Renumbered",
+        _ => null,
+    };
 
     /// The entries a revert would do something for: not the newest of its field, whose value is the one there now.
     public static HashSet<long> Revertible(IEnumerable<TaskChange> history)

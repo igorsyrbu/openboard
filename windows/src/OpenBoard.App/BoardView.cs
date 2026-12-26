@@ -81,7 +81,7 @@ public sealed partial class BoardView
         root.Unloaded += (_, _) =>
         {
             doneMotion.Stop();
-            CancelDrag();
+            LeaveProject();
         };
         root.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler((_, e) => MoveDrag(e)), true);
         root.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler((_, e) => Release(e)), true);
@@ -143,7 +143,11 @@ public sealed partial class BoardView
 
     public void Render()
     {
-        if (drag is not null) return;
+        if (drag is not null)
+        {
+            if (Model.SelectedProject?.Id == renderedProjectId) return;
+            LeaveProject();
+        }
         doneMotion.Stop();
         scroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Auto;
         var previousWidths = new Dictionary<string, double>(StringComparer.Ordinal);
@@ -788,15 +792,18 @@ public sealed partial class BoardView
                         foreach (var task in cellTasks) items.Children.Add(Card(task, false, row));
                         if (cellTasks.Count == 0)
                         {
-                            items.Children.Add(new Border
+                            var outline = new Border
                             {
                                 MinHeight = 44,
                                 CornerRadius = new CornerRadius(6),
                                 BorderBrush = Ui.Divider,
                                 BorderThickness = new Thickness(1),
                                 Opacity = 0.55,
-                                Tag = "empty",
-                            });
+                            };
+                            var placeholder = new Grid { MinHeight = 44, Tag = "empty" };
+                            placeholder.Children.Add(outline);
+                            placeholder.Children.Add(Ui.Text("Empty", 12, null, Ui.TextSecondary).Center());
+                            items.Children.Add(placeholder);
                         }
                         cell = new Border
                         {
@@ -1019,6 +1026,7 @@ public sealed partial class BoardView
         if (addingLane)
         {
             var box = new TextBox { PlaceholderText = "Lane name", Width = width }.Id("add-lane-name");
+            var isComposing = Ui.TrackComposition(box);
             var done = false;
             void Finish(bool save)
             {
@@ -1030,6 +1038,7 @@ public sealed partial class BoardView
             }
             box.KeyDown += (_, e) =>
             {
+                if (isComposing()) return;
                 if (e.Key == VirtualKey.Enter) { Finish(true); e.Handled = true; }
                 if (e.Key == VirtualKey.Escape) { Finish(false); e.Handled = true; }
             };
@@ -1085,10 +1094,12 @@ public sealed partial class BoardView
             AcceptsReturn = false,
             TextWrapping = TextWrapping.Wrap,
         }.Id($"new-task-field-{lane.Name}");
+        var isComposing = Ui.TrackComposition(box);
         var finished = false;
         inlineDraft = (lane, box, () => finished = true);
         box.KeyDown += (_, e) =>
         {
+            if (isComposing()) return;
             if (e.Key == VirtualKey.Enter)
             {
                 e.Handled = true;
@@ -1274,9 +1285,11 @@ public sealed partial class BoardView
     private FrameworkElement TitleField(TaskItem task)
     {
         var box = new TextBox { Text = task.Title, TextWrapping = TextWrapping.Wrap, FontWeight = FontWeights.Medium }.Id("card-rename");
+        var isComposing = Ui.TrackComposition(box);
         var done = false;
         box.KeyDown += (_, e) =>
         {
+            if (isComposing()) return;
             if (e.Key == VirtualKey.Enter)
             {
                 done = true;
@@ -1320,8 +1333,11 @@ public sealed partial class BoardView
         public SwimlaneRow? SourceSwimlane;
         public SwimlaneRow? TargetSwimlane;
         public int Slot;
+        public bool DroppedOnCollapsed;
         public bool Lifted;
-        public bool Landing;
+        public bool Landing => Session.Landing;
+        public required BoardDragSession Session;
+        public readonly List<FrameworkElement> HiddenElements = new();
     }
 
     private void Press(WorkItemCard card, TaskItem task, SwimlaneRow? swimlane, PointerRoutedEventArgs e)
@@ -1343,6 +1359,11 @@ public sealed partial class BoardView
             Pointer = e.Pointer,
             CaptureOwner = card,
             SourceSwimlane = swimlane,
+            Session = new BoardDragSession
+            {
+                Task = task,
+                SourceSwimlane = ToSwimlaneTarget(swimlane),
+            },
         };
         if (!card.CapturePointer(e.Pointer)) drag = null;
     }
@@ -1517,9 +1538,11 @@ public sealed partial class BoardView
         if (target.Collapsed)
         {
             if (target.Lane.Id == drag.TargetLane && target.Row.Key == drag.TargetSwimlane?.Key && ReferenceEquals(drag.HighlightedTarget, target.Cell)) return;
+            RestoreHiddenElements(drag);
             drag.TargetLane = target.Lane.Id;
             drag.TargetSwimlane = target.Row;
             drag.Slot = 0;
+            drag.DroppedOnCollapsed = true;
             (placeholder.Parent as Panel)?.Children.Remove(placeholder);
             HighlightDropTarget(drag, target.Cell);
             drag.Card.Visibility = Visibility.Collapsed;
@@ -1535,10 +1558,19 @@ public sealed partial class BoardView
             if (position.Y > bounds.Top + bounds.Height / 2) slot++;
         }
         if (target.Lane.Id == drag.TargetLane && target.Row.Key == drag.TargetSwimlane?.Key && slot == drag.Slot && placeholder.Parent is not null) return;
+        RestoreHiddenElements(drag);
         drag.TargetLane = target.Lane.Id;
         drag.TargetSwimlane = target.Row;
         drag.Slot = slot;
+        drag.DroppedOnCollapsed = false;
         (placeholder.Parent as Panel)?.Children.Remove(placeholder);
+        foreach (var child in items.Children)
+        {
+            if (child is FrameworkElement element && Equals(element.Tag, "empty"))
+                HideForPreview(drag, element);
+            else if (child is WorkItemCard duplicate && !ReferenceEquals(duplicate, drag.Card) && duplicate.Tag is string dupId && dupId == drag.Task.Id)
+                HideForPreview(drag, duplicate);
+        }
         var index = items.Children.Count;
         var seen = 0;
         for (var i = 0; i < items.Children.Count; i++)
@@ -1580,11 +1612,26 @@ public sealed partial class BoardView
         }
     }
 
+    private static void HideForPreview(Drag current, FrameworkElement element)
+    {
+        if (element.Visibility == Visibility.Collapsed) return;
+        element.Visibility = Visibility.Collapsed;
+        current.HiddenElements.Add(element);
+    }
+
+    private static void RestoreHiddenElements(Drag current)
+    {
+        foreach (var element in current.HiddenElements) element.Visibility = Visibility.Visible;
+        current.HiddenElements.Clear();
+    }
+
     private static void ResetDropSlot(Drag current)
     {
         current.TargetLane = null;
         current.TargetSwimlane = null;
+        current.DroppedOnCollapsed = false;
         HighlightDropTarget(current, null);
+        RestoreHiddenElements(current);
         if (current.Placeholder?.Parent is Panel panel) panel.Children.Remove(current.Placeholder);
         current.Card.Visibility = Visibility.Visible;
     }
@@ -1657,7 +1704,6 @@ public sealed partial class BoardView
     private void Land()
     {
         if (drag is not { Landing: false, Ghost: { } ghost } current) return;
-        current.Landing = true;
         root.UpdateLayout();
         var target = current.Placeholder is { Parent: not null } slot
             ? slot.TransformToVisual(shell.Overlay).TransformPoint(new Point(0, 0))
@@ -1665,6 +1711,29 @@ public sealed partial class BoardView
                 ? collapsedTarget.TransformToVisual(shell.Overlay).TransformPoint(new Point(4, 12))
                 : current.Card.TransformToVisual(shell.Overlay).TransformPoint(new Point(0, 0));
         var from = new Point(Canvas.GetLeft(ghost), Canvas.GetTop(ghost));
+
+        // Commit synchronously while the source project's lanes and tasks are still loaded;
+        // Landing becomes true first so model invalidations cannot restart or rebuild mid-glide.
+        current.Session.TargetLaneId = current.TargetLane;
+        current.Session.TargetSwimlane = ToSwimlaneTarget(current.TargetSwimlane);
+        current.Session.Slot = current.Slot;
+        current.Session.DroppedOnCollapsed = current.DroppedOnCollapsed;
+        current.Session.Lifted = current.Lifted;
+        if (current.TargetSwimlane is { } targetRow && current.TargetLane is { } targetLaneId
+            && Model.Lanes.FirstOrDefault(lane => lane.Id == targetLaneId) is { } targetLane)
+        {
+            var cutoff = Settings.Choice(SettingKey.DoneWindow, DoneWindow.Month).CutoffMillis();
+            current.Session.TargetCellIds = Model.VisibleTasks(targetLane, cutoff)
+                .Where(item => MatchesSwimlane(item, targetRow))
+                .Select(item => item.Id)
+                .ToList();
+        }
+        else
+        {
+            current.Session.TargetCellIds = Array.Empty<string>();
+        }
+        current.Session.Land(Model, Settings, current.TargetLane is { } laneId && laneViews.ContainsKey(laneId));
+
         landing.Start(185, progress =>
         {
             Canvas.SetLeft(ghost, from.X + (target.X - from.X) * progress);
@@ -1674,45 +1743,27 @@ public sealed partial class BoardView
 
     private void Finish(Drag finished)
     {
+        if (!ReferenceEquals(drag, finished)) return;
         drag = null;
         HighlightDropTarget(finished, null);
+        RestoreHiddenElements(finished);
         Model.IsDragging = false;
-        if (finished.TargetSwimlane is { } targetRow && finished.TargetLane is { } targetLaneId)
-        {
-            var task = finished.Task;
-            switch (targetRow.Mode)
-            {
-                case SwimlaneGroup.Priority when targetRow.PriorityValue is { } p && task.Priority != p:
-                    Model.SetPriority(p, task);
-                    break;
-                case SwimlaneGroup.Module when task.ModuleId != targetRow.ValueId:
-                    Model.Save(task with { ModuleId = targetRow.ValueId }, task);
-                    break;
-                case SwimlaneGroup.Label when finished.SourceSwimlane?.ValueId != targetRow.ValueId:
-                    Model.MoveTaskToLabel(task, finished.SourceSwimlane?.ValueId, targetRow.ValueId);
-                    break;
-            }
-            if (Model.Lanes.FirstOrDefault(l => l.Id == targetLaneId) is { } targetLane)
-            {
-                if (targetLane.Id != task.LaneId)
-                {
-                    Model.MoveTask(task.Id, targetLane, finished.Slot);
-                }
-            }
-        }
-        else if (finished.TargetLane is { } laneId && laneViews.TryGetValue(laneId, out var view))
-        {
-            var lane = view.Lane;
-            var others = Model.TasksIn(lane).Where(task => task.Id != finished.Task.Id).ToList();
-            var visible = Model.VisibleTasks(lane, Settings.Choice(SettingKey.DoneWindow, DoneWindow.Month).CutoffMillis())
-                .Where(task => task.Id != finished.Task.Id).ToList();
-            var index = finished.Slot >= visible.Count ? others.Count : others.FindIndex(task => task.Id == visible[finished.Slot].Id);
-            var unchanged = lane.Id == finished.Task.LaneId && Model.TasksIn(lane).ToList().FindIndex(task => task.Id == finished.Task.Id) == index;
-            if (!unchanged) Model.MoveTask(finished.Task.Id, lane, index);
-        }
+        finished.Session.Finish();
         shell.RenderNow();
         if (finished.Ghost is { } ghost) shell.Overlay.Children.Remove(ghost);
     }
+
+    /// Another project opens, or the board unloads. A held card goes back unwritten;
+    /// a released card already committed in Land() so cleanup only stops the visual glide.
+    private void LeaveProject()
+    {
+        if (drag is not { } current) return;
+        CancelDrag();
+        current.Session.LeaveProject();
+    }
+
+    private static BoardSwimlaneTarget? ToSwimlaneTarget(SwimlaneRow? row) =>
+        row is null ? null : new BoardSwimlaneTarget(row.Mode, row.ValueId, row.PriorityValue);
 }
 
 public sealed partial class FlowPanel : Panel

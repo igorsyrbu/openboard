@@ -337,6 +337,12 @@ public sealed class AppModel : INotifyPropertyChanged
         catch (CoreException) { return new List<ItemLink>(); }
     }
 
+    public List<OutsideLink> OutsideLinksFor(string taskId)
+    {
+        try { return Store.OutsideLinks(taskId); }
+        catch (CoreException) { return new List<OutsideLink>(); }
+    }
+
     public TaskItem? FindTaskById(string taskId)
     {
         if (Tasks.FirstOrDefault(task => task.Id == taskId) is { } current) return current;
@@ -1129,7 +1135,10 @@ public sealed class AppModel : INotifyPropertyChanged
         else ReloadTasks();
     }
 
-    public void MoveTaskToLabel(TaskItem task, string? fromLabelId, string? toLabelId)
+    public void MoveTaskToLabel(TaskItem task, string? fromLabelId, string? toLabelId) =>
+        TryMoveTaskToLabel(task, fromLabelId, toLabelId);
+
+    private bool TryMoveTaskToLabel(TaskItem task, string? fromLabelId, string? toLabelId)
     {
         var ids = task.LabelIds.ToHashSet();
         if (toLabelId is null)
@@ -1141,11 +1150,12 @@ public sealed class AppModel : INotifyPropertyChanged
             if (fromLabelId is not null) ids.Remove(fromLabelId);
             ids.Add(toLabelId);
         }
-        if (ids.SetEquals(task.LabelIds)) return;
-        if (Attempt(() => Store.SetTaskLabels(task.Id, ids)) is not { } updated) return;
+        if (ids.SetEquals(task.LabelIds)) return true;
+        if (Attempt(() => Store.SetTaskLabels(task.Id, ids)) is not { } updated) return false;
         var index = Tasks.ToList().FindIndex(item => item.Id == updated.Id);
         if (index >= 0) ReplaceLocally(updated, index);
         else ReloadTasks();
+        return true;
     }
 
 
@@ -1307,13 +1317,101 @@ public sealed class AppModel : INotifyPropertyChanged
         return true;
     }
 
-    public void MoveTask(string taskId, Lane lane, int index)
+    // The store indexes the whole lane after removing the moving task. A swimlane
+    // slot counts only visible cards in one row, so anchor it to a neighboring card.
+    public static int SwimlaneIndex(IReadOnlyList<string> lane, IReadOnlyList<string> cell, string moving, int slot)
+    {
+        slot = Math.Max(slot, 0);
+        var original = IndexOf(lane, moving);
+        if (original >= 0 && (cell.Count == 0 || IndexOf(cell, moving) == slot)) return original;
+        var others = lane.Where(id => id != moving).ToList();
+        var otherSet = others.ToHashSet(StringComparer.Ordinal);
+        var visible = cell.Where(id => id != moving && otherSet.Contains(id)).ToList();
+        if (visible.Count == 0) return original >= 0 ? original : others.Count;
+        return slot >= visible.Count ? others.IndexOf(visible[^1]) + 1 : others.IndexOf(visible[slot]);
+    }
+
+    private static int IndexOf(IReadOnlyList<string> items, string value)
+    {
+        for (var i = 0; i < items.Count; i++)
+        {
+            if (items[i] == value) return i;
+        }
+        return -1;
+    }
+
+    /// Reassigns a swimlane's grouping field if needed, then moves the task within or into
+    /// <paramref name="targetLane"/>. Aborts the move if reassignment fails, and rolls back
+    /// the grouping field on a best-effort basis before reloading if the subsequent move fails.
+    public bool MoveTaskInSwimlane(
+        TaskItem task,
+        Lane targetLane,
+        IReadOnlyList<string> cellIds,
+        int slot,
+        SwimlaneGroup mode,
+        Priority? targetPriority,
+        string? sourceValueId,
+        string? targetValueId,
+        bool collapsedTarget = false)
+    {
+        var laneIds = TasksIn(targetLane).Select(item => item.Id).ToList();
+        var originalIndex = laneIds.IndexOf(task.Id);
+        var targetIndex = collapsedTarget
+            ? (targetLane.Id != task.LaneId ? 0 : originalIndex)
+            : SwimlaneIndex(laneIds, cellIds, task.Id, slot);
+
+        TaskItem? reassignedTask = null;
+        var changedLabels = false;
+        var reassigned = true;
+        switch (mode)
+        {
+            case SwimlaneGroup.Priority when targetPriority is { } p && task.Priority != p:
+                reassignedTask = task with { Priority = p };
+                reassigned = TrySave(reassignedTask, task);
+                break;
+            case SwimlaneGroup.Module when task.ModuleId != targetValueId:
+                reassignedTask = task with { ModuleId = targetValueId };
+                reassigned = TrySave(reassignedTask, task);
+                break;
+            case SwimlaneGroup.Label when sourceValueId != targetValueId:
+                reassigned = TryMoveTaskToLabel(task, sourceValueId, targetValueId);
+                changedLabels = reassigned;
+                break;
+        }
+        if (!reassigned) return false;
+
+        if (targetIndex >= 0 && targetIndex != originalIndex)
+        {
+            if (!TryMoveTask(task.Id, targetLane, targetIndex))
+            {
+                // Best-effort rollback so a failed lane move does not leave a partial swimlane reassignment behind.
+                if (reassignedTask is not null)
+                {
+                    try { Store.UpdateTaskFrom(reassignedTask, task); }
+                    catch (CoreException) { }
+                }
+                else if (changedLabels)
+                {
+                    try { Store.SetTaskLabels(task.Id, task.LabelIds); }
+                    catch (CoreException) { }
+                }
+                ReloadTasks();
+                return false;
+            }
+        }
+        return true;
+    }
+
+    public void MoveTask(string taskId, Lane lane, int index) => TryMoveTask(taskId, lane, index);
+
+    private bool TryMoveTask(string taskId, Lane lane, int index)
     {
         var targetIndex = Math.Max(index, 0);
         var previousStatus = Tasks.FirstOrDefault(item => item.Id == taskId)?.Status;
-        if (Attempt(() => Store.MoveTask(taskId, lane.Id, targetIndex)) is not { } moved) return;
+        if (Attempt(() => Store.MoveTask(taskId, lane.Id, targetIndex)) is not { } moved) return false;
         var doneChanged = previousStatus == TaskStatus.Done || moved.Status == TaskStatus.Done;
         if (lane.ProjectId != SelectedProject?.Id || !MoveLocally(moved, targetIndex, doneChanged)) ReloadTasks();
+        return true;
     }
 
     public bool CanMoveTask(TaskItem task, int offset)
@@ -1343,10 +1441,18 @@ public sealed class AppModel : INotifyPropertyChanged
 
     public void RenameTask(TaskItem task, string title)
     {
-        RenamingTaskId = null;
+        if (RenamingTaskId == task.Id) RenamingTaskId = null;
         var trimmed = title.Trim();
         if (trimmed.Length == 0 || trimmed == task.Title) return;
-        Save(task with { Title = trimmed }, task);
+        var edited = task with { Title = trimmed };
+        if (Tasks.Any(item => item.Id == task.Id))
+        {
+            Save(edited, task);
+        }
+        else if (task.ProjectId != SelectedProject?.Id)
+        {
+            Attempt(() => Store.UpdateTaskFrom(task, edited));
+        }
     }
 
     public void ClickTitle(TaskItem task)
@@ -1358,14 +1464,18 @@ public sealed class AppModel : INotifyPropertyChanged
     /// Saves what an editor changed from <paramref name="baseTask"/>, the task as that editor last showed it:
     /// fields it didn't change keep what they are now in the store, so an edit that came in meanwhile (from an
     /// agent, the command, or the board) isn't put back.
-    public void Save(TaskItem edited, TaskItem baseTask)
+    public void Save(TaskItem edited, TaskItem baseTask) => TrySave(edited, baseTask);
+
+    private bool TrySave(TaskItem edited, TaskItem baseTask)
     {
-        if (edited.Same(baseTask) || edited.Title.Trim().Length == 0) return;
+        if (edited.Same(baseTask)) return true;
+        if (edited.Title.Trim().Length == 0) return false;
         var list = Tasks.ToList();
         var index = list.FindIndex(item => item.Id == edited.Id);
-        if (index < 0) return;
-        if (Attempt(() => Store.UpdateTaskFrom(baseTask, edited)) is not { } saved) return;
+        if (index < 0) return false;
+        if (Attempt(() => Store.UpdateTaskFrom(baseTask, edited)) is not { } saved) return false;
         ReplaceLocally(saved, index);
+        return true;
     }
 
     public void RequestDelete(TaskItem task)
