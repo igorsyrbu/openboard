@@ -1245,9 +1245,14 @@ public sealed class AppModel : INotifyPropertyChanged
         if (target is null) return;
         AddingTaskInLaneId = null;
         var draft = new TaskDraft { ProjectId = projectId, LaneId = target.Id };
-        if (projectId == SelectedProject?.Id && ModuleFilter is { } moduleId && Modules.Any(module => module.Id == moduleId))
+        if (projectId == SelectedProject?.Id)
         {
-            draft.ModuleId = moduleId;
+            if (ModuleFilter is { } moduleId && Modules.Any(module => module.Id == moduleId))
+            {
+                draft.ModuleId = moduleId;
+            }
+            var validLabelIds = Labels.Select(label => label.Id).ToHashSet();
+            draft.LabelIds = LabelFilter.Where(validLabelIds.Contains).ToHashSet();
         }
         TaskDraft = draft;
     }
@@ -1308,9 +1313,18 @@ public sealed class AppModel : INotifyPropertyChanged
     {
         var atTop = NewTasksGoOnTop;
         if (Attempt(() => Store.CreateTask(lane.Id, title, atTop)) is not { } task) return false;
-        if (ModuleFilter is { } module)
+        if (lane.ProjectId == SelectedProject?.Id)
         {
-            if (Attempt(() => Store.UpdateTask(task with { ModuleId = module })) is { } updated) task = updated;
+            if (ModuleFilter is { } module && Modules.Any(item => item.Id == module))
+            {
+                if (Attempt(() => Store.UpdateTask(task with { ModuleId = module })) is { } updated) task = updated;
+            }
+            var validLabelIds = Labels.Select(label => label.Id).ToHashSet();
+            var filteredLabels = LabelFilter.Where(validLabelIds.Contains).ToList();
+            if (filteredLabels.Count > 0)
+            {
+                if (Attempt(() => Store.SetTaskLabels(task.Id, filteredLabels)) is { } labeled) task = labeled;
+            }
         }
         if (lane.ProjectId == SelectedProject?.Id) InsertLocally(task, atTop);
         else ReloadTasks();

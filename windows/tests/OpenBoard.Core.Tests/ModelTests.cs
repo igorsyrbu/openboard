@@ -380,7 +380,7 @@ public class ModelTests
         Assert.Equal(review.Id, firstDraft.LaneId);
         Assert.Equal(launch.Id, firstDraft.ModuleId);
         Assert.Equal(Priority.None, firstDraft.Priority);
-        Assert.Empty(firstDraft.LabelIds);
+        Assert.Equal(new[] { model.Labels[0].Id }, firstDraft.LabelIds);
         Assert.Equal(TaskKind.Task, firstDraft.Kind);
 
         model.BeginTaskFromLane(review, openDetails: true);
