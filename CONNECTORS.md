@@ -20,6 +20,10 @@ openboard connector run inbox
 S3-compatible bucket (Cloudflare R2, Backblaze B2, MinIO, AWS S3), encrypted on the device. It shows
 secrets, Validate, the change feed with a saved place, and `apply`.
 
+The [Notion and Max samples](samples/connector/databases/README.md) use the same CLI
+to sync database rows with work items. Each runs separately, with per-project field
+mapping, external links and conflict choices.
+
 Contract version: **1**.
 
 ## The folder
