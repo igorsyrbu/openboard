@@ -117,7 +117,7 @@ Headline gaps:
 | Status/Type/Priority/Module editing in panel | ✅ status moves task to top of lane | ✅ status moves task to top of lane | ✅ status moves task to end of lane |
 | Labels editor in panel | ✅ chips + "+" toggle menu | ✅ chips + toggle menu | ✅ checkboxes, saved when popover closes |
 | Due date editing | ✅ calendar picker with Today / No Due Date in panel; quick presets in sheet | ✅ calendar, Today and clear in panel; presets in sheet | ◐ calendar with Today, Clear and keyboard entry in the panel, no sheet presets |
-| Repeat an item (daily, weekdays, weekly, every N weeks, monthly) | ❌ CLI (`--repeat`); finishing one shows the next | ❌ CLI (`--repeat`); after finishing one, the next shows with the next reload | ❌ CLI (`--repeat`); finishing one shows the next |
+| Repeat an item (daily, weekdays, weekly, every N weeks, monthly) | ❌ CLI (`--repeat`); finishing one shows the next | ❌ CLI (`--repeat`); finishing one shows the next | ❌ CLI (`--repeat`); finishing one shows the next |
 | Created/Completed timestamps in panel | ◐ Completed and Committed rows; Created only in History | ✅ Created, Updated, Completed | ◐ Created only |
 | New/Edit work-item sheet | ✅ 820pt; due date presets only (no calendar) | ◐ 820–900pt; due date presets only; no commit field | ◐ 520px create-only dialog (no edit mode); no labels or commit fields; free-text due; create-then-update in two steps, always at the lane end |
 | "Create more" (keep entering tasks) | ✅ | ✅ | ❌ |

@@ -476,6 +476,38 @@ public class ModelTests
         Assert.Equal(beforeReloadOrder, model.TasksIn(done).Select(t => t.Id).ToList());
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void FinishingARepeatingItemShowsTheNextOne(bool dropped)
+    {
+        using var temp = new TempStore(seeded: true);
+        var model = temp.Model();
+        model.Destination = Destination.Project(model.Projects[0].Id);
+        var todo = model.BoardLanes.First(lane => lane.Status == TaskStatus.Todo);
+        var done = model.BoardLanes.First(lane => lane.Status == TaskStatus.Done);
+        Assert.True(model.AddTask("Water the plants", todo));
+        var task = model.TasksIn(todo).Single(item => item.Title == "Water the plants");
+        temp.Store.UpdateTask(task with { RepeatRule = "weekly" });
+        model.ReloadTasks();
+        task = model.Tasks.Single(item => item.Id == task.Id);
+
+        // An ordinary edit keeps the rule.
+        model.SetPriority(Priority.High, task);
+        task = model.Tasks.Single(item => item.Id == task.Id);
+        Assert.Equal("weekly", task.RepeatRule);
+
+        if (dropped) model.MoveTask(task.Id, done, 0);
+        else model.SetTaskStatus(TaskStatus.Done, task);
+
+        // Without another reload: the next one is there, and the rule moved over to it.
+        var next = model.TasksIn(todo).Single(item => item.Title == "Water the plants");
+        Assert.NotEqual(task.Id, next.Id);
+        Assert.Equal("weekly", next.RepeatRule);
+        Assert.NotNull(next.DueDate);
+        Assert.Equal("", model.TasksIn(done).Single(item => item.Id == task.Id).RepeatRule);
+    }
+
     [Fact]
     public void DeletingALaneMovesItsTasksLeft()
     {

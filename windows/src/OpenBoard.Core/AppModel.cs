@@ -1407,12 +1407,16 @@ public sealed class AppModel : INotifyPropertyChanged
     private bool TryMoveTask(string taskId, Lane lane, int index)
     {
         var targetIndex = Math.Max(index, 0);
-        var previousStatus = Tasks.FirstOrDefault(item => item.Id == taskId)?.Status;
+        var previous = Tasks.FirstOrDefault(item => item.Id == taskId);
         if (Attempt(() => Store.MoveTask(taskId, lane.Id, targetIndex)) is not { } moved) return false;
-        var doneChanged = previousStatus == TaskStatus.Done || moved.Status == TaskStatus.Done;
-        if (lane.ProjectId != SelectedProject?.Id || !MoveLocally(moved, targetIndex, doneChanged)) ReloadTasks();
+        var doneChanged = previous?.Status == TaskStatus.Done || moved.Status == TaskStatus.Done;
+        if (lane.ProjectId != SelectedProject?.Id || StartedNext(previous, moved) || !MoveLocally(moved, targetIndex, doneChanged)) ReloadTasks();
         return true;
     }
+
+    /// Whether finishing an item that repeats made the next one: the rule moved over to it. It's in another
+    /// lane, so moving the finished card alone isn't enough.
+    private static bool StartedNext(TaskItem? before, TaskItem moved) => before is not null && before.RepeatRule != moved.RepeatRule;
 
     public bool CanMoveTask(TaskItem task, int offset)
     {
@@ -1434,7 +1438,7 @@ public sealed class AppModel : INotifyPropertyChanged
         var previousStatus = task.Status;
         if (Attempt(() => Store.SetTaskStatus(task.Id, status)) is not { } moved) return;
         var doneChanged = previousStatus == TaskStatus.Done || moved.Status == TaskStatus.Done;
-        if (task.ProjectId != SelectedProject?.Id || !MoveLocally(moved, int.MaxValue, doneChanged)) ReloadTasks();
+        if (task.ProjectId != SelectedProject?.Id || StartedNext(task, moved) || !MoveLocally(moved, int.MaxValue, doneChanged)) ReloadTasks();
     }
 
     public void SetPriority(Priority priority, TaskItem task) => Save(task with { Priority = priority }, task);
