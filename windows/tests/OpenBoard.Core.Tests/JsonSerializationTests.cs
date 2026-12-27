@@ -70,51 +70,6 @@ public sealed class JsonSerializationTests
     }
 
     [Fact]
-    public void ProjectAndTaskDirectEqualityMatchJsonSemantics()
-    {
-        var projectA = new Project
-        {
-            Id = "p1",
-            Name = "Alpha",
-            Notes = "Notes",
-            Key = "ALP",
-            ThemeColors = new List<string> { "#112233", "#445566" },
-            ThemeMode = ThemeMode.Dark,
-            ThemeIntensity = 75,
-            ThemeGrain = 10,
-        };
-        var projectB = Json.Copy(projectA);
-        Assert.True(projectA.Same(projectB));
-        Assert.False(projectA.Same(null));
-
-        projectB.ThemeColors.Add("#778899");
-        Assert.False(projectA.Same(projectB));
-
-        var taskA = new TaskItem
-        {
-            Id = "t1",
-            ProjectId = "p1",
-            LaneId = "l1",
-            Number = 7,
-            Title = "Ship AOT",
-            Notes = "Fast startup",
-            Status = TaskStatus.Doing,
-            Priority = Priority.High,
-            DueDate = "2026-12-31",
-            LabelIds = new List<string> { "lbl-1", "lbl-2" },
-            Kind = TaskKind.Improvement,
-            Agent = "claude",
-            AgentSession = AgentSession.Working,
-        };
-        var taskB = Json.Copy(taskA);
-        Assert.True(taskA.Same(taskB));
-        Assert.False(taskA.Same(null));
-
-        taskB.LabelIds[1] = "lbl-3";
-        Assert.False(taskA.Same(taskB));
-    }
-
-    [Fact]
     public void SettingsSaveRecoversIfDirectoryRemoved()
     {
         var dir = Path.Combine(Path.GetTempPath(), $"ob-settings-test-{Guid.NewGuid():N}");

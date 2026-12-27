@@ -230,21 +230,7 @@ public sealed record Project
     public long ThemeIntensity { get; set; } = 50;
     public long ThemeGrain { get; set; }
 
-    public bool Same(Project? other) =>
-        other is not null
-        && Id == other.Id
-        && Name == other.Name
-        && Notes == other.Notes
-        && Archived == other.Archived
-        && SortOrder == other.SortOrder
-        && CreatedAt == other.CreatedAt
-        && Key == other.Key
-        && Icon == other.Icon
-        && Color == other.Color
-        && ThemeMode == other.ThemeMode
-        && ThemeIntensity == other.ThemeIntensity
-        && ThemeGrain == other.ThemeGrain
-        && (ThemeColors is null ? other.ThemeColors is null : other.ThemeColors is not null && ThemeColors.SequenceEqual(other.ThemeColors));
+    public bool Same(Project? other) => other is not null && Json.Same(this, other);
 }
 
 public sealed record Pin
@@ -357,29 +343,7 @@ public sealed record TaskItem
     [JsonConverter(typeof(AgentSessionConverter))]
     public AgentSession AgentSession { get; set; }
 
-    public bool Same(TaskItem? other) =>
-        other is not null
-        && Id == other.Id
-        && ProjectId == other.ProjectId
-        && LaneId == other.LaneId
-        && Number == other.Number
-        && Title == other.Title
-        && Notes == other.Notes
-        && Status == other.Status
-        && Priority == other.Priority
-        && DueDate == other.DueDate
-        && SortOrder == other.SortOrder
-        && CreatedAt == other.CreatedAt
-        && CompletedAt == other.CompletedAt
-        && CommitId == other.CommitId
-        && CommitDate == other.CommitDate
-        && Kind == other.Kind
-        && CycleId == other.CycleId
-        && ModuleId == other.ModuleId
-        && ArchivedAt == other.ArchivedAt
-        && Agent == other.Agent
-        && AgentSession == other.AgentSession
-        && (LabelIds is null ? other.LabelIds is null : other.LabelIds is not null && LabelIds.SequenceEqual(other.LabelIds));
+    public bool Same(TaskItem? other) => other is not null && Json.Same(this, other);
 }
 
 public sealed record TaskChange
