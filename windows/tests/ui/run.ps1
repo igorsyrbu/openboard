@@ -505,15 +505,19 @@ foreach ($theme in @('light', 'dark')) {
         if (-not (Test-Path $file)) { throw 'export wrote no file' }
         $json = Get-Content $file -Raw | ConvertFrom-Json
         if (-not $json.version) { throw 'export has no version' }
+        # A merge must keep items that were created after the export.
+        $added = Agent add WEB 'Created after export' --status todo
         Invoke-Ui 'menu-file'
         Invoke-Ui 'command-import'
         Wait 'import-question'
         Shot 'import-question' -Screen
-        Invoke-Ui 'Merge' --type Button
+        # Enter activates Merge without retaining a UI Automation reference to a closing button.
+        Keys 'enter'
         Wait 'import-complete'
         Shot 'import-complete' -Screen
-        Invoke-Ui 'OK' --type Button
+        Keys 'enter'
         Gone 'import-complete'
+        if ((Agent show $added.id).title -ne 'Created after export') { throw 'merge lost the new task' }
     }
 
     Step 'new project' {
