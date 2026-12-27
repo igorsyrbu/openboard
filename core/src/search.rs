@@ -26,6 +26,8 @@ struct IndexedProject {
     name: String,
     key: String,
     notes: String,
+    label_names: HashMap<String, String>,
+    module_names: HashMap<String, String>,
     modules: Vec<(Module, String)>,
     tasks: Vec<IndexedTask>,
 }
@@ -34,6 +36,7 @@ struct IndexedTask {
     task: TaskItem,
     id: String,
     title: String,
+    title_words: Vec<String>,
     notes: String,
     labels: Vec<String>,
     module: Option<String>,
@@ -95,6 +98,86 @@ impl SearchIndex {
         results.tasks = scored_tasks.into_iter().take(limit as usize).map(|(_, task)| task.clone()).collect();
         Ok(results)
     }
+    /// Updates one active task in-place (or removes it when archived) if the cached index matches
+    /// `(changes_before, data_version)`. Otherwise leaves the index stale so the next search rebuilds.
+    pub(crate) fn apply_task_change(&mut self, conn: &Connection, changes_before: u64, task: &TaskItem) {
+        let Ok(data_version) = conn.query_row("PRAGMA data_version", [], |row| row.get::<_, i64>(0)) else {
+            return;
+        };
+        if self.version != Some((changes_before, data_version)) {
+            return;
+        }
+        let Some(project) = self.projects.iter_mut().find(|p| p.project.id == task.project_id) else {
+            return;
+        };
+        if task.archived_at.is_some() {
+            project.tasks.retain(|t| t.task.id != task.id);
+        } else {
+            let attachments = match project.tasks.iter().find(|t| t.task.id == task.id) {
+                Some(existing) => existing.attachments.clone(),
+                None => {
+                    let Ok(rows) = db::attachments(conn, Some(&task.id)) else {
+                        return;
+                    };
+                    rows.into_iter().map(|a| a.filename.to_lowercase()).collect()
+                }
+            };
+            let updated = IndexedTask::from_task(
+                task.clone(),
+                &project.key,
+                &project.label_names,
+                &project.module_names,
+                attachments,
+            );
+            if let Some(existing) = project.tasks.iter_mut().find(|t| t.task.id == task.id) {
+                *existing = updated;
+            } else {
+                project.tasks.push(updated);
+            }
+        }
+        self.version = Some((conn.total_changes(), data_version));
+    }
+
+    /// Removes one task from the cached index if `(changes_before, data_version)` matches.
+    pub(crate) fn apply_task_remove(&mut self, conn: &Connection, changes_before: u64, task_id: &str) {
+        let Ok(data_version) = conn.query_row("PRAGMA data_version", [], |row| row.get::<_, i64>(0)) else {
+            return;
+        };
+        if self.version != Some((changes_before, data_version)) {
+            return;
+        }
+        for project in &mut self.projects {
+            let before = project.tasks.len();
+            project.tasks.retain(|t| t.task.id != task_id);
+            if project.tasks.len() != before {
+                break;
+            }
+        }
+        self.version = Some((conn.total_changes(), data_version));
+    }
+
+    /// Refreshes one task's indexed attachment filenames if `(changes_before, data_version)` matches.
+    pub(crate) fn apply_task_attachments(&mut self, conn: &Connection, changes_before: u64, task_id: &str) {
+        let Ok(data_version) = conn.query_row("PRAGMA data_version", [], |row| row.get::<_, i64>(0)) else {
+            return;
+        };
+        if self.version != Some((changes_before, data_version)) {
+            return;
+        }
+        let Ok(attachments) = db::attachments(conn, Some(task_id)) else {
+            return;
+        };
+        let names: Vec<String> = attachments.into_iter().map(|a| a.filename.to_lowercase()).collect();
+        for project in &mut self.projects {
+            if let Some(task) = project.tasks.iter_mut().find(|t| t.task.id == task_id) {
+                task.attachments = names;
+                self.version = Some((conn.total_changes(), data_version));
+                return;
+            }
+        }
+        // Task wasn't indexed (e.g. archived); still advance version cleanly.
+        self.version = Some((conn.total_changes(), data_version));
+    }
 }
 
 impl IndexedProject {
@@ -106,21 +189,16 @@ impl IndexedProject {
         let name = project.name.to_lowercase();
         let key = project.key.to_lowercase();
         let notes = project.notes.to_lowercase();
-        let labels: HashMap<_, _> =
+        let label_names: HashMap<_, _> =
             db::labels(conn, &project.id)?.into_iter().map(|label| (label.id, label.name.to_lowercase())).collect();
         let modules = db::modules(conn, Some(&project.id))?;
         let module_names: HashMap<_, _> =
-            modules.iter().map(|module| (module.id.as_str(), module.name.to_lowercase())).collect();
+            modules.iter().map(|module| (module.id.clone(), module.name.to_lowercase())).collect();
         let tasks = db::tasks_in_project(conn, &project.id)?
             .into_iter()
-            .map(|task| IndexedTask {
-                id: format!("{key}-{}", task.number),
-                title: task.title.to_lowercase(),
-                notes: task.notes.to_lowercase(),
-                labels: task.label_ids.iter().filter_map(|id| labels.get(id).cloned()).collect(),
-                module: task.module_id.as_deref().and_then(|id| module_names.get(id).cloned()),
-                attachments: attachments_by_task.get(&task.id).cloned().unwrap_or_default(),
-                task,
+            .map(|task| {
+                let attachments = attachments_by_task.get(&task.id).cloned().unwrap_or_default();
+                IndexedTask::from_task(task, &key, &label_names, &module_names, attachments)
             })
             .collect();
         let modules = modules
@@ -130,11 +208,33 @@ impl IndexedProject {
                 (module, text)
             })
             .collect();
-        Ok(Self { project, name, key, notes, modules, tasks })
+        Ok(Self { project, name, key, notes, label_names, module_names, modules, tasks })
     }
 }
 
 impl IndexedTask {
+    fn from_task(
+        task: TaskItem,
+        project_key: &str,
+        label_names: &HashMap<String, String>,
+        module_names: &HashMap<String, String>,
+        attachments: Vec<String>,
+    ) -> Self {
+        let title = task.title.to_lowercase();
+        let title_words =
+            title.split(|c: char| !c.is_alphanumeric()).filter(|part| !part.is_empty()).map(str::to_string).collect();
+        Self {
+            id: format!("{project_key}-{}", task.number),
+            title,
+            title_words,
+            notes: task.notes.to_lowercase(),
+            labels: task.label_ids.iter().filter_map(|id| label_names.get(id).cloned()).collect(),
+            module: task.module_id.as_deref().and_then(|id| module_names.get(id).cloned()),
+            attachments,
+            task,
+        }
+    }
+
     fn score(&self, words: &[String], in_project: impl Fn(&str) -> bool) -> Option<u64> {
         let mut score = 0;
         let mut hits_task = false;
@@ -146,7 +246,7 @@ impl IndexedTask {
                 80
             } else if self.title.starts_with(word) {
                 40
-            } else if self.title.split(|c: char| !c.is_alphanumeric()).any(|part| part.starts_with(word)) {
+            } else if self.title_words.iter().any(|part| part.starts_with(word)) {
                 30
             } else if self.title.contains(word) {
                 20
@@ -205,6 +305,66 @@ mod tests {
         store.remove_attachment(attached.id).unwrap();
         let after = store.search_tasks("invoice".into(), 10).unwrap();
         assert_eq!(after.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), vec![notes_task.id.as_str()]);
+
+        drop(store);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn incremental_index_tracks_edits_labels_archive_restore_with_attachments_and_delete() {
+        let root = std::env::temp_dir().join(format!("openboard-search-inc-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let src = root.join("design-spec.pdf");
+        std::fs::write(&src, b"%PDF-1.4").unwrap();
+
+        let store = ProjectStore::open(root.join("OpenBoard.sqlite").to_string_lossy().into_owned()).unwrap();
+        let project = store.create_project("Core".into()).unwrap();
+        let label = store.create_label(project.id.clone(), "Perf".into(), "blue".into()).unwrap();
+        let todo = store
+            .lanes(project.id.clone())
+            .unwrap()
+            .into_iter()
+            .find(|lane| lane.status == crate::model::TaskStatus::Todo)
+            .unwrap();
+
+        // Warm the index before any mutations so every subsequent check exercises incremental patching.
+        assert!(store.search_tasks("keyboard".into(), 10).unwrap().is_empty());
+
+        let task = store.create_task(todo.id, "Sidebar layout".into(), false).unwrap();
+        assert_eq!(store.search_tasks("sidebar".into(), 10).unwrap().len(), 1);
+
+        // Title edit + pre-split title_words prefix matching.
+        let edited = store
+            .update_task(crate::model::TaskItem {
+                title: "Sidebar keyboard".into(),
+                notes: "shortcut handling".into(),
+                ..task.clone()
+            })
+            .unwrap();
+        assert_eq!(store.search_tasks("key".into(), 10).unwrap().len(), 1);
+        assert_eq!(store.search_tasks("shortcut".into(), 10).unwrap().len(), 1);
+
+        // Label update.
+        store.set_task_labels(edited.id.clone(), vec![label.id]).unwrap();
+        assert_eq!(store.search_tasks("perf".into(), 10).unwrap().len(), 1);
+
+        // Attachment indexing survives archive -> restore.
+        store.add_attachment(edited.id.clone(), src.to_string_lossy().into_owned(), None).unwrap();
+        assert_eq!(store.search_tasks("design-spec".into(), 10).unwrap().len(), 1);
+
+        store.archive_task(edited.id.clone()).unwrap();
+        assert!(store.search_tasks("design-spec".into(), 10).unwrap().is_empty());
+        assert!(store.search_tasks("keyboard".into(), 10).unwrap().is_empty());
+
+        store.restore_task(edited.id.clone()).unwrap();
+        assert_eq!(store.search_tasks("keyboard".into(), 10).unwrap().len(), 1);
+        let restored_hits = store.search_tasks("design-spec".into(), 10).unwrap();
+        assert_eq!(restored_hits.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), vec![edited.id.as_str()]);
+
+        // Delete removes task from index immediately.
+        store.delete_task(edited.id).unwrap();
+        assert!(store.search_tasks("keyboard".into(), 10).unwrap().is_empty());
+        assert!(store.search_tasks("design-spec".into(), 10).unwrap().is_empty());
 
         drop(store);
         std::fs::remove_dir_all(&root).unwrap();

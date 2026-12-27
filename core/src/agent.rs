@@ -674,15 +674,21 @@ fn project_by_key(store: &ProjectStore, key: &str) -> Result<Project, CoreError>
 
 /// `WEB-12` → the project's context and the task.
 fn find_task(store: &ProjectStore, id: &str) -> Result<(Context, TaskItem), CoreError> {
+    let (project, task) = find_task_bare(store, id)?;
+    Ok((Context::load(store, project)?, task))
+}
+
+/// `WEB-12` → the project and the task, without loading lanes, labels, or modules.
+fn find_task_bare(store: &ProjectStore, id: &str) -> Result<(Project, TaskItem), CoreError> {
     let id = id.trim();
     let (key, number) = id
         .rsplit_once('-')
         .and_then(|(key, number)| number.parse::<i64>().ok().map(|number| (key, number)))
         .ok_or_else(|| CoreError::invalid(format!("'{id}' is not a task id. Ids look like WEB-12.")))?;
-    let context = Context::load(store, project_by_key(store, key)?)?;
-    let task = crate::db::task_by_number(&store.connection(), &context.project.id, number)?
+    let project = project_by_key(store, key)?;
+    let task = crate::db::task_by_number(&store.connection(), &project.id, number)?
         .ok_or_else(|| CoreError::invalid(format!("No task {id}.")))?;
-    Ok((context, task))
+    Ok((project, task))
 }
 
 fn parse_priority(text: &str) -> Result<Priority, CoreError> {
@@ -708,8 +714,7 @@ fn list_projects(store: &ProjectStore) -> Result<Value, CoreError> {
 
 fn project_json(store: &ProjectStore, project: Project) -> Result<Value, CoreError> {
     let context = Context::load(store, project)?;
-    let tasks = store.tasks(context.project.id.clone())?;
-    let open = tasks.iter().filter(|task| task.status != TaskStatus::Done).count();
+    let (open, done) = crate::db::task_counts_in_project(&store.connection(), &context.project.id)?;
     Ok(json!({
         "key": context.project.key,
         "name": context.project.name,
@@ -717,7 +722,7 @@ fn project_json(store: &ProjectStore, project: Project) -> Result<Value, CoreErr
         "color": context.project.color,
         "repository": store.project_repository(context.project.id.clone())?,
         "open_tasks": open,
-        "done_tasks": tasks.len() - open,
+        "done_tasks": done,
         "lanes": context.lanes.iter().map(|lane| json!({ "name": lane.name, "status": lane.status.as_str() })).collect::<Vec<_>>(),
         "labels": context.labels.iter().map(|label| label.name.clone()).collect::<Vec<_>>(),
         "modules": context.modules.iter().map(|module| module.name.clone()).collect::<Vec<_>>(),
@@ -977,26 +982,36 @@ fn get_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     Ok(value)
 }
 
+#[derive(serde::Serialize)]
+struct HistoryEntryJson {
+    change: String,
+    at: i64,
+    field: String,
+    from: String,
+    to: String,
+    actor: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    outcome: String,
+}
+
 /// A task's History as agents see it. `change` (`t12`) is what `restore_change` takes.
-fn task_history(store: &ProjectStore, task: &TaskItem, actor: Option<&str>) -> Result<Vec<Value>, CoreError> {
+fn task_history(
+    store: &ProjectStore,
+    task: &TaskItem,
+    actor: Option<&str>,
+) -> Result<Vec<HistoryEntryJson>, CoreError> {
     Ok(store
         .task_history(task.id.clone())?
         .into_iter()
         .filter(|change| actor.is_none_or(|actor| change.actor == actor))
-        .map(|change| {
-            let mut entry = json!({
-                "change": format!("t{}", change.seq),
-                "at": change.at,
-                "field": change.field,
-                "from": change.old_value,
-                "to": change.new_value,
-                "actor": change.actor,
-            });
-            // Only changes from another device have one: `older` ones weren't applied.
-            if !change.outcome.is_empty() {
-                entry["outcome"] = json!(change.outcome);
-            }
-            entry
+        .map(|change| HistoryEntryJson {
+            change: format!("t{}", change.seq),
+            at: change.at,
+            field: change.field,
+            from: change.old_value,
+            to: change.new_value,
+            actor: change.actor,
+            outcome: change.outcome,
         })
         .collect())
 }
@@ -1007,8 +1022,8 @@ fn get_history(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     let id = args.required("id")?;
     let actor = args.text("actor").filter(|actor| !actor.is_empty());
     if id.contains('-') {
-        let (context, task) = find_task(store, &id)?;
-        let name = format!("{}-{}", context.project.key, task.number);
+        let (project, task) = find_task_bare(store, &id)?;
+        let name = format!("{}-{}", project.key, task.number);
         return Ok(json!({ "id": name, "history": task_history(store, &task, actor.as_deref())? }));
     }
     let project = project_by_key(store, &id)?;
@@ -1023,10 +1038,17 @@ fn search_tasks(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     let limit = args.0.get("limit").and_then(Value::as_u64).unwrap_or(20).min(100) as u32;
     let found = store.search(args.required("query")?, limit)?;
     let projects = store.projects(false)?;
+    let mut contexts: std::collections::HashMap<String, Context> = std::collections::HashMap::new();
     let mut results = Vec::new();
     for task in found.tasks {
+        if let Some(context) = contexts.get(&task.project_id) {
+            results.push(context.task_json(&task, false));
+            continue;
+        }
         if let Some(project) = projects.iter().find(|project| project.id == task.project_id) {
-            results.push(Context::load(store, project.clone())?.task_json(&task, false));
+            let context = Context::load(store, project.clone())?;
+            results.push(context.task_json(&task, false));
+            contexts.insert(task.project_id.clone(), context);
         }
     }
     Ok(json!(results))
@@ -1085,21 +1107,32 @@ fn prepare_task(store: &ProjectStore, context: &Context, args: &Args) -> Result<
 }
 
 fn execute_prepared_task(store: &ProjectStore, context: &Context, prepared: PreparedTask) -> Result<Value, CoreError> {
-    let created = store.create_task(prepared.lane_id, prepared.title, prepared.top)?;
-    let task = TaskItem {
+    let patch = TaskItem {
+        id: String::new(),
+        project_id: context.project.id.clone(),
+        lane_id: prepared.lane_id.clone(),
+        title: prepared.title.clone(),
         notes: prepared.notes,
-        priority: prepared.priority.unwrap_or(created.priority),
-        kind: prepared.kind.unwrap_or(created.kind),
+        status: TaskStatus::Todo,
+        priority: prepared.priority.unwrap_or(Priority::NoPriority),
         due_date: prepared.due_date,
+        sort_order: 0,
+        created_at: 0,
+        completed_at: None,
         commit_id: prepared.commit_id,
         commit_date: prepared.commit_date,
+        label_ids: Vec::new(),
+        kind: prepared.kind.unwrap_or(TaskKind::Task),
+        cycle_id: None,
         module_id: prepared.module_id,
-        ..created.clone()
+        archived_at: None,
+        agent: String::new(),
+        agent_session: crate::model::AgentSession::None,
+        agent_claim: String::new(),
+        number: 0,
     };
-    let mut task = if task != created { store.update_task(task)? } else { task };
-    if let Some(labels) = prepared.labels.filter(|labels| !labels.is_empty()) {
-        task = store.set_task_labels(task.id.clone(), labels)?;
-    }
+    let task =
+        store.create_task_with_details(prepared.lane_id, prepared.title, prepared.top, patch, prepared.labels)?;
     Ok(context.task_json(&task, true))
 }
 
@@ -1629,7 +1662,7 @@ pub fn handle_mcp(store: &Arc<ProjectStore>, message: &Value) -> Option<Value> {
             // Tool errors are answers the agent can read and fix, not protocol errors.
             let (text, is_error) = if let Some(tool) = TOOLS.iter().find(|tool| tool.name == name) {
                 match missing_argument(tool, &args).map_or_else(|| call(store, name, &args), Err) {
-                    Ok(value) => (serde_json::to_string_pretty(&value).unwrap_or_default(), false),
+                    Ok(value) => (serde_json::to_string(&value).unwrap_or_default(), false),
                     Err(error) => (error.to_string(), true),
                 }
             } else {
@@ -3175,5 +3208,53 @@ mod tests {
 
         drop(store);
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn create_task_with_details_writes_fields_labels_and_compact_mcp_json() {
+        let store = self::store();
+        let project = store.create_project("Alpha".into()).unwrap();
+        store.create_label(project.id.clone(), "Perf".into(), "blue".into()).unwrap();
+
+        let mcp_call = |name: &str, arguments: Value| {
+            let msg = json!({
+                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": { "name": name, "arguments": arguments }
+            });
+            handle_mcp(&store, &msg).unwrap()["result"].clone()
+        };
+
+        let created_res = mcp_call(
+            "create_task",
+            json!({
+                "project": project.key,
+                "title": "Single tx create",
+                "notes": "Initial notes",
+                "priority": "high",
+                "type": "improvement",
+                "due": "2026-12-31",
+                "labels": ["Perf"],
+            }),
+        );
+        assert_eq!(created_res["isError"], false, "{created_res}");
+        let raw_text = created_res["content"][0]["text"].as_str().unwrap();
+        assert!(!raw_text.contains('\n'), "expected compact MCP JSON, got: {raw_text}");
+
+        let created: Value = serde_json::from_str(raw_text).unwrap();
+        let id = created["id"].as_str().unwrap().to_string();
+        assert_eq!(created["notes"], "Initial notes");
+        assert_eq!(created["priority"], "high");
+        assert_eq!(created["type"], "improvement");
+        assert_eq!(created["due"], "2026-12-31");
+        assert_eq!(created["labels"], json!(["Perf"]));
+
+        // get_history uses find_task_bare + HistoryEntryJson (omits empty outcome).
+        let history_res = mcp_call("get_history", json!({ "id": id }));
+        assert_eq!(history_res["isError"], false, "{history_res}");
+        let history_json: Value = serde_json::from_str(history_res["content"][0]["text"].as_str().unwrap()).unwrap();
+        let entries = history_json["history"].as_array().unwrap();
+        assert!(entries.len() >= 2, "{entries:?}");
+        assert!(entries.iter().all(|e| e.get("outcome").is_none()), "{entries:?}");
+        assert!(entries.iter().all(|e| e["change"].as_str().is_some_and(|s| s.starts_with('t'))));
     }
 }
