@@ -71,7 +71,7 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "next_task",
-        description: "Return the top open work item in To Do, ordered by priority (urgent first), earliest due date, and board position. Pass project to limit to one project, or omit to pick across all projects.",
+        description: "Return the top unblocked open work item in To Do, ordered by priority (urgent first), earliest due date, and board position. Pass project to limit to one project, or omit to pick across all projects.",
         schema: || {
             json!({
                 "type": "object",
@@ -1290,6 +1290,11 @@ fn next_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
         _ => 4,
     };
 
+    let blocked_ids: HashSet<String> = store
+        .blocked_task_ids(if single_project { projects.first().map(|p| p.id.clone()) } else { None })?
+        .into_iter()
+        .collect();
+
     type RankKey = (u8, u8, String, i64, i64);
     let mut best: Option<(RankKey, Value)> = None;
     for project in projects {
@@ -1317,7 +1322,10 @@ fn next_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
         let todo_lane_ids: Vec<&str> =
             context.lanes.iter().filter(|lane| lane.status == TaskStatus::Todo).map(|lane| lane.id.as_str()).collect();
         for task in store.tasks(context.project.id.clone())? {
-            if task.archived_at.is_some() || !todo_lane_ids.contains(&task.lane_id.as_str()) {
+            if task.archived_at.is_some()
+                || !todo_lane_ids.contains(&task.lane_id.as_str())
+                || blocked_ids.contains(&task.id)
+            {
                 continue;
             }
             if let Some(ref id) = label_id
@@ -3006,6 +3014,41 @@ mod tests {
         // CLI parses `openboard next WEB --label Bug`
         let parsed = parse_command(&["next".into(), "WEB".into(), "--label".into(), "Bug".into()]).unwrap();
         assert_eq!(parsed, Command::Tool("next_task", json!({ "project": "WEB", "label": "Bug" })));
+    }
+
+    #[test]
+    fn next_task_skips_blocked_items_until_blocker_finishes() {
+        let store = ProjectStore::open(":memory:".into()).unwrap();
+        let demo = store.create_project("Demo".into()).unwrap();
+        store.update_project(Project { key: "DEMO".into(), ..demo }).unwrap();
+        let ops = store.create_project("Ops".into()).unwrap();
+        store.update_project(Project { key: "OPS".into(), ..ops }).unwrap();
+
+        call(&store, "create_task", &json!({ "project": "DEMO", "title": "Blocker", "status": "todo", "priority": "low" })).unwrap();
+        call(&store, "create_task", &json!({ "project": "DEMO", "title": "Blocked high", "status": "todo", "priority": "high" })).unwrap();
+        call(&store, "link_task", &json!({ "id": "DEMO-1", "kind": "blocks", "target": "DEMO-2" })).unwrap();
+
+        // Single-project and cross-project calls both skip DEMO-2 and return DEMO-1.
+        let next = call(&store, "next_task", &json!({ "project": "DEMO" })).unwrap();
+        assert_eq!(next["id"], "DEMO-1");
+        let any = call(&store, "next_task", &json!({})).unwrap();
+        assert_eq!(any["id"], "DEMO-1");
+
+        // Moving the blocker to doing leaves only a blocked item in To Do -> null.
+        call(&store, "update_task", &json!({ "id": "DEMO-1", "status": "doing" })).unwrap();
+        assert_eq!(call(&store, "next_task", &json!({ "project": "DEMO" })).unwrap(), Value::Null);
+        assert_eq!(call(&store, "next_task", &json!({})).unwrap(), Value::Null);
+
+        // Cross-project blocker also blocks DEMO-2 until finished.
+        call(&store, "create_task", &json!({ "project": "OPS", "title": "External blocker", "status": "doing" })).unwrap();
+        call(&store, "link_task", &json!({ "id": "OPS-1", "kind": "blocks", "target": "DEMO-2" })).unwrap();
+        call(&store, "update_task", &json!({ "id": "DEMO-1", "status": "done" })).unwrap();
+        assert_eq!(call(&store, "next_task", &json!({ "project": "DEMO" })).unwrap(), Value::Null);
+
+        // Archiving the external blocker unblocks DEMO-2.
+        call(&store, "archive_task", &json!({ "id": "OPS-1" })).unwrap();
+        let unblocked = call(&store, "next_task", &json!({ "project": "DEMO" })).unwrap();
+        assert_eq!(unblocked["id"], "DEMO-2");
     }
 
     #[test]

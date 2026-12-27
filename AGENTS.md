@@ -26,7 +26,7 @@ openboard tasks WEB [--status doing] [--label Bug] [--module Launch] [--blocked]
               [--agent claude] [--session working]
                                                     open work items in board order (--blocked shows only blocked items,
                                                     --all adds done, --archived lists the archived ones instead)
-openboard next [WEB] [--label Bug] [--module Launch] top open To Do item by priority, due date, and position
+openboard next [WEB] [--label Bug] [--module Launch] top open unblocked To Do item by priority, due date, and position
 openboard show WEB-12                               one item with notes, links, attachments, and change history (each entry includes `actor`)
 openboard search "header bug" [--limit 20]          search every project
 openboard add WEB "Title" [--notes …] [--status todo] [--priority high] [--type bug]
