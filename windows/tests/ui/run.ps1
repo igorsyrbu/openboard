@@ -146,10 +146,15 @@ foreach ($theme in @('light', 'dark')) {
     }
 
     Step 'task panel details and history' {
+        Agent connect WEB-7 github 'example/repo#42' | Out-Null
         Invoke-Ui 'card-WEB-7'
         Wait 'task-panel'
         Ui wait-for 'panel-id' --value 'WEB-7' --timeout 10000 | Out-Null
         Wait 'panel-title'
+        Wait 'outside-link-github'
+        if ((Ui get-property 'outside-link-github' --property Name) -notmatch 'github example/repo#42') {
+            throw 'The task panel should show the linked GitHub issue'
+        }
         Shot 'task-panel'
         Invoke-Ui 'panel-tab-history'
         Wait 'panel-history'

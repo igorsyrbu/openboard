@@ -32,6 +32,7 @@ internal readonly record struct ClaimTaskReq(string Id, string Agent, string? Cl
 internal readonly record struct ReleaseTaskReq(string Id, string? Agent, string? Claim);
 internal readonly record struct SetAgentSessionReq(string Id, string Session, string? Agent, string? Claim);
 internal readonly record struct TaskIdReq(string TaskId);
+internal readonly record struct OutsideLinksReq(string TaskId, string? Connector);
 internal readonly record struct OptTaskIdReq(string? TaskId);
 internal readonly record struct RestoreChangeReq(string Change);
 internal readonly record struct CreateItemLinkReq(string SourceItem, LinkKind Kind, string? TargetItem, string? TargetRef);
@@ -116,6 +117,7 @@ internal readonly record struct ImportedFileReq(string ImportedFile);
 [JsonSerializable(typeof(ReleaseTaskReq))]
 [JsonSerializable(typeof(SetAgentSessionReq))]
 [JsonSerializable(typeof(TaskIdReq))]
+[JsonSerializable(typeof(OutsideLinksReq))]
 [JsonSerializable(typeof(OptTaskIdReq))]
 [JsonSerializable(typeof(RestoreChangeReq))]
 [JsonSerializable(typeof(CreateItemLinkReq))]
