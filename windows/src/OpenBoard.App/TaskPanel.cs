@@ -45,7 +45,6 @@ public sealed class TaskPanel
     private readonly Button clearDue;
     private readonly FlowPanel labels = new() { Spacing = 4 };
     private readonly StackPanel agent = new() { Orientation = Orientation.Horizontal, Spacing = 8 };
-    private FrameworkElement? agentRow;
     private readonly Button saveNotes;
     private readonly Button attachImage;
     private readonly StackPanel noteImages = new() { Spacing = 8, Visibility = Visibility.Collapsed };
@@ -206,7 +205,7 @@ public sealed class TaskPanel
             Property("Labels", "", labels),
             Property("Due date", "", Ui.Columns("*,auto,auto", due, today, clearDue)),
             Property("Module", "", module),
-            agentRow = Property("Agent", "\uE945", agent));
+            Property("Agent", "\uE945", agent));
         var notesGroup = Ui.Column(6,
             Ui.Columns("*,auto,auto", notesHeading, attachImage, saveNotes),
             notes.Element,
@@ -430,18 +429,24 @@ public sealed class TaskPanel
         }
     }
 
-    /// Who holds the item. Agents claim; here a person can only hand a held item back.
+    /// Who holds the item. Agents claim; here a person can hand a held item back, or start one no
+    /// agent holds in the Claude desktop app, where the session claims it.
     private void RenderAgent(TaskItem task)
     {
         agent.Children.Clear();
-        if (agentRow is not null) agentRow.Visibility = task.Agent.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-        if (task.Agent.Length == 0) return;
         var state = task.AgentSession == AgentSession.None ? "" : $" · {task.AgentSession.Title()}";
-        agent.Children.Add(Ui.Text(task.Agent + state, 13, null, Ui.TextSecondary).Id("panel-agent"));
+        agent.Children.Add(task.Agent.Length == 0
+            ? Ui.Text("None", 13, null, Ui.TextTertiary).Id("panel-agent")
+            : Ui.Text(task.Agent + state, 13, null, Ui.TextSecondary).Id("panel-agent"));
+        // The task this row was drawn for, not whatever is selected by the time of the click.
         if (task.AgentSession.Holds())
         {
-            // The task this row was drawn for, not whatever is selected by the time of the click.
             agent.Children.Add(Ui.Button("Release", () => Model.ReleaseTask(task)).Tip($"Hand it back from {task.Agent} so another agent can claim it").Id("panel-release-agent"));
+        }
+        else
+        {
+            agent.Children.Add(Ui.Button("Start in Claude", () => Model.StartInClaude(task), glyph: "\uE768")
+                .Tip("Open a new Claude Code session for this work item in the Claude desktop app (Ctrl+Alt+C)").Id("panel-start-claude"));
         }
     }
 

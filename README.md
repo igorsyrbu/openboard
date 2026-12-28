@@ -118,6 +118,11 @@ Settings › General › “Add openboard to PATH” makes it available in every
 To connect an MCP client on Windows, use the full path to `bin\openboard.exe` as the
 command and `mcp` as its only argument. It uses the same local database as the app.
 
+**Start in Claude** on a work item (the task panel's Agent row, the Task menu, or Ctrl+Alt+C) opens
+a new Code session for it in the Claude desktop app, in the project's linked Git working tree. The
+session reads, claims, and finishes the item with `bin\openboard.exe`, so it needs no MCP server and
+no command-line sign-in. Confirm the folder and send the prompt there.
+
 ### WSL
 
 From WSL, run the Windows `bin\openboard.exe` directly through WSL interop rather than installing

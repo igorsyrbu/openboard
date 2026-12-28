@@ -106,6 +106,9 @@ public sealed record PaletteCommand(string Id, string Title, string Glyph, strin
                 C("task-archive", $"Archive {id}", "", null, "hide remove task", m => m.ArchiveTask(task)),
                 C("task-delete", $"Delete {id}…", "", null, "remove task", m => m.RequestDelete(task)),
             });
+            if (model.CanStartInClaude(task))
+                commands.Add(C("task-claude", $"Start {id} in Claude", "\uE768", "Ctrl+Alt+C", "agent session code desktop ai work",
+                    m => m.StartInClaude(task)));
             if (task.AgentSession.Holds())
                 commands.Add(C("task-release", $"Release {id} from {task.Agent}", "\uE945", "Ctrl+Alt+L", "agent claim unclaim",
                     m => m.ReleaseTask(task)));

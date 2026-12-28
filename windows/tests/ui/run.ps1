@@ -96,6 +96,7 @@ foreach ($theme in @('light', 'dark')) {
     $env:APP_SEED = '1'
     $env:APP_SET = "appearance=$theme,launchPage=home"
     $env:APP_PICK_FILE = Join-Path $folder 'export.json'
+    $env:APP_OPEN_LINK = Join-Path $folder 'link.txt'
     $process = Start-Process -FilePath $exe -PassThru
     $script:appId = "$($process.Id)"
     $script:window = $null
@@ -155,6 +156,26 @@ foreach ($theme in @('light', 'dark')) {
         Wait 'panel-history'
         Shot 'task-history'
         Invoke-Ui 'panel-tab-details'
+    }
+
+    Step 'start a work item in Claude' {
+        $file = $env:APP_OPEN_LINK
+        # The seed has an agent hold WEB-7, so its panel offers Release, not Start in Claude.
+        Wait 'panel-release-agent'
+        Gone 'panel-start-claude'
+        Invoke-Ui 'card-WEB-4'
+        Ui wait-for 'panel-id' --value 'WEB-4' --timeout 10000 | Out-Null
+        Wait 'panel-start-claude'
+        Gone 'panel-release-agent'
+        Shot 'start-in-claude'
+        Invoke-Ui 'panel-start-claude'
+        Start-Sleep -Seconds 1
+        if (-not (Test-Path $file)) { throw 'Start in Claude wrote no link' }
+        $link = Get-Content $file -Raw
+        if (-not $link.StartsWith('claude://code/new?q=')) { throw "Unexpected link: $link" }
+        if ([Uri]::UnescapeDataString($link) -notmatch 'show WEB-4') { throw "The link doesn't name the work item: $link" }
+        Invoke-Ui 'card-WEB-7'
+        Ui wait-for 'panel-id' --value 'WEB-7' --timeout 10000 | Out-Null
     }
 
     Step 'edit the title in the panel' {

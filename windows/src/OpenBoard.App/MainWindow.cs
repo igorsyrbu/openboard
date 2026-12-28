@@ -160,6 +160,7 @@ public sealed class MainWindow : Window
 
         model.PropertyChanged += OnModelChanged;
         model.Reloaded += Invalidate;
+        model.ClaudeSessionRequested += task => _ = StartInClaude(task);
         Settings.Changed += OnSettingChanged;
         Root.ActualThemeChanged += (_, _) =>
         {
@@ -965,6 +966,21 @@ public sealed class MainWindow : Window
         "OpenBoard ships an openboard command next to the app. Agents read and change work items with it, or with its MCP server:\n\n" +
         "claude mcp add openboard -- openboard mcp\n\nTurn on Settings › General › “Add openboard to PATH” to use it from any terminal. " +
         "Every change shows in the app within a second, and each edit is kept in the work item's History.");
+
+    /// Opens a new Claude Code session for the work item in the Claude desktop app. A test run starts
+    /// no other app: it writes the link to the file APP_OPEN_LINK names instead.
+    private async Task StartInClaude(TaskItem task)
+    {
+        if (Model.ClaudeSessionLink(task, CommandPath.Executable) is not { } link) return;
+        if (Launch.IsTest)
+        {
+            if (Environment.GetEnvironmentVariable("APP_OPEN_LINK") is { Length: > 0 } file) File.WriteAllText(file, link);
+            return;
+        }
+        if (await Launcher.LaunchUriAsync(new Uri(link))) return;
+        await ShowAlert("Claude didn't open",
+            "Starting a work item in Claude needs the Claude desktop app. Install it, sign in, and try again.");
+    }
 
     private async Task ShowAlert(string title, string message)
     {
