@@ -21,7 +21,7 @@ const post = (path, data) => fetch(origin + path, {method:'POST', redirect:'manu
 let server, lines;
 async function login(keys, badVerifier = false) {
     server.stdin.write('pair ' + keys + '\n');
-    const [, id, secret] = (await lines.next()).value.match(/^Grant (\w+).*: (\S+)$/);
+    const [, id, secret] = (await lines.next()).value.match(/^Grant ([\w-]+) for .*: (\S+)$/);
     const code_verifier = randomBytes(32).toString('base64url');
     const code_challenge = createHash('sha256').update(code_verifier).digest('base64url');
     const client_id = 'connect';
