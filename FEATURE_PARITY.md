@@ -22,14 +22,14 @@ in any app; every ❌ below is an absent feature, not a broken one.
 
 ## Summary
 
-Counts generated mechanically from the tables below (128 feature rows; a cell's first
+Counts generated mechanically from the tables below (129 feature rows; a cell's first
 symbol decides it, so "❌ GUI · ✅ CLI" counts as ❌).
 
 | Platform | ✅ Full | ◐ Partial | ❌ Missing in GUI | Rows |
 |---|---|---|---|---|
-| macOS | 104 | 11 | 13 | 128 |
-| Windows | 96 | 21 | 11 | 128 |
-| Linux | 41 | 52 | 35 | 128 |
+| macOS | 104 | 11 | 14 | 129 |
+| Windows | 97 | 21 | 11 | 129 |
+| Linux | 41 | 52 | 36 | 129 |
 
 Headline gaps:
 
@@ -184,6 +184,7 @@ Headline gaps:
 | Delete archived task for good | ✅ always confirms (ignores the delete setting) | ✅ inline confirm | ✅ confirms |
 | Agent chip / held-by display | ✅ card, row, panel (blocked highlighted on card/row) | ✅ card, row, panel | ✅ card, row, panel |
 | Release a held task from GUI | ✅ panel, menus, palette, ⌥⌘L | ✅ panel, menus, palette, Ctrl+Alt+L | ✅ panel button and card menu |
+| Start a work item in the Claude desktop app | ❌ | ✅ panel button, menus, palette, Ctrl+Alt+C: opens a new Code session by its `claude://code/new` link in the linked working tree, with the item and the `openboard` command in the prompt (no MCP server); the person confirms the folder and sends the prompt there, and the session claims the item | ❌ |
 | Claim a task / set yourself Working or Blocked in GUI | ❌ by design (apps never claim) | ❌ by design | ❌ by design |
 
 ## 9. Settings, appearance, themes & app icon

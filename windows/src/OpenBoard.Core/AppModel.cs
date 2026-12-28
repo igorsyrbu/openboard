@@ -1514,6 +1514,31 @@ public sealed class AppModel : INotifyPropertyChanged
         ReloadTasks();
     }
 
+    /// Raised when a new Claude Code session is asked for a work item. The window opens the link;
+    /// the model only says which item.
+    public event Action<TaskItem>? ClaudeSessionRequested;
+
+    /// An item an agent holds can't be started: the session's claim would be refused.
+    public bool CanStartInClaude(TaskItem task) => !task.AgentSession.Holds();
+
+    /// Asks for a new Claude Code session in the Claude desktop app for a work item. The app still
+    /// never claims: the session claims the item itself, with the openboard command.
+    public void StartInClaude(TaskItem task)
+    {
+        if (CanStartInClaude(task)) ClaudeSessionRequested?.Invoke(task);
+    }
+
+    /// The link that opens that session: in the project's linked Git working tree when it has one,
+    /// with a prompt that names the item and the openboard command at `executablePath`. A store other
+    /// than the default one is named in the prompt, so the session writes where this app reads.
+    public string? ClaudeSessionLink(TaskItem task, string executablePath)
+    {
+        if (Attempt(() => Store.Repository(task.ProjectId)) is not { } repository) return null;
+        var isDefaultStore = string.Equals(Path.GetFullPath(StorePath), Path.GetFullPath(ProjectStore.DefaultPath()),
+            StringComparison.OrdinalIgnoreCase);
+        return ClaudeSession.For(Identifier(task), task.Title, executablePath, repository, isDefaultStore ? null : StorePath);
+    }
+
     public void RestoreTask(TaskItem task)
     {
         Attempt(() => Store.RestoreTask(task.Id));

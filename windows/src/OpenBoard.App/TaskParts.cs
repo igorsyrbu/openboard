@@ -218,6 +218,7 @@ public static class Parts
             {
                 if (pinned) model.Unpin(PinKind.Task, task.Id); else model.PinItem(PinKind.Task, task.Id);
             }, pinned ? "" : "", "task-menu-pin"),
+            model.CanStartInClaude(task) ? Ui.Item("Start in Claude", () => model.StartInClaude(task), "\uE768", "task-menu-start-claude") : null,
             task.AgentSession.Holds() ? Ui.Item($"Release from {task.Agent}", () => model.ReleaseTask(task), "\uE945", "task-menu-release") : null,
             Ui.Item("Archive", () => model.ArchiveTask(task), "", "task-menu-archive"),
             Ui.Item("Delete Task…", () => model.RequestDelete(task), "", "task-menu-delete"));

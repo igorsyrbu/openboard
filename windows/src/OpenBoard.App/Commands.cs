@@ -174,6 +174,8 @@ public static class Commands
             C("mark-done", "Mark as Done", "", VirtualKey.Enter, Ctrl,
                 () => model.SelectedTask is { Status: not TaskStatus.Done }, () => WithTask(t => model.SetTaskStatus(TaskStatus.Done, t))),
             null,
+            C("start-claude", "Start in Claude", "\uE768", VirtualKey.C, CtrlAlt,
+                () => model.SelectedTask is { } t && model.CanStartInClaude(t), () => WithTask(model.StartInClaude)),
             C("release-task", "Release from Agent", "\uE945", VirtualKey.L, CtrlAlt,
                 () => model.SelectedTask is { } t && t.AgentSession.Holds(), () => WithTask(model.ReleaseTask)),
             C("archive-task", "Archive Task", "", VirtualKey.None, None, HasTask, () => WithTask(model.ArchiveTask)),
