@@ -43,3 +43,14 @@ jobs:
       - name: Tests
         run: cargo test --locked
         working-directory: core
+      - name: Connect sample
+        working-directory: samples/connect
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/core/target
+        run: |
+          (cd ../../core && cargo build --locked --bin openboard)
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+          cargo build --locked
+          node test.mjs "$CARGO_TARGET_DIR/debug/openboard" "$CARGO_TARGET_DIR/debug/openboard-connect"
