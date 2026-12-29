@@ -461,6 +461,132 @@ pub(crate) fn since(
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
+/// Recent task changes as a person sees them: `WEB-12`, lane and label names, current title, and
+/// only the fields shown in the task panel. A brief view of the feed (`list_changes`).
+///
+/// Without `since`, the last 50 entries; with it, every entry after that change number. `project_id`,
+/// `actor`, and `not_actor` filter the rows (`""` leaves a filter out). The answer is
+/// `{"changes": [...], "latest": SEQ}`, where `latest` is the newest change number in the feed.
+pub(crate) fn brief(
+    conn: &Connection,
+    since: Option<i64>,
+    project_id: &str,
+    actor: &str,
+    not_actor: &str,
+) -> Result<Value, CoreError> {
+    let since = since.unwrap_or(-1);
+    let limit = if since < 0 { 50 } else { -1 };
+    let mut statement = conn.prepare_cached(
+        "SELECT seq, at, actor, entity_id, project_id, op, field, old, new
+         FROM change_feed
+         WHERE entity = 'task'
+           AND (op IN ('create', 'archive', 'restore')
+                OR (op = 'set' AND field IN
+                    ('title', 'notes', 'status', 'lane_id', 'priority', 'kind', 'due_date', 'label_ids', 'module_id')))
+           AND (?1 = '' OR project_id = ?1)
+           AND (?2 = '' OR lower(actor) = ?2)
+           AND (?3 = '' OR lower(actor) != ?3)
+           AND (?4 < 0 OR seq > ?4)
+         ORDER BY seq DESC
+         LIMIT ?5",
+    )?;
+    type Row = (i64, i64, String, String, String, String, String, String, String);
+    let rows: Vec<Row> = statement
+        .query_map(params![project_id, actor, not_actor, since, limit], |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+                row.get(5)?,
+                row.get(6)?,
+                row.get(7)?,
+                row.get(8)?,
+            ))
+        })?
+        .collect::<Result<_, _>>()?;
+
+    let names = |sql: &str| -> Result<HashMap<String, String>, CoreError> {
+        let mut map = HashMap::new();
+        let mut statement = conn.prepare(sql)?;
+        let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        for row in rows {
+            let (id, name) = row?;
+            map.insert(id, name);
+        }
+        Ok(map)
+    };
+    let projects = names("SELECT id, key FROM project")?;
+    let lanes = names("SELECT id, name FROM lane")?;
+    let labels = names("SELECT id, name FROM label")?;
+    let modules = names("SELECT id, name FROM module")?;
+
+    let mut tasks: HashMap<String, (i64, String, String)> = HashMap::new();
+    let mut statement = conn.prepare("SELECT id, project_id, number, title FROM task")?;
+    let task_rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))?;
+    for row in task_rows {
+        let (id, project_id, number, title) = row?;
+        tasks.insert(id, (number, title, project_id));
+    }
+
+    let parsed = |text: &str| serde_json::from_str::<Value>(text).unwrap_or(Value::Null);
+    let name_of = |map: &HashMap<String, String>, value: &Value| -> Value {
+        value.as_str().and_then(|id| map.get(id)).map(|name| json!(name)).unwrap_or(Value::Null)
+    };
+    let label_names = |value: &Value| -> Value {
+        match value {
+            Value::Array(ids) => Value::Array(
+                ids.iter().filter_map(Value::as_str).filter_map(|id| labels.get(id)).map(|name| json!(name)).collect(),
+            ),
+            _ => json!([]),
+        }
+    };
+
+    let mut changes = Vec::new();
+    // The query is newest first; the answer reads oldest first, like the feed.
+    for (seq, at, actor, task_id, row_project, op, field, old, new) in rows.into_iter().rev() {
+        let Some((number, title, task_project)) = tasks.get(&task_id) else { continue };
+        // The row's project is where the item lived when it changed, so a moved item keeps its
+        // old id on old changes.
+        let project = if row_project.is_empty() { task_project } else { &row_project };
+        let Some(key) = projects.get(project) else { continue };
+        let (field, values) = match op.as_str() {
+            "create" => ("created", None),
+            "archive" => ("archived", None),
+            "restore" => ("restored", None),
+            _ => match field.as_str() {
+                "title" => ("title", Some((parsed(&old), parsed(&new)))),
+                "notes" => ("notes", None),
+                "status" => ("status", Some((parsed(&old), parsed(&new)))),
+                "lane_id" => ("lane", Some((name_of(&lanes, &parsed(&old)), name_of(&lanes, &parsed(&new))))),
+                "priority" => ("priority", Some((parsed(&old), parsed(&new)))),
+                "kind" => ("type", Some((parsed(&old), parsed(&new)))),
+                "due_date" => ("due", Some((parsed(&old), parsed(&new)))),
+                "label_ids" => ("labels", Some((label_names(&parsed(&old)), label_names(&parsed(&new))))),
+                "module_id" => ("module", Some((name_of(&modules, &parsed(&old)), name_of(&modules, &parsed(&new))))),
+                _ => continue,
+            },
+        };
+        let mut entry = json!({
+            "seq": seq,
+            "at": at,
+            "actor": actor,
+            "id": format!("{key}-{number}"),
+            "title": title,
+            "field": field,
+        });
+        if let Some((old, new)) = values {
+            entry["old"] = old;
+            entry["new"] = new;
+        }
+        changes.push(entry);
+    }
+
+    let latest: i64 = conn.query_row("SELECT COALESCE(MAX(seq), 0) FROM change_feed", [], |row| row.get(0))?;
+    Ok(json!({ "changes": changes, "latest": latest }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

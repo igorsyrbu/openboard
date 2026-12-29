@@ -1529,6 +1529,18 @@ impl ProjectStore {
         crate::feed::since(&self.connection(), since, limit, device, actor)
     }
 
+    /// Task changes a person sees, in readable form for agents (`list_changes`). `project_id`,
+    /// `actor`, and `not_actor` filter the rows when not empty.
+    pub(crate) fn changes_brief(
+        &self,
+        since: Option<i64>,
+        project_id: &str,
+        actor: &str,
+        not_actor: &str,
+    ) -> Result<serde_json::Value, CoreError> {
+        crate::feed::brief(&self.connection(), since, project_id, actor, not_actor)
+    }
+
     /// Applies change lines from another device or a connector (see `apply`).
     pub(crate) fn apply_changes(&self, lines: &[serde_json::Value]) -> Result<crate::apply::Summary, CoreError> {
         crate::apply::apply(&self.connection(), lines)

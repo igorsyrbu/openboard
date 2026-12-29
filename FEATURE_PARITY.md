@@ -250,7 +250,11 @@ binary on all three platforms, and the GUIs above simply don't expose them.
   by `search.rs`.
 - **Sync feed:** `changes` (with `--follow`, `--connector`), `apply`, hybrid clocks and
   per-field last-writer-wins are `pub(crate)` in the core — CLI and connectors only. GUIs
-  instead poll `data_version()` once a second.
+  instead poll `data_version()` once a second. `changes --brief` / MCP `list_changes` read
+  the same feed as readable task changes (lane, label, and module names, project keys).
+- **Recent changes for agents:** `list_changes` (MCP) and `openboard changes --brief` (CLI)
+  show person-visible task field changes from the existing feed, with `since`, `project`,
+  `actor`, and `not_actor` filters; no GUI surface.
 - **Time tracking:** logged time and one running timer per device (`log_time`, `start_timer`,
   `stop_timer`, `list_time` in the CLI, MCP, and C ABI). Deleting an entry (`time-delete`) is on the
   command only. Entries sync, export, and can be restored; no GUI shows or starts them.
