@@ -1157,8 +1157,8 @@ fn list_changes(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
         Some(wanted) => project_by_key(store, &wanted)?.id,
         None => String::new(),
     };
-    let actor = args.text("actor").map(|actor| actor.trim().to_lowercase()).unwrap_or_default();
-    let not_actor = args.text("not_actor").map(|actor| actor.trim().to_lowercase()).unwrap_or_default();
+    let actor = args.text("actor").map(|actor| actor.trim().to_string()).unwrap_or_default();
+    let not_actor = args.text("not_actor").map(|actor| actor.trim().to_string()).unwrap_or_default();
     store.changes_brief(since, &project_id, &actor, &not_actor)
 }
 
@@ -3350,6 +3350,12 @@ mod tests {
         assert_eq!(response["result"]["isError"], false);
         let text = response["result"]["content"][0]["text"].as_str().unwrap();
         assert_eq!(serde_json::from_str::<Value>(text).unwrap(), after);
+
+        // Inside a batch the store already holds a transaction; reading still works and sees its snapshot.
+        let batched =
+            run_batch(&store, &[json!({ "tool": "list_changes", "args": { "project": "WEB", "since": latest } })])
+                .unwrap();
+        assert_eq!(batched, vec![after]);
 
         // Without since: the last 50 changes, oldest first.
         for index in 1..=55 {

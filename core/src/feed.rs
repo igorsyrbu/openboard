@@ -467,7 +467,25 @@ pub(crate) fn since(
 /// Without `since`, the last 50 entries; with it, every entry after that change number. `project_id`,
 /// `actor`, and `not_actor` filter the rows (`""` leaves a filter out). The answer is
 /// `{"changes": [...], "latest": SEQ}`, where `latest` is the newest change number in the feed.
+///
+/// All reads share one snapshot, so a change committed while this runs can't be missing from
+/// `changes` while already counted in `latest`.
 pub(crate) fn brief(
+    conn: &Connection,
+    since: Option<i64>,
+    project_id: &str,
+    actor: &str,
+    not_actor: &str,
+) -> Result<Value, CoreError> {
+    let snapshot = if conn.is_autocommit() { Some(conn.unchecked_transaction()?) } else { None };
+    let answer = brief_in_snapshot(conn, since, project_id, actor, not_actor)?;
+    if let Some(snapshot) = snapshot {
+        snapshot.commit()?;
+    }
+    Ok(answer)
+}
+
+fn brief_in_snapshot(
     conn: &Connection,
     since: Option<i64>,
     project_id: &str,
@@ -484,8 +502,8 @@ pub(crate) fn brief(
                 OR (op = 'set' AND field IN
                     ('title', 'notes', 'status', 'lane_id', 'priority', 'kind', 'due_date', 'label_ids', 'module_id')))
            AND (?1 = '' OR project_id = ?1)
-           AND (?2 = '' OR lower(actor) = ?2)
-           AND (?3 = '' OR lower(actor) != ?3)
+           AND (?2 = '' OR lower(actor) = lower(?2))
+           AND (?3 = '' OR lower(actor) != lower(?3))
            AND (?4 < 0 OR seq > ?4)
          ORDER BY seq DESC
          LIMIT ?5",
