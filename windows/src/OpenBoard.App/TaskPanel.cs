@@ -36,6 +36,7 @@ public sealed class TaskPanel
     private readonly Button addAttachment;
     private readonly TextBlock attachmentsCount = Ui.Caption("");
     private readonly List<FontIcon> propertyIcons = new();
+    private readonly List<Microsoft.UI.Xaml.Shapes.Path> vectorPropertyIcons = new();
     private readonly List<(string Key, TextBlock Block)> propertyLabels = new();
     private readonly TextBox title = new() { TextWrapping = TextWrapping.Wrap, FontSize = 17, FontWeight = FontWeights.SemiBold, PlaceholderText = L10n.Get("Panel_TitlePlaceholder"), AcceptsReturn = false };
     private readonly Button saveTitle;
@@ -226,13 +227,14 @@ public sealed class TaskPanel
         var head = Ui.Column(6,
             Ui.Columns("*,auto", Ui.Row(6, breadcrumb, breadcrumbChevron, identifier), copyButton),
             Ui.Columns("*,auto", title, saveTitle));
+        var moduleIcon = Parts.ModuleIcon(13, Ui.TextSecondary, vectorPropertyIcons.Add);
         var properties = Ui.Column(6,
             Property("Parts_Status", "", status),
             Property("Parts_Type", "", kind),
             Property("Parts_Priority", "", priority),
             Property("Parts_Labels", "", labels),
             Property("Parts_DueDate", "", Ui.Columns("*,auto,auto", due, today, clearDue)),
-            Property("Parts_Module", "", module),
+            Property("Parts_Module", moduleIcon, module),
             agentRow = Property("Panel_Agent", "\uE945", agent),
             Property("Panel_Parent", "", parent));
         var notesGroup = Ui.Column(6,
@@ -311,9 +313,14 @@ public sealed class TaskPanel
     private FrameworkElement Property(string key, string glyph, FrameworkElement control)
     {
         var icon = Ui.Icon(glyph, 13, Ui.TextSecondary);
+        propertyIcons.Add(icon);
+        return Property(key, icon, control);
+    }
+
+    private FrameworkElement Property(string key, FrameworkElement icon, FrameworkElement control)
+    {
         var label = Ui.Text(L10n.Get(key), 13, null, Ui.TextSecondary);
         label.Tip(L10n.Get(key));
-        propertyIcons.Add(icon);
         propertyLabels.Add((key, label));
         return Ui.Columns("118,*", Ui.Row(6, icon, label).Margin(0, 0, 8, 0), control);
     }
@@ -370,6 +377,7 @@ public sealed class TaskPanel
         attachmentsHeading.Foreground = Ui.TextPrimary;
         attachmentsCount.Foreground = Ui.TextSecondary;
         foreach (var icon in propertyIcons) icon.Foreground = Ui.TextSecondary;
+        foreach (var path in vectorPropertyIcons) path.Stroke = Ui.TextSecondary;
         foreach (var (_, label) in propertyLabels) label.Foreground = Ui.TextSecondary;
     }
 
@@ -752,7 +760,10 @@ public sealed class TaskPanel
             }
             if (change.OutcomeText is { } outcome)
                 body.Children.Add(Ui.Caption(outcome, change.Outcome == "refused" ? Ui.Critical : Ui.TextSecondary).Id($"history-outcome-{change.Seq}", outcome));
-            var card = Group(Ui.Columns("auto,*", Ui.Icon(Names.HistoryGlyph(change.Field), 14, Ui.TextSecondary).Margin(0, 2, 10, 0).Align(vertical: VerticalAlignment.Top), body));
+            var historyIcon = (change.Field == "module"
+                ? Parts.ModuleIcon(14, Ui.TextSecondary)
+                : Ui.Icon(Names.HistoryGlyph(change.Field), 14, Ui.TextSecondary)).Margin(0, 2, 10, 0).Align(vertical: VerticalAlignment.Top);
+            var card = Group(Ui.Columns("auto,*", historyIcon, body));
             if (revert is not null && change.Field != "deleted")
             {
                 var hovering = false;

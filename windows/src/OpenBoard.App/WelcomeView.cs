@@ -36,7 +36,7 @@ public sealed class WelcomeView
     };
     private readonly TextBlock heading = new()
     {
-        Text = "Make room for your work.",
+        Text = L10n.Get("Welcome_Heading"),
         FontFamily = DisplayFont,
         FontSize = 38,
         FontWeight = FontWeights.SemiBold,
@@ -46,7 +46,7 @@ public sealed class WelcomeView
     };
     private readonly TextBlock subtitle = new()
     {
-        Text = "Organize projects and tasks. Everything stays on this device.",
+        Text = L10n.Get("Welcome_Subtitle"),
         FontSize = 15.5,
         LineHeight = 23,
         TextAlignment = TextAlignment.Center,
@@ -66,6 +66,7 @@ public sealed class WelcomeView
     private bool playedIntro;
     private bool? renderedDark;
     private Windows.UI.Color? renderedAccent;
+    private string? renderedLanguage;
     private (AppIconStyle Style, AppIconLook Look)? renderedIcon;
 
     public FrameworkElement Element => scroll;
@@ -100,7 +101,19 @@ public sealed class WelcomeView
             host.MinHeight = e.NewSize.Height;
             UpdateLayoutMetrics(e.NewSize.Width, e.NewSize.Height);
         };
-        scroll.Id("welcome-view", "Welcome to OpenBoard");
+        scroll.Id("welcome-view", L10n.Get("Welcome_AccessibleName"));
+    }
+
+    public void ApplyLanguage()
+    {
+        heading.Text = L10n.Get("Welcome_Heading");
+        subtitle.Text = L10n.Get("Welcome_Subtitle");
+        scroll.Id("welcome-view", L10n.Get("Welcome_AccessibleName"));
+        if (createButton is not null)
+        {
+            renderedLanguage = L10n.CurrentTag;
+            RebuildActions();
+        }
     }
 
     public void Reset()
@@ -122,10 +135,14 @@ public sealed class WelcomeView
         heading.Foreground = Ui.TextPrimary;
         subtitle.Foreground = Ui.TextSecondary;
 
-        if (createButton is null || renderedDark != dark || renderedAccent != accent)
+        if (createButton is null || renderedDark != dark || renderedAccent != accent || renderedLanguage != L10n.CurrentTag)
         {
             renderedDark = dark;
             renderedAccent = accent;
+            renderedLanguage = L10n.CurrentTag;
+            heading.Text = L10n.Get("Welcome_Heading");
+            subtitle.Text = L10n.Get("Welcome_Subtitle");
+            scroll.Id("welcome-view", L10n.Get("Welcome_AccessibleName"));
             RebuildActions();
         }
 
@@ -158,15 +175,15 @@ public sealed class WelcomeView
     private void RebuildActions()
     {
         actions.Children.Clear();
-        createButton = Ui.Button("Create a project", Model.StartProjectFromWelcome, accent: true, glyph: "")
-            .Id("welcome-create", "Create a project");
+        createButton = Ui.Button(L10n.Get("Welcome_CreateProject"), Model.StartProjectFromWelcome, accent: true, glyph: "")
+            .Id("welcome-create", L10n.Get("Welcome_CreateProject"));
         createButton.HorizontalAlignment = HorizontalAlignment.Stretch;
         createButton.MinHeight = 42;
         createButton.Padding = new Thickness(16, 10, 16, 10);
         createButton.CornerRadius = new CornerRadius(6);
 
-        importButton = Ui.Button("Import existing data", () => _ = DataTransfer.Import(shell), glyph: "")
-            .Id("welcome-import", "Import existing data");
+        importButton = Ui.Button(L10n.Get("Welcome_ImportData"), () => _ = DataTransfer.Import(shell), glyph: "")
+            .Id("welcome-import", L10n.Get("Welcome_ImportData"));
         importButton.HorizontalAlignment = HorizontalAlignment.Stretch;
         importButton.MinHeight = 42;
         importButton.Padding = new Thickness(16, 10, 16, 10);
@@ -174,13 +191,13 @@ public sealed class WelcomeView
 
         skipButton = new Button
         {
-            Content = Ui.Text("Skip", 13.5, FontWeights.Medium, Ui.TextSecondary),
+            Content = Ui.Text(L10n.Get("Welcome_Skip"), 13.5, FontWeights.Medium, Ui.TextSecondary),
             Background = Ui.Transparent,
             BorderBrush = Ui.Transparent,
             HorizontalAlignment = HorizontalAlignment.Center,
             Padding = new Thickness(14, 8, 14, 8),
             Margin = new Thickness(0, 4, 0, 0),
-        }.Id("welcome-skip", "Skip");
+        }.Id("welcome-skip", L10n.Get("Welcome_Skip"));
         skipButton.Click += (_, _) => Model.SkipWelcome();
 
         actions.Children.Add(createButton);

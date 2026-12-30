@@ -28,7 +28,7 @@ symbol decides it, so "❌ GUI · ✅ CLI" counts as ❌).
 | Platform | ✅ Full | ◐ Partial | ❌ Missing in GUI | Rows |
 |---|---|---|---|---|
 | macOS | 113 | 17 | 20 | 150 |
-| Windows | 111 | 23 | 16 | 150 |
+| Windows | 112 | 22 | 16 | 150 |
 | Linux | 39 | 57 | 54 | 150 |
 
 Headline gaps:
@@ -152,7 +152,7 @@ Headline gaps:
 | Home page styles | ✅ Day (grouped by time or project), Week, Focus (one item, with Not Now), Cards; chosen on the page, in Settings, the View menu, ⌘K, or ⌃⌘1–4 | ❌ one fixed page, like Cards | ❌ one fixed page, like Cards |
 | Home filter bar (one project; type, urgent and high, with an agent, blocked) | ✅ on Day, Week, and Focus, with open and late counts per project | ❌ | ❌ |
 | Add work items on Home | ✅ quick-add line in Day, "+" on each day in Week, "+" in the bar | ❌ only the app-wide New Work Item | ❌ only the sidebar's New work item and Ctrl+N |
-| Overview page: totals, progress, due soon, completed, modules, labels | ✅ the Cards style: stat tiles (incl. Overdue), progress, due-soon and completed cards, clickable label/module cards, Edit Project… | ◐ open, in-progress, overdue and done tiles; labels card has no per-label progress | ◐ display-only: progress + lane counts, nothing clickable |
+| Overview page: totals, progress, due soon, completed, modules, labels | ✅ the Cards style: stat tiles (incl. Overdue), progress, due-soon and completed cards, clickable label/module cards, Edit Project… | ✅ the Cards style: stat tiles (incl. Overdue), progress, due-soon and completed cards, clickable label/module cards, Edit Project… | ◐ display-only: progress + lane counts, nothing clickable |
 | Overview page styles | ✅ Tiles (one for every item), Map (modules by status), Story (a timeline), Cards; chosen on the page, in Settings, the View menu, ⌘K, or ⌥⌘1–4 | ❌ one fixed page, like Cards | ❌ one fixed page: progress and lane counts |
 | Look of Home and Overview (tile pictures, shapes and colors; rounded or edge to edge) | ✅ Customize popover on Tiles; shape on the style button and in Settings | ❌ | ❌ |
 | Finish an item on Home and Overview, with Undo | ✅ circle on the row, Undo bar for a moment (not in the Cards styles) | ❌ row menu only, no Undo | ❌ open the item first |

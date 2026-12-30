@@ -1235,7 +1235,7 @@ public sealed class BoardView
                     foreach (var label in labels) chips.Children.Add(Parts.LabelChip(label));
                 }
             }
-            if (showsModule && module is not null) chips.Children.Add(Parts.Chip(Ui.Icon("", 10.5, Ui.TextSecondary), module.Name, tip: L10n.Format("Board_ModuleTip", module.Name), maxTextWidth: 140));
+            if (showsModule && module is not null) chips.Children.Add(Parts.Chip(Parts.ModuleIcon(10.5, Ui.TextSecondary), module.Name, tip: L10n.Format("Board_ModuleTip", module.Name), maxTextWidth: 140));
             if (showsDue && task.DueDate is { } due) chips.Children.Add(Parts.DueChip(due, isDone));
             if (task.AgentSession.Holds()) chips.Children.Add(Parts.AgentChip(task));
             column.Children.Add(chips);

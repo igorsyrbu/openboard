@@ -15,6 +15,7 @@ public sealed class HomeView
     private readonly Border previewIcon = new();
     private FrameworkElement? draftPreview;
     private bool draftPreviewIsDark;
+    private string? draftPreviewLanguage;
     private readonly ScrollViewer scroll = new() { HorizontalScrollMode = ScrollMode.Disabled };
     private readonly ContentControl host = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch };
 
@@ -31,13 +32,13 @@ public sealed class HomeView
     {
         if (Model.Projects.Count != 0 || Model.ProjectDraft is not { } draft) return;
         var name = draft.Name.Trim();
-        previewName.Text = name.Length == 0 ? "Your project" : name;
+        previewName.Text = name.Length == 0 ? L10n.Get("Onboarding_DraftProjectName") : name;
         previewIcon.Child = Parts.ProjectIcon(draft, 20);
-        previewKey.Text = Model.DraftKeyError is not null || (name.Length == 0 && !Model.DraftKeyEdited)
-            ? "KEY-1" : $"{Model.DraftKey}-1";
-        previewHint.Text = name.Length == 0 ? "Enter a name in the sidebar to get started."
-            : Model.DraftKeyError is not null ? "Fix the key or clear it to use the suggested one."
-            : "Press Enter or choose Create to open your board.";
+        previewKey.Text = L10n.Ltr(Model.DraftKeyError is not null || (name.Length == 0 && !Model.DraftKeyEdited)
+            ? "KEY-1" : $"{Model.DraftKey}-1");
+        previewHint.Text = name.Length == 0 ? L10n.Get("Onboarding_PreviewHintStart")
+            : Model.DraftKeyError is not null ? L10n.Get("Onboarding_PreviewHintFixKey")
+            : L10n.Get("Onboarding_PreviewHintReady");
     }
 
     private FrameworkElement DraftPreview()
@@ -53,7 +54,7 @@ public sealed class HomeView
             var header = Ui.Row(6, Parts.StatusIcon(status), Ui.Text(status.Title(), 13, FontWeights.SemiBold));
             var lane = Ui.Column(12, header);
             if (status == TaskStatus.Todo)
-                lane.Children.Add(Ui.Card(Ui.Column(4, previewKey, Ui.Text("Your first task", 13, wrap: true)), 9, 6));
+                lane.Children.Add(Ui.Card(Ui.Column(4, previewKey, Ui.Text(L10n.Get("Onboarding_PreviewFirstTask"), 13, wrap: true)), 9, 6));
             var card = Ui.Card(lane, 10);
             card.MinHeight = 118;
             return card;
@@ -61,9 +62,9 @@ public sealed class HomeView
 
         var lanes = Ui.Columns("*,8,*,8,*,8,*", Lane(TaskStatus.Backlog), null, Lane(TaskStatus.Todo), null,
             Lane(TaskStatus.Doing), null, Lane(TaskStatus.Done));
-        var header = Ui.Columns("auto,10,*,12,auto", previewIcon, null, previewName, null, Ui.Caption("Board preview"));
+        var header = Ui.Columns("auto,10,*,12,auto", previewIcon, null, previewName, null, Ui.Caption(L10n.Get("Onboarding_PreviewBadge")));
         var board = Ui.Card(Ui.Column(18, header, lanes), 18, 12);
-        var title = Ui.Title("Create your first project").Center();
+        var title = Ui.Title(L10n.Get("Onboarding_CreateFirstTitle")).Center();
         title.TextWrapping = TextWrapping.Wrap;
         title.TextAlignment = TextAlignment.Center;
         var body = Ui.Column(28, Ui.Column(8, title, previewHint), board);
@@ -104,14 +105,15 @@ public sealed class HomeView
         {
             if (Model.ProjectDraft is not null)
             {
-                // Its colors are the theme's, so another theme draws it again.
-                if (draftPreview is null || draftPreviewIsDark != Ui.IsDark)
+                // Its colors and copy follow the theme and language, so either changing draws it again.
+                if (draftPreview is null || draftPreviewIsDark != Ui.IsDark || draftPreviewLanguage != L10n.CurrentTag)
                 {
                     host.Content = null;
                     foreach (var part in new FrameworkElement[] { previewName, previewHint, previewKey, previewIcon })
                         if (part.Parent is Panel panel) panel.Children.Remove(part);
                     draftPreview = DraftPreview();
                     draftPreviewIsDark = Ui.IsDark;
+                    draftPreviewLanguage = L10n.CurrentTag;
                 }
                 host.Content = draftPreview;
                 UpdateDraftPreview();

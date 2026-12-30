@@ -939,6 +939,7 @@ public sealed class MainWindow : Window
         titleBarName.Text = L10n.Get("Common_AppName");
         UpdateSidebarToggle();
         palette.ApplyLanguage();
+        welcome.ApplyLanguage();
         projectView?.ApplyLanguage();
         taskPanel?.ApplyLanguage();
         presenter?.ApplyLanguage();

@@ -2143,6 +2143,78 @@
     <value>Теги</value>
     <comment>Heading of labels in the search results.</comment>
   </data>
+  <data name="Welcome_Heading" xml:space="preserve">
+    <value>Звільніть простір для роботи.</value>
+    <comment>First-run welcome screen heading.</comment>
+  </data>
+  <data name="Welcome_Subtitle" xml:space="preserve">
+    <value>Упорядковуйте проєкти та завдання. Усе залишається на цьому пристрої.</value>
+    <comment>First-run welcome screen subtitle.</comment>
+  </data>
+  <data name="Welcome_AccessibleName" xml:space="preserve">
+    <value>Ласкаво просимо до OpenBoard</value>
+    <comment>Screen reader name for the welcome screen.</comment>
+  </data>
+  <data name="Welcome_CreateProject" xml:space="preserve">
+    <value>Створити проєкт</value>
+    <comment>Primary button on the welcome screen.</comment>
+  </data>
+  <data name="Welcome_ImportData" xml:space="preserve">
+    <value>Імпортувати наявні дані</value>
+    <comment>Secondary button on the welcome screen.</comment>
+  </data>
+  <data name="Welcome_Skip" xml:space="preserve">
+    <value>Пропустити</value>
+    <comment>Dismiss button on the welcome screen.</comment>
+  </data>
+  <data name="Onboarding_CreateFirstTitle" xml:space="preserve">
+    <value>Створіть перший проєкт</value>
+    <comment>Heading above the first-project board preview.</comment>
+  </data>
+  <data name="Onboarding_DraftProjectName" xml:space="preserve">
+    <value>Ваш проєкт</value>
+    <comment>Placeholder project name in the first-project board preview.</comment>
+  </data>
+  <data name="Onboarding_PreviewHintStart" xml:space="preserve">
+    <value>Введіть назву на бічній панелі, щоб почати.</value>
+    <comment>Hint in the first-project preview before a name is entered.</comment>
+  </data>
+  <data name="Onboarding_PreviewHintFixKey" xml:space="preserve">
+    <value>Виправте ключ або очистьте поле, щоб використати запропонований.</value>
+    <comment>Hint in the first-project preview when the custom key is invalid.</comment>
+  </data>
+  <data name="Onboarding_PreviewHintReady" xml:space="preserve">
+    <value>Натисніть Enter або виберіть «Створити», щоб відкрити дошку.</value>
+    <comment>Hint in the first-project preview when the draft can be created.</comment>
+  </data>
+  <data name="Onboarding_PreviewFirstTask" xml:space="preserve">
+    <value>Ваше перше завдання</value>
+    <comment>Sample card title inside the first-project board preview.</comment>
+  </data>
+  <data name="Onboarding_PreviewBadge" xml:space="preserve">
+    <value>Попередній перегляд дошки</value>
+    <comment>Caption on the first-project board preview card.</comment>
+  </data>
+  <data name="NewProject_KeyOptional" xml:space="preserve">
+    <value>Ключ (необов’язково)</value>
+    <comment>Label for the optional project key field.</comment>
+  </data>
+  <data name="NewProject_SubtitleHint" xml:space="preserve">
+    <value>Обов’язкова лише назва. Ці налаштування можна змінити пізніше.</value>
+    <comment>Hint below the New Project heading in the sidebar.</comment>
+  </data>
+  <data name="NewProject_KeyAutomatic" xml:space="preserve">
+    <value>Автоматично</value>
+    <comment>Placeholder for the project key box when no name has been typed yet.</comment>
+  </data>
+  <data name="NewProject_KeyGenerated" xml:space="preserve">
+    <value>Створюється з назви проєкту.</value>
+    <comment>Hint under the project key field before a project name is entered.</comment>
+  </data>
+  <data name="NewProject_FirstTaskId" xml:space="preserve">
+    <value>ID першого завдання · {0}</value>
+    <comment>Hint showing the first task ID. {0} = LTR-isolated sample task ID e.g. WEB-1.</comment>
+  </data>
   <data name="Sheet_ExpandPageTip" xml:space="preserve">
     <value>Відкрити на все вікно</value>
     <comment>Tooltip on the task sheet button that opens the full-window editor.</comment>

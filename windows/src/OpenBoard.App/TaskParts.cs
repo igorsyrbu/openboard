@@ -13,7 +13,8 @@ public static class Parts
     public static FrameworkElement ProjectIcon(Project? project, double size = 16, bool dotWhenEmpty = false, Brush? foreground = null) =>
         ProjectIconGlyph(project?.Icon ?? "", project?.Color ?? "gray", size, dotWhenEmpty, foreground);
 
-    public static FrameworkElement ProjectIconGlyph(string icon, string colorToken = "gray", double size = 16, bool dotWhenEmpty = false, Brush? foreground = null)
+    public static FrameworkElement ProjectIconGlyph(string icon, string colorToken = "gray", double size = 16, bool dotWhenEmpty = false, Brush? foreground = null,
+        Action<Microsoft.UI.Xaml.Shapes.Path>? onVectorPath = null)
     {
         if (icon.Length == 0 && dotWhenEmpty) return Ui.Dot(Ui.Token(colorToken), size * 0.5).Center();
         if (ProjectIcons.IsEmoji(icon))
@@ -40,6 +41,7 @@ public static class Parts
                 StrokeLineJoin = PenLineJoin.Round,
                 Fill = Ui.Transparent,
             };
+            onVectorPath?.Invoke(path);
             var canvas = new Canvas { Width = 24, Height = 24 };
             canvas.Children.Add(path);
             return new Viewbox
@@ -53,6 +55,13 @@ public static class Parts
         }
         return Ui.Icon(ProjectIcons.Glyph(icon), size, foreground ?? Ui.TextPrimary).Center();
     }
+
+    public static FrameworkElement ModuleIcon(double size = 16, Brush? foreground = null,
+        Action<Microsoft.UI.Xaml.Shapes.Path>? onVectorPath = null) =>
+        ProjectIconGlyph("shippingbox", "gray", size, foreground: foreground, onVectorPath: onVectorPath);
+
+    public static FrameworkElement TabIcon(ProjectTab tab, double size = 16, Brush? foreground = null) =>
+        tab == ProjectTab.Modules ? ModuleIcon(size, foreground) : Ui.Icon(tab.Glyph(), size, foreground);
 
     public static FrameworkElement StatusIcon(TaskStatus status, double size = 14) =>
         Ui.Icon(status.Glyph(), size, status.Color() is { } hex ? SymbolColor(hex) : Ui.TextSecondary).Tip(status.Title());
@@ -143,7 +152,7 @@ public static class Parts
         return Chip(Ui.Icon(blocked ? "\uE7BA" : "\uE945", 11, brush), task.Agent, brush, L10n.Format("Parts_HeldByAgent", task.Agent, task.AgentSession.Title()));
     }
 
-    public static Border ModuleChip(Module module) => Chip(Ui.Icon("", 11, Ui.TextSecondary), module.Name, tip: L10n.Get("Parts_Module"));
+    public static Border ModuleChip(Module module) => Chip(ModuleIcon(11, Ui.TextSecondary), module.Name, tip: L10n.Get("Parts_Module"));
 
     public static Border BlockedChip() => Chip(Ui.Icon("", 11, Ui.Critical), L10n.Get("Parts_Blocked"), Ui.Critical, L10n.Get("Parts_BlockedTip"));
 

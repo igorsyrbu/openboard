@@ -68,14 +68,14 @@ public static class NewProjectPage
         name.KeyDown += HandleKey;
         name.Loaded += (_, _) => name.Focus(FocusState.Programmatic);
 
-        var keyLabel = Ui.Text("Key (optional)", 14, null, shell.Sidebar.PrimaryInk);
+        var keyLabel = Ui.Text(L10n.Get("NewProject_KeyOptional"), 14, null, shell.Sidebar.PrimaryInk);
         keyBox = new TextBox
         {
             MaxLength = 5,
             CharacterCasing = CharacterCasing.Upper,
             FlowDirection = FlowDirection.LeftToRight,
             Text = model.DraftKeyEdited ? draft.Key : "",
-        }.Id("new-project-key", "Key (optional)");
+        }.Id("new-project-key", L10n.Get("NewProject_KeyOptional"));
         keyBox.KeyDown += HandleKey;
         keyBox.TextChanged += (sender, _) =>
         {
@@ -102,7 +102,7 @@ public static class NewProjectPage
 
         var column = Ui.Column(14,
             Ui.Text(L10n.Get("NewProject_Title"), 20, FontWeights.SemiBold, shell.Sidebar.PrimaryInk),
-            Ui.Text("Only a name is required. You can change these settings later.", 13, null, shell.Sidebar.SecondaryInk, wrap: true),
+            Ui.Text(L10n.Get("NewProject_SubtitleHint"), 13, null, shell.Sidebar.SecondaryInk, wrap: true),
             name,
             Ui.Column(4, keyLabel, keyBox, keyHint),
             Ui.Columns("*,8,*", iconButton, null, theme),
@@ -122,12 +122,12 @@ public static class NewProjectPage
         var key = model.DraftKey;
         if (!model.DraftKeyEdited)
         {
-            keyBox.PlaceholderText = string.IsNullOrWhiteSpace(draft.Name) ? "Automatic" : key;
+            keyBox.PlaceholderText = string.IsNullOrWhiteSpace(draft.Name) ? L10n.Get("NewProject_KeyAutomatic") : key;
         }
         var error = model.DraftKeyError;
         var named = !string.IsNullOrWhiteSpace(draft.Name);
         if (create is not null) create.IsEnabled = named && error is null;
-        keyHint.Text = error ?? (!named && !model.DraftKeyEdited ? "Generated from the project name." : $"First task ID · {L10n.Ltr($"{key}-1")}");
+        keyHint.Text = error ?? (!named && !model.DraftKeyEdited ? L10n.Get("NewProject_KeyGenerated") : L10n.Format("NewProject_FirstTaskId", L10n.Ltr($"{key}-1")));
         iconButton.Content = Ui.Row(8, Parts.ProjectIcon(draft, 16, foreground: shell.Sidebar.PrimaryInk), Ui.Text(L10n.Get("NewProject_Icon"), brush: shell.Sidebar.PrimaryInk));
     }
 

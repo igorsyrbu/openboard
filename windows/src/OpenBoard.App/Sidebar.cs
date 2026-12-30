@@ -274,11 +274,11 @@ public sealed class SidebarView
         var isCurrent = Model.Destination.ProjectId == project.Id;
         foreach (var tab in ProjectTabs.All)
         {
-            column.Children.Add(NavItem(tab.Glyph(), tab.Title(), isCurrent && Model.ProjectTab == tab, () =>
+            column.Children.Add(NavItem("", tab.Title(), isCurrent && Model.ProjectTab == tab, () =>
             {
                 Model.Destination = Destination.Project(project.Id);
                 Model.ProjectTab = tab;
-            }, $"sidebar-tab-{AppSettings.RawValue(tab)}"));
+            }, $"sidebar-tab-{AppSettings.RawValue(tab)}", icon: Parts.TabIcon(tab, 16, primaryInk)));
         }
         var pinned = Model.PinnedItems(project.Id);
         if (pinned.Count > 0)
@@ -293,11 +293,11 @@ public sealed class SidebarView
                 column.Children.Add(Section("modules", L10n.Get("Sidebar_Modules"), modules.Select(module =>
                 {
                     var selected = isCurrent && Model.ProjectTab == ProjectTab.WorkItems && Model.ModuleFilter == module.Id;
-                    var row = NavItem("", module.Name, selected, () =>
+                    var row = NavItem("", module.Name, selected, () =>
                     {
                         Model.Destination = Destination.Project(project.Id);
                         Model.ShowWorkItems(module: module);
-                    }, $"sidebar-module-{module.Name}");
+                    }, $"sidebar-module-{module.Name}", icon: Parts.ModuleIcon(16, primaryInk));
                     row.ContextFlyout = Parts.ModuleMenu(shell, module);
                     return row;
                 }).ToList()));
@@ -409,11 +409,11 @@ public sealed class SidebarView
         else
         {
             var module = item.Module!;
-            row = NavItem("", module.Name, false, () =>
+            row = NavItem("", module.Name, false, () =>
             {
                 Model.Destination = Destination.Project(project.Id);
                 Model.ShowWorkItems(module: module);
-            }, $"sidebar-pin-module-{module.Name}");
+            }, $"sidebar-pin-module-{module.Name}", icon: Parts.ModuleIcon(16, primaryInk));
             row.ContextFlyout = Ui.Menu(
                 Ui.Item(L10n.Get("Project_ViewOnBoard"), () =>
                 {

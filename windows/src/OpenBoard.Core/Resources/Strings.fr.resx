@@ -2143,6 +2143,78 @@ Activez Paramètres › Général › « Ajouter openboard au PATH » pour l�
     <value>Étiquettes</value>
     <comment>Heading of labels in the search results.</comment>
   </data>
+  <data name="Welcome_Heading" xml:space="preserve">
+    <value>Faites place à votre travail.</value>
+    <comment>First-run welcome screen heading.</comment>
+  </data>
+  <data name="Welcome_Subtitle" xml:space="preserve">
+    <value>Organisez vos projets et tâches. Tout reste sur cet appareil.</value>
+    <comment>First-run welcome screen subtitle.</comment>
+  </data>
+  <data name="Welcome_AccessibleName" xml:space="preserve">
+    <value>Bienvenue dans OpenBoard</value>
+    <comment>Screen reader name for the welcome screen.</comment>
+  </data>
+  <data name="Welcome_CreateProject" xml:space="preserve">
+    <value>Créer un projet</value>
+    <comment>Primary button on the welcome screen.</comment>
+  </data>
+  <data name="Welcome_ImportData" xml:space="preserve">
+    <value>Importer des données existantes</value>
+    <comment>Secondary button on the welcome screen.</comment>
+  </data>
+  <data name="Welcome_Skip" xml:space="preserve">
+    <value>Ignorer</value>
+    <comment>Dismiss button on the welcome screen.</comment>
+  </data>
+  <data name="Onboarding_CreateFirstTitle" xml:space="preserve">
+    <value>Créez votre premier projet</value>
+    <comment>Heading above the first-project board preview.</comment>
+  </data>
+  <data name="Onboarding_DraftProjectName" xml:space="preserve">
+    <value>Votre projet</value>
+    <comment>Placeholder project name in the first-project board preview.</comment>
+  </data>
+  <data name="Onboarding_PreviewHintStart" xml:space="preserve">
+    <value>Saisissez un nom dans la barre latérale pour commencer.</value>
+    <comment>Hint in the first-project preview before a name is entered.</comment>
+  </data>
+  <data name="Onboarding_PreviewHintFixKey" xml:space="preserve">
+    <value>Corrigez la clé ou effacez-la pour utiliser celle proposée.</value>
+    <comment>Hint in the first-project preview when the custom key is invalid.</comment>
+  </data>
+  <data name="Onboarding_PreviewHintReady" xml:space="preserve">
+    <value>Appuyez sur Entrée ou choisissez Créer pour ouvrir votre tableau.</value>
+    <comment>Hint in the first-project preview when the draft can be created.</comment>
+  </data>
+  <data name="Onboarding_PreviewFirstTask" xml:space="preserve">
+    <value>Votre première tâche</value>
+    <comment>Sample card title inside the first-project board preview.</comment>
+  </data>
+  <data name="Onboarding_PreviewBadge" xml:space="preserve">
+    <value>Aperçu du tableau</value>
+    <comment>Caption on the first-project board preview card.</comment>
+  </data>
+  <data name="NewProject_KeyOptional" xml:space="preserve">
+    <value>Clé (facultative)</value>
+    <comment>Label for the optional project key field.</comment>
+  </data>
+  <data name="NewProject_SubtitleHint" xml:space="preserve">
+    <value>Seul un nom est requis. Vous pourrez modifier ces réglages plus tard.</value>
+    <comment>Hint below the New Project heading in the sidebar.</comment>
+  </data>
+  <data name="NewProject_KeyAutomatic" xml:space="preserve">
+    <value>Automatique</value>
+    <comment>Placeholder for the project key box when no name has been typed yet.</comment>
+  </data>
+  <data name="NewProject_KeyGenerated" xml:space="preserve">
+    <value>Générée à partir du nom du projet.</value>
+    <comment>Hint under the project key field before a project name is entered.</comment>
+  </data>
+  <data name="NewProject_FirstTaskId" xml:space="preserve">
+    <value>ID de la première tâche · {0}</value>
+    <comment>Hint showing the first task ID. {0} = LTR-isolated sample task ID e.g. WEB-1.</comment>
+  </data>
   <data name="Sheet_ExpandPageTip" xml:space="preserve">
     <value>Ouvrir en pleine fenêtre</value>
     <comment>Tooltip on the task sheet button that opens the full-window editor.</comment>

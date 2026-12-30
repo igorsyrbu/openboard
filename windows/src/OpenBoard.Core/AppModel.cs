@@ -27,10 +27,11 @@ public static class ProjectTabs
 
     public static string Glyph(this ProjectTab tab) => tab switch
     {
-        ProjectTab.Overview => "",
-        ProjectTab.WorkItems => "",
-        ProjectTab.Modules => "",
-        _ => "",
+        ProjectTab.Overview => "\uF0E2",
+        ProjectTab.WorkItems => "\uE81E",
+        // Package is the shared font fallback; the sidebar draws the cube vector instead.
+        ProjectTab.Modules => "\uE7B8",
+        _ => "\uE8EC",
     };
 }
 

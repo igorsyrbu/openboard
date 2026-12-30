@@ -138,7 +138,7 @@ public static class TaskSheet
                     moduleMenu.Items.Add(Ui.Radio(module.Name, "module", module.Id == draft.ModuleId, () => { draft.ModuleId = module.Id; RenderProperties(); }));
                 }
                 var moduleName = modules.FirstOrDefault(item => item.Id == draft.ModuleId)?.Name ?? L10n.Get("Parts_Module");
-                properties.Children.Add(Property("", moduleName, moduleMenu, "sheet-module"));
+                properties.Children.Add(Property(Parts.ModuleIcon(12, Ui.TextSecondary), moduleName, moduleMenu, "sheet-module"));
             }
         }
 
@@ -353,9 +353,12 @@ public static class TaskSheet
     }
 
     private static DropDownButton Property(string glyph, string title, MenuFlyout menu, string id) =>
+        Property(Ui.Icon(glyph, 12), title, menu, id);
+
+    private static DropDownButton Property(FrameworkElement icon, string title, MenuFlyout menu, string id) =>
         new DropDownButton
         {
-            Content = Ui.Row(6, Ui.Icon(glyph, 12), Ui.Text(title, 12)),
+            Content = Ui.Row(6, icon, Ui.Text(title, 12)),
             Flyout = menu,
             Padding = new Thickness(10, 4, 8, 4),
         }.Id(id, title);
