@@ -47,9 +47,13 @@ pub fn run(mut args: Vec<String>) -> i32 {
         return fail(&error.to_string());
     }
     match command {
-        Command::Mcp => {
+        Command::Mcp { compact } => {
+            let compact = compact
+                || std::env::var("OPENBOARD_MCP_COMPACT")
+                    .ok()
+                    .is_some_and(|v| matches!(v.as_str(), "1" | "true" | "yes"));
             store.set_actor("mcp");
-            serve_mcp(&store)
+            serve_mcp(&store, compact)
         }
         Command::Tool(tool, arguments) => {
             store.set_actor(cli_actor());
@@ -137,7 +141,7 @@ fn check_command(manifest: &crate::connector::Manifest, command: &Command) -> Re
         Command::Tool(tool, args) => guard::check_tool(manifest, tool, args),
         Command::Changes { connector, .. } => guard::check_changes(manifest, connector),
         Command::Apply => guard::check_apply(manifest),
-        Command::Mcp => Err(guard::refuse(manifest, "serve MCP")),
+        Command::Mcp { .. } => Err(guard::refuse(manifest, "serve MCP")),
         Command::Connector(_) => Err(guard::refuse(manifest, "add, change, or run connectors")),
         Command::Batch | Command::Help | Command::Refused(_) => Ok(()),
     }
@@ -219,7 +223,7 @@ pub(crate) fn cli_actor_from(value: Option<String>) -> String {
 }
 
 /// MCP over stdio: one JSON-RPC message per line in, one per line out.
-fn serve_mcp(store: &std::sync::Arc<ProjectStore>) -> i32 {
+fn serve_mcp(store: &std::sync::Arc<ProjectStore>, compact: bool) -> i32 {
     let stdin = std::io::stdin();
     let mut stdout = std::io::stdout();
     for line in stdin.lock().lines() {
@@ -228,7 +232,7 @@ fn serve_mcp(store: &std::sync::Arc<ProjectStore>) -> i32 {
             continue;
         }
         let answer = match serde_json::from_str::<Value>(&line) {
-            Ok(message) => agent::handle_mcp(store, &message),
+            Ok(message) => agent::handle_mcp_with_mode(store, &message, compact),
             Err(error) => Some(serde_json::json!({
                 "jsonrpc": "2.0", "id": null,
                 "error": { "code": -32700, "message": format!("Parse error: {error}") }

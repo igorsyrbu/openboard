@@ -20,10 +20,25 @@ use crate::transfer::ImportMode;
 
 const AGENT_GUIDE: &str = include_str!(concat!(env!("OUT_DIR"), "/agent_guide.txt"));
 
-/// The guide for agents, shown by `openboard help` and sent to MCP clients when they connect: the
-/// first part of `AGENTS.md`, extracted at build time by `core/build.rs`.
+/// The guide for agents, shown by `openboard help` and sent to standard MCP clients when they
+/// connect: the first part of `AGENTS.md`, extracted at build time by `core/build.rs`.
 pub fn guide() -> &'static str {
     AGENT_GUIDE
+}
+
+const MCP_GUIDE_COMPACT: &str = "\
+OpenBoard local project manager (compact 3-tool MCP). Projects use keys (WEB); tasks use ids (WEB-12).
+Status/lane: backlog, todo, doing, done, or lane name. Priority: none|low|medium|high|urgent. Type: task|bug|feature|improvement. Due: YYYY-MM-DD.
+Tools:
+- openboard_read(action): projects | tasks(project,status?,label?,module?,agent?,session?,parent?,include_done?,archived?,blocked?,limit?) | next(project?,label?,module?) | task(id,include_history?,history_limit?) | search(query,limit?) | history(id,actor?) | attachments(id) | time(id)
+- openboard_write(action): create | create_many | update(id,append_notes?,status?,...) | claim(id,agent,claim?,force?) | release(id,agent,claim) | archive(id) | restore(id) | link(id,kind,target) | unlink(id,link_id) | attach(id,path,filename?) | detach(id,attachment_id) | log_time(id,duration,note?) | start_timer(id,note?) | stop_timer(id) | create_label(project,name,color?) | create_module(project,name,description?) | restore_change(change) | set_repo(project,path)
+- openboard_batch(calls): run [{tool,args}] in one atomic transaction with \"$1.id\" / \"$2.claim\" chaining; `tool` accepts short actions above, standard tool names (e.g. next_task), or openboard_read/openboard_write with args.action.
+Claim before work and keep your claim key; archive instead of deleting. Prefer openboard_batch to combine multi-step flows into one call.";
+
+/// Instructions sent during MCP `initialize`. Standard mode uses the built-in guide extracted from
+/// `AGENTS.md` by `core/build.rs`; `--compact` mode sends the short 3-tool reference.
+pub fn mcp_guide(compact: bool) -> &'static str {
+    if compact { MCP_GUIDE_COMPACT } else { guide() }
 }
 
 /// One tool: its name, what it does, and its JSON Schema, for `tools/list`.
@@ -62,7 +77,8 @@ pub const TOOLS: &[Tool] = &[
                     "parent": { "type": "string", "description": "Filter by parent task id, like WEB-12" },
                     "include_done": { "type": "boolean" },
                     "archived": { "type": "boolean", "description": "List the archived work items instead" },
-                    "blocked": { "type": "boolean", "description": "List only open items blocked by an unfinished item" }
+                    "blocked": { "type": "boolean", "description": "List only open items blocked by an unfinished item" },
+                    "limit": { "type": "integer", "description": "Maximum number of items to return" }
                 },
                 "required": ["project"]
             })
@@ -84,8 +100,18 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "get_task",
-        description: "Get one work item by id (WEB-12), with its notes and its change history.",
-        schema: || json!({ "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] }),
+        description: "Get one work item by id (WEB-12), with its notes, links, attachments, subtasks, and optional history.",
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string" },
+                    "include_history": { "type": "boolean", "description": "Include task change history (default true; pass false to save tokens)" },
+                    "history_limit": { "type": "integer", "description": "Return at most the N newest history entries" }
+                },
+                "required": ["id"]
+            })
+        },
     },
     Tool {
         name: "search_tasks",
@@ -376,6 +402,142 @@ pub const TOOLS: &[Tool] = &[
         name: "restore_change",
         description: "Set back the value a History entry set (its `change` id, t12 or e12), as a new edit that every device takes. Brings back an item deleted on another device too.",
         schema: || json!({"type":"object", "properties":{"change":{"type":"string"}}, "required":["change"]}),
+    },
+    Tool {
+        name: "batch",
+        description: "Run multiple MCP tool calls in one atomic transaction, piping prior results with \"$1.id\" / \"$2.claim\" references. Fails whole batch on first error.",
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "calls": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "tool": { "type": "string" },
+                                "args": { "type": "object" }
+                            },
+                            "required": ["tool"]
+                        }
+                    }
+                },
+                "required": ["calls"]
+            })
+        },
+    },
+];
+
+/// Consolidated 3-tool MCP surface (`openboard mcp --compact`): full functionality in ~85% fewer
+/// upfront schema tokens.
+pub const COMPACT_TOOLS: &[Tool] = &[
+    Tool {
+        name: "openboard_read",
+        description: "Read projects, tasks, next_task, one task (without history unless include_history:true), search, history, attachments, or time.",
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "action": { "type": "string", "enum": ["projects", "tasks", "next", "task", "search", "history", "attachments", "time"] },
+                    "project": { "type": "string" },
+                    "id": { "type": "string" },
+                    "query": { "type": "string" },
+                    "status": { "type": "string" },
+                    "label": { "type": "string" },
+                    "module": { "type": "string" },
+                    "agent": { "type": "string" },
+                    "session": { "type": "string", "enum": ["working", "blocked", "idle"] },
+                    "parent": { "type": "string" },
+                    "actor": { "type": "string" },
+                    "include_done": { "type": "boolean" },
+                    "archived": { "type": "boolean" },
+                    "blocked": { "type": "boolean" },
+                    "include_history": { "type": "boolean" },
+                    "history_limit": { "type": "integer" },
+                    "limit": { "type": "integer" }
+                },
+                "required": ["action"]
+            })
+        },
+    },
+    Tool {
+        name: "openboard_write",
+        description: "Mutate tasks, labels, modules, links, attachments, claims, timers, repo, or restore a change.",
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": [
+                            "create", "create_many", "update", "claim", "release", "archive", "restore",
+                            "link", "unlink", "attach", "detach", "log_time", "start_timer", "stop_timer",
+                            "create_label", "create_module", "restore_change", "set_repo"
+                        ]
+                    },
+                    "project": { "type": "string" },
+                    "id": { "type": "string" },
+                    "title": { "type": "string" },
+                    "notes": { "type": "string" },
+                    "append_notes": { "type": "string" },
+                    "status": { "type": "string" },
+                    "priority": { "type": "string", "enum": ["none", "low", "medium", "high", "urgent"] },
+                    "type": { "type": "string", "enum": ["task", "bug", "feature", "improvement"] },
+                    "due": { "type": "string" },
+                    "commit_id": { "type": "string" },
+                    "labels": { "type": "array", "items": { "type": "string" } },
+                    "add_labels": { "type": "array", "items": { "type": "string" } },
+                    "remove_labels": { "type": "array", "items": { "type": "string" } },
+                    "module": { "type": "string" },
+                    "parent": { "type": "string" },
+                    "top": { "type": "boolean" },
+                    "tasks": { "type": "array", "items": { "type": "object" } },
+                    "agent": { "type": "string" },
+                    "agent_session": { "type": "string", "enum": ["working", "blocked"] },
+                    "claim": { "type": "string" },
+                    "force": { "type": "boolean" },
+                    "kind": { "type": "string", "enum": ["blocks", "relates", "evidence"] },
+                    "target": { "type": "string" },
+                    "link_id": { "type": "string" },
+                    "path": { "type": "string" },
+                    "filename": { "type": "string" },
+                    "attachment_id": { "type": "string" },
+                    "duration": { "type": "string" },
+                    "note": { "type": "string" },
+                    "name": { "type": "string" },
+                    "color": { "type": "string" },
+                    "description": { "type": "string" },
+                    "change": { "type": "string" }
+                },
+                "required": ["action"]
+            })
+        },
+    },
+    Tool {
+        name: "openboard_batch",
+        description: "Run multiple OpenBoard read/write actions in one atomic transaction with \"$1.id\" / \"$2.claim\" piping.",
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "calls": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "tool": {
+                                    "type": "string",
+                                    "description": "Short action (next, claim, task, update, start_timer, ...), standard tool name (next_task, claim_task, ...), or openboard_read/openboard_write with args.action"
+                                },
+                                "args": { "type": "object" }
+                            },
+                            "required": ["tool"]
+                        }
+                    }
+                },
+                "required": ["calls"]
+            })
+        },
     },
 ];
 
@@ -995,15 +1157,24 @@ fn list_tasks(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
         || lanes.as_ref().is_some_and(|ids| {
             context.lanes.iter().any(|lane| ids.contains(&lane.id) && lane.status == TaskStatus::Done)
         });
+    let limit = args.0.get("limit").and_then(Value::as_u64).map(|n| n as usize);
     if args.flag("archived") {
         let archived = store.archived_tasks(context.project.id.clone())?;
         let active = store.tasks(context.project.id.clone())?;
-        let listed = archived.iter().filter(matches).filter(|task| has_parent(task)).map(|task| {
-            let mut item = context.task_json(task, false);
-            show_parent(&mut item, task, [&archived, &active]);
-            item
-        });
-        return Ok(json!(listed.collect::<Vec<_>>()));
+        let mut listed: Vec<Value> = archived
+            .iter()
+            .filter(matches)
+            .filter(|task| has_parent(task))
+            .map(|task| {
+                let mut item = context.task_json(task, false);
+                show_parent(&mut item, task, [&archived, &active]);
+                item
+            })
+            .collect();
+        if let Some(limit) = limit {
+            listed.truncate(limit);
+        }
+        return Ok(json!(listed));
     }
     // Board order: lane by lane, then each lane's order.
     let mut tasks = store.tasks(context.project.id.clone())?;
@@ -1019,7 +1190,7 @@ fn list_tasks(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     tasks.sort_by_key(|task| {
         (context.lanes.iter().position(|lane| lane.id == task.lane_id).unwrap_or(usize::MAX), task.sort_order)
     });
-    let listed: Vec<Value> = tasks
+    let mut listed: Vec<Value> = tasks
         .iter()
         .filter(|task| include_done || task.status != TaskStatus::Done)
         .filter(|task| !only_blocked || blocked_ids.contains(&task.id))
@@ -1034,6 +1205,9 @@ fn list_tasks(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
             item
         })
         .collect();
+    if let Some(limit) = limit {
+        listed.truncate(limit);
+    }
     Ok(json!(listed))
 }
 
@@ -1070,7 +1244,19 @@ fn get_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     }
     value["subtasks"] =
         json!(store.subtasks(task.id.clone())?.iter().map(|child| context.task_json(child, false)).collect::<Vec<_>>());
-    value["history"] = json!(task_history(store, &task, None)?);
+    let include_history = args.0.get("include_history").and_then(Value::as_bool).unwrap_or(true);
+    let history_limit = args.0.get("history_limit").and_then(Value::as_u64).map(|n| n as usize);
+    if include_history || history_limit.is_some() {
+        let mut history = task_history(store, &task, None)?;
+        let total = history.len();
+        if let Some(limit) = history_limit
+            && total > limit
+        {
+            history.truncate(limit);
+            value["history_total"] = json!(total);
+        }
+        value["history"] = json!(history);
+    }
     Ok(value)
 }
 
@@ -1794,8 +1980,202 @@ fn import_data(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
 
 // MARK: MCP
 
-/// Answers one MCP (JSON-RPC 2.0) message. Notifications get no answer.
+fn resolve_compact_action(action: &str) -> Option<&'static str> {
+    match action {
+        "projects" | "list_projects" => Some("list_projects"),
+        "tasks" | "list_tasks" => Some("list_tasks"),
+        "next" | "next_task" => Some("next_task"),
+        "task" | "get_task" => Some("get_task"),
+        "search" | "search_tasks" => Some("search_tasks"),
+        "history" | "get_history" => Some("get_history"),
+        "attachments" | "list_attachments" => Some("list_attachments"),
+        "time" | "list_time" => Some("list_time"),
+        "create" | "create_task" => Some("create_task"),
+        "create_many" | "create_tasks" => Some("create_tasks"),
+        "update" | "update_task" => Some("update_task"),
+        "claim" | "claim_task" => Some("claim_task"),
+        "release" | "release_task" => Some("release_task"),
+        "archive" | "archive_task" => Some("archive_task"),
+        "restore" | "restore_task" => Some("restore_task"),
+        "link" | "link_task" => Some("link_task"),
+        "unlink" | "unlink_task" => Some("unlink_task"),
+        "attach" | "add_attachment" => Some("add_attachment"),
+        "detach" | "remove_attachment" => Some("remove_attachment"),
+        "log_time" => Some("log_time"),
+        "start_timer" => Some("start_timer"),
+        "stop_timer" => Some("stop_timer"),
+        "create_label" => Some("create_label"),
+        "create_module" => Some("create_module"),
+        "restore_change" => Some("restore_change"),
+        "set_repo" | "set_project_repository" => Some("set_project_repository"),
+        _ => None,
+    }
+}
+
+fn is_read_tool(name: &str) -> bool {
+    matches!(
+        name,
+        "list_projects"
+            | "list_tasks"
+            | "next_task"
+            | "get_task"
+            | "search_tasks"
+            | "get_history"
+            | "list_attachments"
+            | "list_time"
+    )
+}
+
+fn unwrap_compact_tool(name: &str, args: &Value) -> Result<(&'static str, Value), CoreError> {
+    let mut forwarded = args.as_object().cloned().ok_or_else(|| CoreError::invalid("'args' is an object."))?;
+    let action = forwarded
+        .remove("action")
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| CoreError::invalid("'action' is required."))?;
+    let resolved =
+        resolve_compact_action(&action).ok_or_else(|| CoreError::invalid(format!("Unknown action '{action}'.")))?;
+    if name == "openboard_read" && !is_read_tool(resolved) {
+        return Err(CoreError::invalid(format!("'{action}' is a write action; use openboard_write.")));
+    }
+    if name == "openboard_write" && is_read_tool(resolved) {
+        return Err(CoreError::invalid(format!("'{action}' is a read action; use openboard_read.")));
+    }
+    Ok((resolved, Value::Object(forwarded)))
+}
+
+fn run_mcp_batch(store: &Arc<ProjectStore>, args: &Value, compact: bool) -> Result<Value, CoreError> {
+    let raw_calls = args
+        .get("calls")
+        .and_then(Value::as_array)
+        .ok_or_else(|| CoreError::invalid("'calls' must be a non-empty array of {tool, args} objects."))?;
+    if raw_calls.is_empty() {
+        return Err(CoreError::invalid("'calls' must contain at least one call."));
+    }
+    let mut normalized = Vec::with_capacity(raw_calls.len());
+    for entry in raw_calls {
+        let raw_tool = entry
+            .get("tool")
+            .and_then(Value::as_str)
+            .ok_or_else(|| CoreError::invalid("Each call needs a string 'tool'."))?;
+        let raw_args = entry.get("args").cloned().unwrap_or_else(|| json!({}));
+        let (tool_name, mut call_args) = if compact && matches!(raw_tool, "openboard_read" | "openboard_write") {
+            unwrap_compact_tool(raw_tool, &raw_args)?
+        } else {
+            if !raw_args.is_object() {
+                return Err(CoreError::invalid("'args' is an object."));
+            }
+            let resolved = resolve_compact_action(raw_tool).unwrap_or(raw_tool);
+            if resolved == "batch" || !TOOLS.iter().any(|t| t.name == resolved) {
+                return Err(CoreError::invalid(format!("Tool '{raw_tool}' is not available in MCP batch.")));
+            }
+            (resolved, raw_args)
+        };
+        if compact
+            && tool_name == "get_task"
+            && let Some(map) = call_args.as_object_mut()
+            && !map.contains_key("include_history")
+            && !map.contains_key("history_limit")
+        {
+            map.insert("include_history".into(), json!(false));
+        }
+        normalized.push(json!({ "tool": tool_name, "args": call_args }));
+    }
+    let answers = run_batch_checked(store, &normalized, &|tool, call_args| {
+        if let Some(def) = TOOLS.iter().find(|t| t.name == tool)
+            && let Some(err) = missing_argument(def, call_args)
+        {
+            return Err(err);
+        }
+        Ok(())
+    })?;
+    Ok(Value::Array(answers))
+}
+
+/// Compacts an MCP tool response. For `batch` / `openboard_batch`, each element in the answer
+/// array is compacted as a top-level tool result so `{"entry": null}` / `{"task": null}` and
+/// top-level empty arrays match direct single tool calls.
+fn compact_mcp_result(value: Value, is_batch: bool) -> Value {
+    if is_batch && let Value::Array(items) = value {
+        return Value::Array(items.into_iter().map(|item| compact_mcp_value(item, true)).collect());
+    }
+    compact_mcp_value(value, true)
+}
+
+/// Drops null and empty-array fields from MCP tool responses so agents spend fewer tokens without
+/// losing information. Preserves explicit top-level `entry: null` (stop_timer) and `task: null`.
+fn compact_mcp_value(value: Value, top_level: bool) -> Value {
+    match value {
+        Value::Object(map) => {
+            let mut out = Map::with_capacity(map.len());
+            for (k, v) in map {
+                if v.is_null() {
+                    if top_level && matches!(k.as_str(), "entry" | "task") {
+                        out.insert(k, Value::Null);
+                    }
+                    continue;
+                }
+                let compacted = compact_mcp_value(v, false);
+                match &compacted {
+                    Value::Array(items) if items.is_empty() && !top_level => continue,
+                    Value::String(text) if text.is_empty() && matches!(k.as_str(), "icon" | "actor" | "note") => {
+                        continue;
+                    }
+                    _ => {}
+                }
+                out.insert(k, compacted);
+            }
+            Value::Object(out)
+        }
+        Value::Array(items) => Value::Array(items.into_iter().map(|item| compact_mcp_value(item, false)).collect()),
+        other => other,
+    }
+}
+
+fn dispatch_mcp_tool(store: &Arc<ProjectStore>, name: &str, args: &Value, compact: bool) -> Result<Value, CoreError> {
+    if compact {
+        match name {
+            "openboard_read" | "openboard_write" => {
+                let (resolved, mut forwarded_val) = unwrap_compact_tool(name, args)?;
+                if resolved == "get_task"
+                    && let Some(forwarded) = forwarded_val.as_object_mut()
+                    && !forwarded.contains_key("include_history")
+                    && !forwarded.contains_key("history_limit")
+                {
+                    forwarded.insert("include_history".into(), json!(false));
+                }
+                let tool = TOOLS
+                    .iter()
+                    .find(|t| t.name == resolved)
+                    .ok_or_else(|| CoreError::invalid(format!("Unknown tool '{resolved}'.")))?;
+                if let Some(err) = missing_argument(tool, &forwarded_val) {
+                    return Err(err);
+                }
+                call(store, resolved, &forwarded_val)
+            }
+            "openboard_batch" => run_mcp_batch(store, args, true),
+            _ => Err(CoreError::invalid(format!("Unknown tool '{name}'."))),
+        }
+    } else if name == "batch" {
+        run_mcp_batch(store, args, false)
+    } else if let Some(tool) = TOOLS.iter().find(|tool| tool.name == name) {
+        if let Some(err) = missing_argument(tool, args) {
+            return Err(err);
+        }
+        call(store, name, args)
+    } else {
+        Err(CoreError::invalid(format!("Unknown tool '{name}'.")))
+    }
+}
+
+/// Answers one MCP (JSON-RPC 2.0) message in standard mode. Notifications get no answer.
 pub fn handle_mcp(store: &Arc<ProjectStore>, message: &Value) -> Option<Value> {
+    handle_mcp_with_mode(store, message, false)
+}
+
+/// Answers one MCP (JSON-RPC 2.0) message. When `compact` is true (`openboard mcp --compact`),
+/// exposes the consolidated 3-tool surface (`openboard_read`, `openboard_write`, `openboard_batch`).
+pub fn handle_mcp_with_mode(store: &Arc<ProjectStore>, message: &Value, compact: bool) -> Option<Value> {
     let id = message.get("id").cloned();
     let method = message.get("method").and_then(Value::as_str).unwrap_or("");
     let params = message.get("params").cloned().unwrap_or(Value::Null);
@@ -1813,28 +2193,28 @@ pub fn handle_mcp(store: &Arc<ProjectStore>, message: &Value) -> Option<Value> {
                 "protocolVersion": params.get("protocolVersion").and_then(Value::as_str).unwrap_or("2025-06-18"),
                 "capabilities": { "tools": {} },
                 "serverInfo": { "name": "openboard", "version": env!("CARGO_PKG_VERSION") },
-                "instructions": guide(),
+                "instructions": mcp_guide(compact),
             }))
         }
         "ping" => Ok(json!({})),
-        "tools/list" => Ok(json!({
-            "tools": TOOLS.iter().map(|tool| json!({
-                "name": tool.name,
-                "description": tool.description,
-                "inputSchema": (tool.schema)(),
-            })).collect::<Vec<_>>()
-        })),
+        "tools/list" => {
+            let list = if compact { COMPACT_TOOLS } else { TOOLS };
+            Ok(json!({
+                "tools": list.iter().map(|tool| json!({
+                    "name": tool.name,
+                    "description": tool.description,
+                    "inputSchema": (tool.schema)(),
+                })).collect::<Vec<_>>()
+            }))
+        }
         "tools/call" => {
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");
             let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
             // Tool errors are answers the agent can read and fix, not protocol errors.
-            let (text, is_error) = if let Some(tool) = TOOLS.iter().find(|tool| tool.name == name) {
-                match missing_argument(tool, &args).map_or_else(|| call(store, name, &args), Err) {
-                    Ok(value) => (serde_json::to_string_pretty(&value).unwrap_or_default(), false),
-                    Err(error) => (error.to_string(), true),
-                }
-            } else {
-                (format!("Unknown tool '{name}'."), true)
+            let is_batch = matches!((compact, name), (false, "batch") | (true, "openboard_batch"));
+            let (text, is_error) = match dispatch_mcp_tool(store, name, &args, compact) {
+                Ok(value) => (serde_json::to_string(&compact_mcp_result(value, is_batch)).unwrap_or_default(), false),
+                Err(error) => (error.to_string(), true),
             };
             Ok(json!({ "content": [{ "type": "text", "text": text }], "isError": is_error }))
         }
@@ -1865,7 +2245,9 @@ fn missing_argument(tool: &Tool, args: &Value) -> Option<CoreError> {
 #[derive(Debug, PartialEq)]
 pub enum Command {
     Help,
-    Mcp,
+    Mcp {
+        compact: bool,
+    },
     Tool(&'static str, Value),
     /// The change feed as JSON lines, from after `since`, without what `skip_device` made; `follow`
     /// keeps printing new ones. With `connector`, it starts from that connector's saved position
@@ -1908,8 +2290,12 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
         if let Some(name) = arg.strip_prefix("--") {
             let key = name.replace('-', "_");
             match key.as_str() {
-                "all" | "top" | "yes" | "archived" | "force" | "replace" | "follow" | "blocked" | "clear" => {
+                "all" | "top" | "yes" | "archived" | "force" | "replace" | "follow" | "blocked" | "clear"
+                | "compact" => {
                     options.insert(key, json!(true));
+                }
+                "no_history" => {
+                    options.insert("include_history".into(), json!(false));
                 }
                 "no_due" => {
                     options.insert("due".into(), json!(""));
@@ -1945,10 +2331,14 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
                         if let Some(items) = list.as_array_mut() {
                             items.extend(value.split(',').map(|part| json!(part.trim())));
                         }
-                    } else if key == "limit" {
+                    } else if key == "limit" || key == "history_limit" {
                         options.insert(
                             key,
-                            json!(value.parse::<u64>().map_err(|_| CoreError::invalid("--limit takes a number."))?),
+                            json!(
+                                value
+                                    .parse::<u64>()
+                                    .map_err(|_| CoreError::invalid(format!("--{name} takes a number.")))?
+                            ),
                         );
                     } else {
                         options.insert(key, json!(value));
@@ -1974,7 +2364,10 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
     };
     let tool = match command.as_str() {
         "help" | "--help" | "-h" => return Ok(Command::Help),
-        "mcp" => return Ok(Command::Mcp),
+        "mcp" => {
+            let compact = options.get("compact").and_then(Value::as_bool).unwrap_or(false);
+            return Ok(Command::Mcp { compact });
+        }
         "projects" => "list_projects",
         "repository" => {
             need(2, "repository <PROJECT> <ABSOLUTE_PATH> (empty path unlinks)")?;
@@ -1989,7 +2382,10 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
             "import_file"
         }
         "tasks" => {
-            need(1, "tasks <PROJECT> [--status S] [--label L] [--module M] [--agent A] [--session S] [--all]")?;
+            need(
+                1,
+                "tasks <PROJECT> [--status S] [--label L] [--module M] [--agent A] [--session S] [--limit N] [--all]",
+            )?;
             options.insert("project".into(), json!(positional[0]));
             if options.remove("all").is_some() {
                 options.insert("include_done".into(), json!(true));
@@ -2008,7 +2404,7 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
             "next_task"
         }
         "show" => {
-            exactly(1, "show <ID>")?;
+            exactly(1, "show <ID> [--no-history] [--history-limit N]")?;
             options.insert("id".into(), json!(positional[0]));
             "get_task"
         }
@@ -3090,7 +3486,8 @@ mod tests {
                 "add_attachment",
                 "remove_attachment",
                 "get_history",
-                "restore_change"
+                "restore_change",
+                "batch"
             ]
         );
 
@@ -3606,5 +4003,350 @@ mod tests {
         let listed = call(&store, "list_time", &json!({ "id": "WEB-1" })).unwrap();
         assert_eq!(listed["entries"].as_array().unwrap().len(), 2);
         assert!(listed["total_seconds"].as_i64().unwrap() >= 5401);
+    }
+
+    #[test]
+    fn compact_mcp_and_batch_cut_tokens_and_round_trips() {
+        let store = store();
+        assert_eq!(parse_command(&["mcp".into()]).unwrap(), Command::Mcp { compact: false });
+        assert_eq!(parse_command(&["mcp".into(), "--compact".into()]).unwrap(), Command::Mcp { compact: true });
+
+        // Seed a realistic board (20 tasks + notes + edit history).
+        for i in 1..=20 {
+            let created = call(
+                &store,
+                "create_task",
+                &json!({
+                    "project": "WEB",
+                    "title": format!("Work item #{i}"),
+                    "priority": if i == 1 { "urgent" } else if i <= 5 { "high" } else { "medium" },
+                    "notes": format!("Implementation spec and checklist for item #{i}.")
+                }),
+            )
+            .unwrap();
+            if i == 1 {
+                let id = created["id"].as_str().unwrap();
+                for step in 1..=12 {
+                    call(
+                        &store,
+                        "update_task",
+                        &json!({ "id": id, "append_notes": format!("Progress update step {step}") }),
+                    )
+                    .unwrap();
+                }
+            }
+        }
+
+        // Measure upfront initialize + tools/list sizes across legacy, standard, and compact modes.
+        let legacy_guide_bytes = guide().len();
+        let std_init = handle_mcp_with_mode(
+            &store,
+            &json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18" } }),
+            false,
+        )
+        .unwrap();
+        let std_list =
+            handle_mcp_with_mode(&store, &json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }), false).unwrap();
+        let compact_init = handle_mcp_with_mode(
+            &store,
+            &json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18" } }),
+            true,
+        )
+        .unwrap();
+        let compact_list =
+            handle_mcp_with_mode(&store, &json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }), true).unwrap();
+
+        // Standard MCP initialize uses the built-in AGENTS.md guide as its single source of truth.
+        assert_eq!(std_init["result"]["instructions"].as_str().unwrap(), guide());
+        let compact_names: Vec<&str> =
+            compact_list["result"]["tools"].as_array().unwrap().iter().filter_map(|t| t["name"].as_str()).collect();
+        assert_eq!(compact_names, ["openboard_read", "openboard_write", "openboard_batch"]);
+
+        let std_upfront = std_init["result"]["instructions"].as_str().unwrap().len()
+            + serde_json::to_string(&std_list["result"]).unwrap().len();
+        let compact_upfront = compact_init["result"]["instructions"].as_str().unwrap().len()
+            + serde_json::to_string(&compact_list["result"]).unwrap().len();
+        assert!(
+            compact_upfront * 5 < std_upfront,
+            "expected >5x upfront reduction: {compact_upfront} vs {std_upfront}"
+        );
+
+        // Compare pretty/full legacy payload sizes vs compact MCP payload sizes.
+        let legacy_list_bytes =
+            serde_json::to_string_pretty(&call(&store, "list_tasks", &json!({ "project": "WEB" })).unwrap())
+                .unwrap()
+                .len();
+        let compact_list_res = handle_mcp_with_mode(
+            &store,
+            &json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                "params": { "name": "openboard_read", "arguments": { "action": "tasks", "project": "WEB" } } }),
+            true,
+        )
+        .unwrap();
+        assert_eq!(compact_list_res["result"]["isError"], false);
+        let compact_list_text = compact_list_res["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(!compact_list_text.contains("\n"));
+        assert!(!compact_list_text.contains("null"));
+        assert!(compact_list_text.len() * 2 < legacy_list_bytes);
+
+        // `limit` caps list_tasks results cleanly.
+        let limited = handle_mcp_with_mode(
+            &store,
+            &json!({ "jsonrpc": "2.0", "id": 4, "method": "tools/call",
+                "params": { "name": "openboard_read", "arguments": { "action": "tasks", "project": "WEB", "limit": 5 } } }),
+            true,
+        )
+        .unwrap();
+        let limited_items: Value =
+            serde_json::from_str(limited["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(limited_items.as_array().unwrap().len(), 5);
+
+        // `get_task` legacy (pretty + full 13-entry history) vs compact (no history by default).
+        let legacy_get_bytes =
+            serde_json::to_string_pretty(&call(&store, "get_task", &json!({ "id": "WEB-1" })).unwrap()).unwrap().len();
+        let compact_get_res = handle_mcp_with_mode(
+            &store,
+            &json!({ "jsonrpc": "2.0", "id": 5, "method": "tools/call",
+                "params": { "name": "openboard_read", "arguments": { "action": "task", "id": "WEB-1" } } }),
+            true,
+        )
+        .unwrap();
+        let compact_get_text = compact_get_res["result"]["content"][0]["text"].as_str().unwrap();
+        let compact_get_json: Value = serde_json::from_str(compact_get_text).unwrap();
+        assert!(compact_get_json.get("history").is_none());
+        assert!(compact_get_text.len() * 2 < legacy_get_bytes);
+
+        // `history_limit` returns bounded newest history plus `history_total`.
+        let bounded = call(&store, "get_task", &json!({ "id": "WEB-1", "history_limit": 2 })).unwrap();
+        assert_eq!(bounded["history"].as_array().unwrap().len(), 2);
+        assert!(bounded["history_total"].as_u64().unwrap() >= 2);
+
+        // 1-call workflow via `openboard_batch`: next -> claim($1.id) -> task($1.id) -> start_timer($1.id).
+        let start_workflow = handle_mcp_with_mode(
+            &store,
+            &json!({
+                "jsonrpc": "2.0", "id": 6, "method": "tools/call",
+                "params": {
+                    "name": "openboard_batch",
+                    "arguments": {
+                        "calls": [
+                            { "tool": "next", "args": { "project": "WEB" } },
+                            { "tool": "claim", "args": { "id": "$1.id", "agent": "claude" } },
+                            { "tool": "task", "args": { "id": "$1.id" } },
+                            { "tool": "start_timer", "args": { "id": "$1.id", "note": "Working" } }
+                        ]
+                    }
+                }
+            }),
+            true,
+        )
+        .unwrap();
+        assert_eq!(start_workflow["result"]["isError"], false);
+        let answers: Value =
+            serde_json::from_str(start_workflow["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(answers.as_array().unwrap().len(), 4);
+        assert_eq!(answers[0]["id"], "WEB-1");
+        assert_eq!(answers[1]["agent"], "claude");
+        assert!(answers[1]["claim"].as_str().is_some_and(|c| !c.is_empty()));
+        assert!(answers[2]["notes"].as_str().unwrap().contains("Progress update step 12"));
+        assert!(answers[3]["entry"]["id"].as_str().is_some());
+
+        // Safety boundaries: MCP batch refuses delete_task, export_data, connect_task, and nested batch.
+        for forbidden in ["delete_task", "export_data", "connect_task", "batch", "openboard_batch"] {
+            let refused = handle_mcp_with_mode(
+                &store,
+                &json!({
+                    "jsonrpc": "2.0", "id": 7, "method": "tools/call",
+                    "params": { "name": "openboard_batch", "arguments": { "calls": [{ "tool": forbidden, "args": { "id": "WEB-1" } }] } }
+                }),
+                true,
+            )
+            .unwrap();
+            assert_eq!(refused["result"]["isError"], true, "{forbidden} must be refused in MCP batch");
+        }
+
+        // Write via openboard_write and finish via standard `batch`.
+        let wrote = handle_mcp_with_mode(
+            &store,
+            &json!({
+                "jsonrpc": "2.0", "id": 8, "method": "tools/call",
+                "params": { "name": "openboard_write", "arguments": { "action": "update", "id": "WEB-1", "status": "done", "append_notes": "Shipped." } }
+            }),
+            true,
+        )
+        .unwrap();
+        assert_eq!(wrote["result"]["isError"], false);
+
+        println!(
+            "BENCH_METRICS std_guide={} compact_guide={} std_tools={} compact_tools={} std_upfront={} compact_upfront={} legacy_list={} compact_list={} legacy_get={} compact_get={} start_batch={}",
+            legacy_guide_bytes,
+            compact_init["result"]["instructions"].as_str().unwrap().len(),
+            serde_json::to_string(&std_list["result"]).unwrap().len(),
+            serde_json::to_string(&compact_list["result"]).unwrap().len(),
+            std_upfront,
+            compact_upfront,
+            legacy_list_bytes,
+            compact_list_text.len(),
+            legacy_get_bytes,
+            compact_get_text.len(),
+            start_workflow["result"]["content"][0]["text"].as_str().unwrap().len(),
+        );
+    }
+
+    #[test]
+    fn mcp_batch_compaction_matches_direct_calls() {
+        let store = store();
+        call(&store, "create_task", &json!({ "project": "WEB", "title": "Timer target", "status": "doing" })).unwrap();
+
+        let call_mcp = |compact: bool, name: &str, arguments: Value| -> Value {
+            let response = handle_mcp_with_mode(
+                &store,
+                &json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": name, "arguments": arguments } }),
+                compact,
+            )
+            .unwrap();
+            assert_eq!(response["result"]["isError"], false, "unexpected error: {response}");
+            serde_json::from_str(response["result"]["content"][0]["text"].as_str().unwrap()).unwrap()
+        };
+
+        let direct_stop = call_mcp(false, "stop_timer", json!({ "id": "WEB-1" }));
+        let direct_time = call_mcp(false, "list_time", json!({ "id": "WEB-1" }));
+        let direct_next = call_mcp(false, "next_task", json!({ "project": "WEB" }));
+        assert_eq!(direct_stop, json!({ "task": "WEB-1", "entry": null }));
+        assert_eq!(direct_time, json!({ "task": "WEB-1", "total_seconds": 0, "entries": [] }));
+        assert_eq!(direct_next, Value::Null);
+
+        let std_batch = call_mcp(
+            false,
+            "batch",
+            json!({
+                "calls": [
+                    { "tool": "stop_timer", "args": { "id": "WEB-1" } },
+                    { "tool": "list_time", "args": { "id": "WEB-1" } },
+                    { "tool": "next_task", "args": { "project": "WEB" } }
+                ]
+            }),
+        );
+        assert_eq!(std_batch, json!([direct_stop, direct_time, direct_next]));
+
+        let compact_batch = call_mcp(
+            true,
+            "openboard_batch",
+            json!({
+                "calls": [
+                    { "tool": "stop_timer", "args": { "id": "WEB-1" } },
+                    { "tool": "time", "args": { "id": "WEB-1" } },
+                    { "tool": "next", "args": { "project": "WEB" } }
+                ]
+            }),
+        );
+        assert_eq!(compact_batch, json!([direct_stop, direct_time, direct_next]));
+
+        // Explicit `{"task": null}` and top-level empty arrays are preserved per batch element,
+        // while nested empty arrays inside an element's child objects are still dropped.
+        let synthetic = json!([
+            { "task": null, "nested": { "items": [], "keep": 1 } },
+            { "entry": null, "items": [] }
+        ]);
+        assert_eq!(
+            compact_mcp_result(synthetic, true),
+            json!([
+                { "task": null, "nested": { "keep": 1 } },
+                { "entry": null, "items": [] }
+            ])
+        );
+    }
+
+    #[test]
+    fn compact_batch_unwraps_openboard_read_and_write() {
+        let store = store();
+        call(&store, "create_task", &json!({ "project": "WEB", "title": "First item", "status": "todo" })).unwrap();
+
+        let workflow = handle_mcp_with_mode(
+            &store,
+            &json!({
+                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": {
+                    "name": "openboard_batch",
+                    "arguments": {
+                        "calls": [
+                            { "tool": "openboard_read", "args": { "action": "next", "project": "WEB" } },
+                            { "tool": "openboard_write", "args": { "action": "claim", "id": "$1.id", "agent": "claude" } },
+                            { "tool": "openboard_read", "args": { "action": "task", "id": "$1.id" } }
+                        ]
+                    }
+                }
+            }),
+            true,
+        )
+        .unwrap();
+        assert_eq!(workflow["result"]["isError"], false, "unexpected error: {workflow}");
+        let answers: Value = serde_json::from_str(workflow["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(answers[0]["id"], "WEB-1");
+        assert_eq!(answers[1]["agent"], "claude");
+        assert!(answers[1]["claim"].as_str().is_some_and(|c| !c.is_empty()));
+        assert_eq!(answers[2]["id"], "WEB-1");
+        assert!(answers[2].get("history").is_none());
+
+        // Wrong read/write wrapper direction is refused inside openboard_batch.
+        let wrong_dir = handle_mcp_with_mode(
+            &store,
+            &json!({
+                "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                "params": {
+                    "name": "openboard_batch",
+                    "arguments": {
+                        "calls": [
+                            { "tool": "openboard_read", "args": { "action": "archive", "id": "WEB-1" } }
+                        ]
+                    }
+                }
+            }),
+            true,
+        )
+        .unwrap();
+        assert_eq!(wrong_dir["result"]["isError"], true);
+        assert!(wrong_dir["result"]["content"][0]["text"].as_str().unwrap().contains("openboard_write"));
+
+        // Standard mode `batch` does not accept compact-only wrapper names.
+        let std_refused = handle_mcp_with_mode(
+            &store,
+            &json!({
+                "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                "params": {
+                    "name": "batch",
+                    "arguments": {
+                        "calls": [
+                            { "tool": "openboard_read", "args": { "action": "projects" } }
+                        ]
+                    }
+                }
+            }),
+            false,
+        )
+        .unwrap();
+        assert_eq!(std_refused["result"]["isError"], true);
+    }
+
+    #[test]
+    fn parse_command_supports_limit_and_history_flags() {
+        let Command::Tool(tool, args) = parse_command(&argv("tasks|WEB|--limit|5")).unwrap() else { panic!() };
+        assert_eq!((tool, &args), ("list_tasks", &json!({ "project": "WEB", "limit": 5 })));
+        assert!(parse_command(&argv("tasks|WEB|--limit|many")).is_err());
+
+        let Command::Tool(tool, args) = parse_command(&argv("show|WEB-12|--no-history")).unwrap() else { panic!() };
+        assert_eq!((tool, &args), ("get_task", &json!({ "id": "WEB-12", "include_history": false })));
+
+        let Command::Tool(tool, args) = parse_command(&argv("show|WEB-12|--history-limit|3")).unwrap() else {
+            panic!()
+        };
+        assert_eq!((tool, &args), ("get_task", &json!({ "id": "WEB-12", "history_limit": 3 })));
+        assert!(parse_command(&argv("show|WEB-12|--history-limit|many")).is_err());
+
+        // Built-in guide documents all new CLI flags and MCP batch/--compact options.
+        let built_in = guide();
+        for needle in ["--limit", "--no-history", "--history-limit", "--compact", "`batch`"] {
+            assert!(built_in.contains(needle), "built-in guide missing {needle}");
+        }
     }
 }
