@@ -139,9 +139,20 @@ pub async fn authorize(
         || B64
             .decode(&q.code_challenge)
             .map_or(true, |b| b.len() != 32)
-        || a.auth.pending.len() >= 128
     {
         return Err(invalid());
+    }
+    while a.auth.pending.len() >= 128 {
+        let Some(oldest) = a
+            .auth
+            .pending
+            .iter()
+            .min_by_key(|(_, (exp, _))| *exp)
+            .map(|(k, _)| k.clone())
+        else {
+            break;
+        };
+        a.auth.pending.remove(&oldest);
     }
     let nonce = secret();
     a.auth.pending.insert(nonce.clone(), expires(300, q));
@@ -223,4 +234,63 @@ pub async fn token(State(s): State<Shared>, Form(f): Form<Exchange>) -> Result<J
     Ok(Json(
         json!({"access_token":token,"token_type":"Bearer","expires_in":3600,"scope":"board"}),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use openboard_core::ProjectStore;
+    use std::sync::{Arc, Mutex};
+
+    #[tokio::test]
+    async fn authorize_evicts_oldest_pending_entry_instead_of_blocking() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("sample.sqlite");
+        let store = ProjectStore::open(db.to_str().unwrap().to_owned()).unwrap();
+        let state = Arc::new(Mutex::new(crate::App {
+            origin: "https://example.org".to_owned(),
+            callback: "https://example.org/cb".to_owned(),
+            store,
+            auth: Default::default(),
+        }));
+        let challenge = B64.encode(Sha256::digest(
+            b"a-valid-pkce-verifier-of-sufficient-length-123456",
+        ));
+        let make_query = |i: usize| Authorization {
+            response_type: "code".to_owned(),
+            client_id: "connect".to_owned(),
+            redirect_uri: "https://example.org/cb".to_owned(),
+            state: format!("state-{i}"),
+            code_challenge_method: "S256".to_owned(),
+            code_challenge: challenge.clone(),
+            resource: "https://example.org/mcp".to_owned(),
+            scope: Some("board".to_owned()),
+        };
+
+        // Pre-populate 128 pending entries with distinct monotonic deadlines so entry 0 is strictly oldest.
+        {
+            let mut app = state.lock().unwrap();
+            let base = Instant::now() + Duration::from_secs(100);
+            for i in 0..128 {
+                app.auth.pending.insert(
+                    format!("nonce-{i}"),
+                    (base + Duration::from_millis(i as u64), make_query(i)),
+                );
+            }
+        }
+
+        // The 129th authorize call must succeed and evict nonce-0 rather than failing.
+        let res = authorize(State(Arc::clone(&state)), Query(make_query(128))).await;
+        assert!(res.is_ok());
+        let app = state.lock().unwrap();
+        assert_eq!(app.auth.pending.len(), 128);
+        assert!(!app.auth.pending.contains_key("nonce-0"));
+        assert!(app.auth.pending.contains_key("nonce-1"));
+        assert!(
+            app.auth
+                .pending
+                .values()
+                .any(|(_, q)| q.state == "state-128")
+        );
+    }
 }

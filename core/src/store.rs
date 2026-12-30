@@ -1467,6 +1467,57 @@ impl ProjectStore {
 }
 
 impl ProjectStore {
+    /// Moves the task to the top of the first lane with `status` in its project, verifying that
+    /// any active claim belongs to `(agent, claim)` inside the write transaction.
+    pub fn set_task_status_for_claim(
+        &self,
+        id: String,
+        status: TaskStatus,
+        agent: &str,
+        claim: Option<&str>,
+    ) -> Result<TaskItem, CoreError> {
+        let mut connection = self.connection();
+        let transaction = db::write(&mut connection)?;
+        let task = db::task(&transaction, &id)?;
+        check_write_claim(&transaction, &task, agent, claim)?;
+        let actor = self.current_actor();
+        if task.status == status {
+            let ended = end_claim_if_finished(&transaction, &task, &actor)?;
+            let updated = if ended { db::task(&transaction, &id)? } else { task };
+            transaction.commit()?;
+            return Ok(updated);
+        }
+        let lane = db::first_lane_with_status(&transaction, &task.project_id, status)?
+            .ok_or_else(|| CoreError::invalid(format!("This project has no {} lane.", status.label())))?;
+        let moved = move_task(&transaction, &id, &lane.id, 0, &actor)?;
+        transaction.commit()?;
+        Ok(moved)
+    }
+
+    /// Appends a paragraph to the task's notes in a single write transaction, verifying that any
+    /// active claim belongs to `(agent, claim)` and preserving edits made concurrently.
+    pub fn append_task_notes_for_claim(
+        &self,
+        id: String,
+        text: &str,
+        agent: &str,
+        claim: Option<&str>,
+    ) -> Result<TaskItem, CoreError> {
+        let mut connection = self.connection();
+        let transaction = db::write(&mut connection)?;
+        let saved = db::task(&transaction, &id)?;
+        check_write_claim(&transaction, &saved, agent, claim)?;
+        let notes = if saved.notes.trim().is_empty() {
+            text.to_string()
+        } else {
+            format!("{}\n\n{}", saved.notes.trim_end(), text)
+        };
+        let patch = TaskItem { notes, ..saved.clone() };
+        let written = write_task_edit(&transaction, &saved, patch, true, &self.current_actor())?;
+        transaction.commit()?;
+        Ok(written)
+    }
+
     /// Apply only the label edits from the dialog. Leave the machine-local repository
     /// and labels added by other clients alone.
     pub(crate) fn save_project_labels(
@@ -1937,6 +1988,23 @@ fn check_holder(
             "{name} is held by another {} session: pass the claim that claim_task returned.",
             task.agent
         )));
+    }
+    Ok(())
+}
+
+/// Refuses a task write when another agent or session holds an active claim on `task`.
+fn check_write_claim(
+    connection: &Connection,
+    task: &TaskItem,
+    agent: &str,
+    claim: Option<&str>,
+) -> Result<(), CoreError> {
+    if !task.agent_session.holds() && task.agent_claim.is_empty() {
+        return Ok(());
+    }
+    if task.agent != agent || !holds_key(task, claim) {
+        let name = task_name(connection, task);
+        return Err(CoreError::invalid(format!("{name} is held by another agent or session.")));
     }
     Ok(())
 }

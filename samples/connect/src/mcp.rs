@@ -231,7 +231,7 @@ fn execute(a: &App, g: &Grant, name: &str, schema: &Value, args: &Value) -> Opti
         }
         return Some(summary(key, &t));
     }
-    let mut t = store
+    let t = store
         .tasks(p.id.clone())
         .ok()?
         .into_iter()
@@ -243,25 +243,21 @@ fn execute(a: &App, g: &Grant, name: &str, schema: &Value, args: &Value) -> Opti
     }
     let mut claims = g.claims.lock().ok()?;
     let claim = claims.get(&t.id).cloned();
-    if !t.agent_claim.is_empty() && (t.agent != actor || claim.as_ref() != Some(&t.agent_claim)) {
-        return None;
-    }
     let updated = match name {
         "claim_task" => store.claim_task(t.id, actor, claim, false),
-        "release_task" if t.agent == actor && claim.is_some() => {
-            store.release_task(t.id, Some(actor), claim)
-        }
-        "set_status" => {
-            store.set_task_status(t.id, serde_json::from_value(args["status"].clone()).ok()?)
-        }
-        "append_notes" => {
-            let base = t.clone();
-            if !t.notes.is_empty() {
-                t.notes.push_str("\n\n")
-            }
-            t.notes.push_str(args["text"].as_str()?);
-            store.update_task_from(base, t)
-        }
+        "release_task" if claim.is_some() => store.release_task(t.id, Some(actor), claim),
+        "set_status" => store.set_task_status_for_claim(
+            t.id,
+            serde_json::from_value(args["status"].clone()).ok()?,
+            &actor,
+            claim.as_deref(),
+        ),
+        "append_notes" => store.append_task_notes_for_claim(
+            t.id,
+            args["text"].as_str()?,
+            &actor,
+            claim.as_deref(),
+        ),
         _ => return None,
     }
     .ok()?;
@@ -271,4 +267,140 @@ fn execute(a: &App, g: &Grant, name: &str, schema: &Value, args: &Value) -> Opti
         claims.remove(&updated.id);
     }
     Some(summary(key, &updated))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use openboard_core::ProjectStore;
+    use std::{
+        collections::HashMap,
+        sync::{Arc, Mutex},
+    };
+
+    #[test]
+    fn append_notes_and_status_enforce_claims_and_preserve_concurrent_notes() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("sample.sqlite");
+        let store = ProjectStore::open(db.to_str().unwrap().to_owned()).unwrap();
+        let project = store.create_project("Alpha".to_owned()).unwrap();
+        let lane = store.lanes(project.id.clone()).unwrap()[1].clone();
+        let task = store
+            .create_task(lane.id, "Shared task".to_owned(), false)
+            .unwrap();
+        let mut updated = task.clone();
+        updated.notes = "Initial note".to_owned();
+        store.update_task(updated).unwrap();
+
+        // Another agent claims the task: connect writes must be refused without ending its claim.
+        let other = store
+            .claim_task(task.id.clone(), "other-agent".to_owned(), None, false)
+            .unwrap();
+        let app = App {
+            origin: "https://example.org".to_owned(),
+            callback: "https://example.org/cb".to_owned(),
+            store: Arc::clone(&store),
+            auth: Default::default(),
+        };
+        let grant = Grant {
+            id: "grant1".to_owned(),
+            projects: HashMap::from([(project.id.clone(), true)]),
+            claims: Mutex::default(),
+        };
+        let id = format!("{}-{}", project.key, task.number);
+        let status_schema = tools(&grant)
+            .into_iter()
+            .find(|t| t["name"] == "set_status")
+            .unwrap()["inputSchema"]
+            .clone();
+        let append_schema = tools(&grant)
+            .into_iter()
+            .find(|t| t["name"] == "append_notes")
+            .unwrap()["inputSchema"]
+            .clone();
+        assert!(
+            execute(
+                &app,
+                &grant,
+                "set_status",
+                &status_schema,
+                &json!({"id": id, "status": "done"})
+            )
+            .is_none()
+        );
+        assert!(
+            execute(
+                &app,
+                &grant,
+                "append_notes",
+                &append_schema,
+                &json!({"id": id, "text": "Should fail"})
+            )
+            .is_none()
+        );
+        // The other agent still holds the claim and the task is not Done.
+        let after_refused = store
+            .tasks(project.id.clone())
+            .unwrap()
+            .into_iter()
+            .find(|t| t.id == task.id)
+            .unwrap();
+        assert_eq!(after_refused.agent, "other-agent");
+        assert_eq!(after_refused.agent_claim, other.agent_claim);
+        assert_ne!(after_refused.status, TaskStatus::Done);
+
+        // Once released and claimed by this grant, transactional append preserves prior notes.
+        store
+            .release_task(
+                task.id.clone(),
+                Some("other-agent".to_owned()),
+                Some(other.agent_claim),
+            )
+            .unwrap();
+        let claim_schema = tools(&grant)
+            .into_iter()
+            .find(|t| t["name"] == "claim_task")
+            .unwrap()["inputSchema"]
+            .clone();
+        assert!(
+            execute(
+                &app,
+                &grant,
+                "claim_task",
+                &claim_schema,
+                &json!({"id": id})
+            )
+            .is_some()
+        );
+        // Simulate a concurrent edit made by the desktop app / CLI before append_notes runs.
+        let mut live = store
+            .tasks(project.id.clone())
+            .unwrap()
+            .into_iter()
+            .find(|t| t.id == task.id)
+            .unwrap();
+        live.notes = "Initial note\n\nConcurrent local edit".to_owned();
+        store.update_task(live).unwrap();
+
+        assert!(
+            execute(
+                &app,
+                &grant,
+                "append_notes",
+                &append_schema,
+                &json!({"id": id, "text": "Remote follow-up"})
+            )
+            .is_some()
+        );
+        let final_task = store
+            .tasks(project.id.clone())
+            .unwrap()
+            .into_iter()
+            .find(|t| t.id == task.id)
+            .unwrap();
+        assert_eq!(
+            final_task.notes,
+            "Initial note\n\nConcurrent local edit\n\nRemote follow-up"
+        );
+    }
 }
