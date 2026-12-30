@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use rusqlite::{Connection, TransactionBehavior};
@@ -24,6 +25,7 @@ pub struct ProjectStore {
     connection: Mutex<Connection>,
     search_index: Mutex<SearchIndex>,
     actor: Mutex<String>,
+    default_cli_actor: AtomicBool,
     attachments_dir: Option<PathBuf>,
 }
 
@@ -54,6 +56,7 @@ impl ProjectStore {
             connection: Mutex::new(connection),
             search_index: Mutex::default(),
             actor: Mutex::new(String::new()),
+            default_cli_actor: AtomicBool::new(false),
             attachments_dir: attachments::dir_for_store(&path),
         }))
     }
@@ -1583,7 +1586,19 @@ impl ProjectStore {
         let actor = actor.into().trim().to_string();
         // The change feed reads it from the connection; a failure here only leaves the feed's actor blank.
         let _ = crate::feed::set_actor(&self.connection(), &actor);
+        self.default_cli_actor.store(false, Ordering::Relaxed);
         *self.actor.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = actor;
+    }
+
+    /// Sets the fallback CLI actor (`"cli"`) when `OPENBOARD_ACTOR` is unset, marking it so timers
+    /// share the user's `""` timer without colliding with an explicit `"cli"` agent or connector.
+    pub(crate) fn set_default_cli_actor(&self) {
+        self.set_actor("cli");
+        self.default_cli_actor.store(true, Ordering::Relaxed);
+    }
+
+    pub(crate) fn is_default_cli_actor(&self) -> bool {
+        self.default_cli_actor.load(Ordering::Relaxed)
     }
 
     pub(crate) fn current_actor(&self) -> String {

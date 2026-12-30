@@ -1720,11 +1720,10 @@ fn parse_duration_seconds(raw: &str) -> Result<i64, CoreError> {
 fn time_actor(store: &ProjectStore, args: &Args) -> Result<String, CoreError> {
     match args.text("agent") {
         Some(raw) => normalize_agent(&raw),
-        None => {
-            let actor = store.current_actor();
-            // Plain CLI runs (default actor "cli") share the user's "" timer with the desktop apps.
-            Ok(if actor == "cli" { String::new() } else { actor })
-        }
+        // Plain CLI runs (unset OPENBOARD_ACTOR) share the user's "" timer with the desktop apps,
+        // without colliding with an explicit `--agent cli`, MCP client `"cli"`, or connector `"cli"`.
+        None if store.is_default_cli_actor() => Ok(String::new()),
+        None => Ok(store.current_actor()),
     }
 }
 
@@ -3666,7 +3665,7 @@ mod tests {
         assert!(run(&store, "start_timer", json!({ "id": "WEB-1", "agent": "bad agent!" })).is_err());
         assert!(run(&store, "stop_timer", json!({ "id": "WEB-1", "agent": "bad agent!" })).is_err());
 
-        // Plain CLI (actor "cli") shares the human "" timer with the desktop apps.
+        // Plain CLI (unset OPENBOARD_ACTOR) shares the human "" timer with the desktop apps.
         store.set_actor("");
         let app_timer = store
             .start_timer(
@@ -3675,7 +3674,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(app_timer.actor, "");
-        store.set_actor("cli");
+        crate::cli::apply_cli_actor_from(&store, None);
         let stopped_from_cli = run(&store, "stop_timer", json!({ "id": "WEB-1" })).unwrap();
         assert_eq!(stopped_from_cli["entry"]["id"], app_timer.id);
         assert!(stopped_from_cli["entry"]["ended_at"].is_number());
@@ -3683,7 +3682,7 @@ mod tests {
         // Fallback: when no human timer runs on the item, plain CLI / human stop closes an agent's
         // running timer on that item, even if the human has a separate timer running on another item.
         let claude_only = run(&store, "start_timer", json!({ "id": "WEB-1", "agent": "claude" })).unwrap();
-        store.set_actor("cli");
+        crate::cli::apply_cli_actor_from(&store, None);
         let stopped_claude_fallback = run(&store, "stop_timer", json!({ "id": "WEB-1" })).unwrap();
         assert_eq!(stopped_claude_fallback["entry"]["id"], claude_only["entry"]["id"]);
         assert_eq!(stopped_claude_fallback["entry"]["actor"], "claude");
@@ -3691,6 +3690,15 @@ mod tests {
 
         let human_web1 = run(&store, "start_timer", json!({ "id": "WEB-1" })).unwrap();
         let codex_web2 = run(&store, "start_timer", json!({ "id": "WEB-2", "agent": "codex" })).unwrap();
+        // An explicit actor literally named "cli" (e.g. connector id or MCP clientInfo.name) does NOT
+        // collide with the human "" timer or stop another agent's timer.
+        crate::cli::apply_cli_actor_from(&store, Some("cli".into()));
+        let named_cli_timer = run(&store, "start_timer", json!({ "id": "WEB-2" })).unwrap();
+        assert_eq!(named_cli_timer["entry"]["actor"], "cli");
+        assert!(run(&store, "stop_timer", json!({ "id": "WEB-1" })).unwrap()["entry"].is_null());
+        let stopped_named_cli = run(&store, "stop_timer", json!({ "id": "WEB-2" })).unwrap();
+        assert_eq!(stopped_named_cli["entry"]["id"], named_cli_timer["entry"]["id"]);
+
         store.set_actor("");
         let stopped_codex_fallback = run(&store, "stop_timer", json!({ "id": "WEB-2" })).unwrap();
         assert_eq!(stopped_codex_fallback["entry"]["id"], codex_web2["entry"]["id"]);
