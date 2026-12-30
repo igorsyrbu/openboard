@@ -221,14 +221,9 @@ fn execute(a: &App, g: &Grant, name: &str, schema: &Value, args: &Value) -> Opti
             .find(|l| l.status == TaskStatus::Todo)?;
         let priority: Priority =
             serde_json::from_value(args.get("priority").cloned().unwrap_or(json!("none"))).ok()?;
-        let mut t = store
-            .create_task(lane.id, args["title"].as_str()?.to_owned(), false)
+        let t = store
+            .create_task_with_priority(lane.id, args["title"].as_str()?.to_owned(), false, priority)
             .ok()?;
-        if priority != t.priority {
-            let base = t.clone();
-            t.priority = priority;
-            t = store.update_task_from(base, t).ok()?;
-        }
         return Some(summary(key, &t));
     }
     let t = store
@@ -402,5 +397,28 @@ mod tests {
             final_task.notes,
             "Initial note\n\nConcurrent local edit\n\nRemote follow-up"
         );
+
+        // Creating a task with priority persists it atomically in one transaction.
+        let create_schema = tools(&grant)
+            .into_iter()
+            .find(|t| t["name"] == "create_task")
+            .unwrap()["inputSchema"]
+            .clone();
+        let created = execute(
+            &app,
+            &grant,
+            "create_task",
+            &create_schema,
+            &json!({"project": project.key, "title": "Atomic priority", "priority": "high"}),
+        )
+        .unwrap();
+        assert_eq!(created["priority"], "high");
+        let saved_created = store
+            .tasks(project.id)
+            .unwrap()
+            .into_iter()
+            .find(|t| format!("{}-{}", project.key, t.number) == created["id"])
+            .unwrap();
+        assert_eq!(saved_created.priority, Priority::High);
     }
 }

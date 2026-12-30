@@ -401,51 +401,7 @@ impl ProjectStore {
         at_top: bool,
         parent_id: Option<String>,
     ) -> Result<TaskItem, CoreError> {
-        let title = required_text(&title, "Task title")?;
-        let mut connection = self.connection();
-        let transaction = db::write(&mut connection)?;
-        let lane = db::lane(&transaction, &lane_id)?;
-        let mut order = db::task_ids_in_lane(&transaction, &lane.id)?;
-        let task = TaskItem {
-            id: db::new_id(),
-            number: db::take_task_number(&transaction, &lane.project_id)?,
-            project_id: lane.project_id,
-            lane_id: lane.id,
-            title,
-            notes: String::new(),
-            status: TaskStatus::Todo,
-            priority: Priority::NoPriority,
-            due_date: None,
-            sort_order: 0,
-            created_at: db::now_millis(),
-            completed_at: None,
-            commit_id: None,
-            commit_date: None,
-            label_ids: Vec::new(),
-            kind: TaskKind::Task,
-            cycle_id: None,
-            module_id: None,
-            archived_at: None,
-            agent: String::new(),
-            agent_session: AgentSession::None,
-            agent_claim: String::new(),
-            parent_id,
-        }
-        .with_status(lane.status);
-        if let Some(parent) = &task.parent_id {
-            validate_parent(&transaction, &task.id, &task.project_id, parent)?;
-        }
-        if at_top {
-            order.insert(0, task.id.clone());
-        } else {
-            order.push(task.id.clone());
-        }
-        db::insert_task(&transaction, &task)?;
-        db::set_task_order(&transaction, &order)?;
-        record(&transaction, &task.id, "created", "", &lane.name, &self.current_actor())?;
-        let created = db::task(&transaction, &task.id)?;
-        transaction.commit()?;
-        Ok(created)
+        self.create_task_inner(lane_id, title, at_top, parent_id, Priority::NoPriority)
     }
 
     /// Saves title, notes, type, priority, due date, commit metadata, cycle, module, and parent. Lanes change through `move_task`,
@@ -1467,6 +1423,72 @@ impl ProjectStore {
 }
 
 impl ProjectStore {
+    /// Creates a task with its initial priority in a single write transaction.
+    pub fn create_task_with_priority(
+        &self,
+        lane_id: String,
+        title: String,
+        at_top: bool,
+        priority: Priority,
+    ) -> Result<TaskItem, CoreError> {
+        self.create_task_inner(lane_id, title, at_top, None, priority)
+    }
+
+    fn create_task_inner(
+        &self,
+        lane_id: String,
+        title: String,
+        at_top: bool,
+        parent_id: Option<String>,
+        priority: Priority,
+    ) -> Result<TaskItem, CoreError> {
+        let title = required_text(&title, "Task title")?;
+        let mut connection = self.connection();
+        let transaction = db::write(&mut connection)?;
+        let lane = db::lane(&transaction, &lane_id)?;
+        let mut order = db::task_ids_in_lane(&transaction, &lane.id)?;
+        let task = TaskItem {
+            id: db::new_id(),
+            number: db::take_task_number(&transaction, &lane.project_id)?,
+            project_id: lane.project_id,
+            lane_id: lane.id,
+            title,
+            notes: String::new(),
+            status: TaskStatus::Todo,
+            priority,
+            due_date: None,
+            sort_order: 0,
+            created_at: db::now_millis(),
+            completed_at: None,
+            commit_id: None,
+            commit_date: None,
+            label_ids: Vec::new(),
+            kind: TaskKind::Task,
+            cycle_id: None,
+            module_id: None,
+            archived_at: None,
+            agent: String::new(),
+            agent_session: AgentSession::None,
+            agent_claim: String::new(),
+            parent_id,
+        }
+        .with_status(lane.status);
+        if let Some(parent) = &task.parent_id {
+            validate_parent(&transaction, &task.id, &task.project_id, parent)?;
+        }
+        if at_top {
+            order.insert(0, task.id.clone());
+        } else {
+            order.push(task.id.clone());
+        }
+        db::insert_task(&transaction, &task)?;
+        db::set_task_order(&transaction, &order)?;
+        record(&transaction, &task.id, "created", "", &lane.name, &self.current_actor())?;
+        let created = db::task(&transaction, &task.id)?;
+        transaction.commit()?;
+        Ok(created)
+    }
+
     /// Moves the task to the top of the first lane with `status` in its project, verifying that
     /// any active claim belongs to `(agent, claim)` inside the write transaction.
     pub fn set_task_status_for_claim(
