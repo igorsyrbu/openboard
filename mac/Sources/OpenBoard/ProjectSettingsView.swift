@@ -9,6 +9,7 @@ struct ProjectSettingsView: View {
     @ViewState private var repositoryPath = ""
     @ViewState private var newLabelName = ""
     @ViewState private var newLabelColor = "blue"
+    @ViewState private var isPickingIcon = false
     /// Label names as typed, by label id. Save writes the ones that changed.
     @ViewState private var labelNames: [String: String] = [:]
     @Environment(\.dismiss) private var dismiss
@@ -28,7 +29,7 @@ struct ProjectSettingsView: View {
             Form {
                 Section {
                     HStack(spacing: 12) {
-                        ProjectTile(icon: draft.icon, size: 40)
+                        iconButton
                         VStack(alignment: .leading, spacing: 2) {
                             TextField("Name", text: $draft.name)
                                 .labelsHidden()
@@ -54,12 +55,6 @@ struct ProjectSettingsView: View {
                     }
                     Text("Commit IDs resolve against this working tree. Git supplies the full hash and read-only committer timestamp.")
                         .font(.caption).foregroundStyle(.secondary)
-                }
-
-                Section("Icon") {
-                    IconPicker(icon: $draft.icon)
-                        .padding(-12)
-                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
                 Section {
@@ -115,6 +110,24 @@ struct ProjectSettingsView: View {
             Button("OK") {}
         } message: { message in
             Text(message)
+        }
+    }
+
+    /// The project's icon, which opens the picker like the one in the page header. A pick is part of the
+    /// draft: Save writes it, Cancel drops it.
+    private var iconButton: some View {
+        Button {
+            isPickingIcon = true
+        } label: {
+            ProjectTile(icon: draft.icon, size: 40)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .focusEffectDisabled()
+        .help("Change Icon…")
+        .accessibilityLabel("Change Icon…")
+        .appKitPopover(isPresented: $isPickingIcon, arrowEdge: .bottom) {
+            IconPicker(icon: $draft.icon)
         }
     }
 
