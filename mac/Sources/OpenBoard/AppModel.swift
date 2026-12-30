@@ -232,8 +232,12 @@ final class AppModel {
         didSet { if commitBeingViewed != nil { opened(.commit) } }
     }
     var projectBeingEdited: Project? {
-        didSet { if projectBeingEdited != nil { opened(.projectSettings) } }
+        didSet {
+            if projectBeingEdited != nil { opened(.projectSettings) } else { projectSettingsShowLabels = false }
+        }
     }
+    /// Project Settings opens at its labels, ready to type a new one (Manage Labels…, Add Labels, Edit Labels).
+    var projectSettingsShowLabels = false
     var projectPendingDeletion: Project? {
         didSet { if projectPendingDeletion != nil { opened(.projectDeletion) } }
     }
