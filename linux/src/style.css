@@ -54,6 +54,7 @@ button.ob-pill {
 }
 button.ob-pill:hover { background: alpha(currentColor, 0.16); }
 button.ob-pill.ob-on { background: alpha(currentColor, 0.22); }
+button.ob-pill:disabled { opacity: 0.45; }
 button.ob-primary, button.ob-primary:hover { background: @accent; color: white; }
 button.ob-menu-item { padding: 5px 10px; }
 button.ob-menu-item > label { font-weight: 400; }
@@ -73,6 +74,7 @@ textview.ob-notes { padding: 6px; border-radius: 8px; background: alpha(currentC
 progressbar > trough, progressbar > trough > progress { min-height: 5px; border-radius: 3px; }
 progressbar > trough > progress { background: @accent; }
 progressbar > trough { background: alpha(currentColor, 0.12); }
+progressbar.ob-short > trough { min-width: 60px; }
 
 /* The window buttons as on the Mac: three small colored dots. */
 windowcontrols.ob-lights { margin: 6px 0 0 6px; }
@@ -102,6 +104,8 @@ menubutton.ob-bare.ob-on > button { color: @accent; }
 .ob-dialog-ob menubutton > button {
   background: alpha(currentColor, 0.08); color: inherit; border: 1px solid @border; box-shadow: none;
 }
+.ob-dialog-ob .ob-inner menubutton.ob-bare > button { background: none; border: none; }
+.ob-actions > flowboxchild { padding: 0; }
 popover listview, popover listview > row { background: none; color: inherit; }
 popover label { color: inherit; }
 popover listview > row:hover, popover listview > row:selected { background: alpha(currentColor, 0.1); }

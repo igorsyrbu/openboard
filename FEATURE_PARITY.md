@@ -29,7 +29,7 @@ symbol decides it, so "❌ GUI · ✅ CLI" counts as ❌).
 |---|---|---|---|---|
 | macOS | 113 | 17 | 20 | 150 |
 | Windows | 112 | 22 | 16 | 150 |
-| Linux | 39 | 57 | 54 | 150 |
+| Linux | 40 | 58 | 52 | 150 |
 
 Headline gaps:
 
@@ -40,7 +40,7 @@ Headline gaps:
 - **Windows** has one fixed Home and one fixed Overview: no styles, filter bar, quick add, or
   finishing with Undo there. Connector questions appear in Settings.
 - **Linux** has a solid core GUI but the longest missing list (no full connector
-  management, commits, menu bar, settings search, edit sheet, Home and Overview styles). Its single binary delegates all arguments to the core CLI, so it is
+  settings, commits, menu bar, settings search, edit sheet, Home and Overview styles). Its single binary delegates all arguments to the core CLI, so it is
   **CLI-complete** despite the GUI gaps.
 - **Cycles are missing in all three GUIs and in the CLI/MCP**: the core store has full CRUD
   (reachable only through UniFFI/FFI, called by no GUI); cycle data round-trips through
@@ -179,9 +179,9 @@ Headline gaps:
 | Cross-project search: projects, tasks, modules | ✅ core-ranked; 40 tasks, ≤8 projects, ≤8 modules | ✅ core-ranked; 40 tasks, ≤8 projects, ≤8 modules | ◐ core `search`; 12 tasks, ≤8 projects, ≤8 modules; list doesn't scroll |
 | Move the search panel | ✅ drag it by its search row or footer; snaps to the window's center, remembered between launches; results reach below a short window | ❌ fixed, centered on the window | ❌ a dialog placed by the desktop, opens anew each time |
 | Settings reachable from palette | ✅ opens pane, scrolls, highlights row | ✅ opens pane and highlights the card | ❌ settings are not searchable |
-| Palette command breadth | ✅ 34 command builders (navigation, project, tab, Home and Overview style, layout, lane folding, swimlanes, task actions, connectors), expanded per project/lane; no import/export | ◐ 26 command builders; no Add Link, Attach File, Swimlanes, or Show Connectors commands; no import/export | ◐ 11 hardcoded commands (work item links, new item/project, home, Kanban, List, sidebar, settings, configure connectors, export, import), matched by title substring, no keywords |
+| Palette command breadth | ✅ 34 command builders (navigation, project, tab, Home and Overview style, layout, lane folding, swimlanes, task actions, connectors), expanded per project/lane; no import/export | ◐ 26 command builders; no Add Link, Attach File, Swimlanes, or Show Connectors commands; no import/export | ◐ 12 hardcoded commands (work item links, new item/project, home, Kanban, List, sidebar, settings, connectors, configure connectors, export, import), matched by title substring, no keywords |
 | Labels as search results | ❌ (label names are match fields, not results) | ✅ opens the label's board; the project's name or key narrows it | ❌ |
-| Empty-query project switcher | ✅ all projects + 2 new commands | ✅ all projects + 2 new commands | ❌ only the 11 commands; results appear on typing, above the commands |
+| Empty-query project switcher | ✅ all projects + 2 new commands | ✅ all projects + 2 new commands | ❌ only the 12 commands; results appear on typing, above the commands |
 
 ## 8. Links, commits, history & agent claims
 
@@ -236,12 +236,12 @@ Headline gaps:
 
 | Feature | macOS | Windows | Linux |
 |---|---|---|---|
-| Connector management GUI (install, fields, secrets, permissions, schedule, test, actions, log, run/stop, reset) | ✅ Settings › Connectors, full manifest-field rendering | ✅ Settings › Connectors with permission review, live status, file pickers and visual mappings | ◐ Settings lists installed connectors, missing settings and Run now for enabled one-shot jobs; Ctrl+K → Configure connectors edits global scalar fields and secrets. Other operations use the CLI |
+| Connector management GUI (install, fields, secrets, permissions, schedule, test, actions, log, run/stop, reset) | ✅ Settings › Connectors, full manifest-field rendering | ✅ Settings › Connectors with permission review, live status, file pickers and visual mappings | ◐ Settings › Connectors (Ctrl+Alt+K) with permission review, live status, on/off, run/stop, Validate, actions, log, reset and remove; Configure connectors edits global scalar fields and secrets only. Lists, mappings, loaded choices and the schedule use the CLI |
 | Per-project connector enable + settings | ✅ in Project Settings | ◐ Project Settings, changes save immediately; lane, label, and module fields are typed, with no list of names | ❌ CLI (`connector enable/set … --project`) |
-| Scheduler runs while the app is open | ✅ in-process hub, 1s generation poll | ✅ in-process hub, 1s generation poll; one scheduler per store | ❌ run `connector serve` separately |
+| Scheduler runs while the app is open | ✅ in-process hub, 1s generation poll | ✅ in-process hub, 1s generation poll; one scheduler per store | ✅ in-process hub; the open Connectors window reads the state every second |
 | Attention indicator outside Settings | ✅ puzzle button appears in the bottom bar while a connector needs attention | ✅ button in the bottom bar while a connector needs attention | ❌ |
 | Run All Connectors from menu/palette | ✅ ⌥⌘R | ✅ Ctrl+F5, File menu and command palette | ❌ CLI (`connector run ID` each, or `connector serve`) |
-| Connector questions (e.g. S3 Sync's Send or Discard after rejoining) | ✅ dialog over the window with Decide Later, and on the connector's row | ◐ choices on the connector's card in Settings, no separate dialog | ❌ CLI (`connector run ID` prints it; `--action` answers) |
+| Connector questions (e.g. S3 Sync's Send or Discard after rejoining) | ✅ dialog over the window with Decide Later, and on the connector's row | ◐ choices on the connector's card in Settings, no separate dialog | ◐ shown on the connector's row with the commands that answer it; no buttons, no separate dialog |
 
 ## 12. Keyboard, menus, platform & agent entry points
 

@@ -24,6 +24,7 @@ use std::sync::Arc;
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 use gtk4 as gtk;
+use openboard_core::connector::app::ConnectorHub;
 use openboard_core::{
     CoreError, Lane, Module, Pin, PinKind, Priority, Project, ProjectStore, SwimlaneMove, TaskItem, TaskKind,
     TaskLabel, TaskStatus,
@@ -144,6 +145,10 @@ pub struct App {
     /// A project as the theme editor has it now, shown in place of the stored one until it closes.
     /// A project that isn't created yet has no id.
     pub preview: RefCell<Option<Project>>,
+    /// Runs the connectors while the app is open, unless `openboard connector serve` does.
+    pub hub: Arc<ConnectorHub>,
+    pub runs_connectors: bool,
+    pub connector_calls: RefCell<dialogs::connectors::Calls>,
     css: gtk::CssProvider,
     last_css: RefCell<String>,
     pending: Cell<bool>,
@@ -151,6 +156,12 @@ pub struct App {
 }
 
 pub type A = Rc<App>;
+
+thread_local! {
+    /// Set while a closed window's connectors stop: whether the app was opened again meanwhile. Its
+    /// window waits, since only one scheduler can run them.
+    static STOPPING: Cell<Option<bool>> = const { Cell::new(None) };
+}
 
 fn settings_path() -> PathBuf {
     glib::user_config_dir().join("OpenBoard/settings")
@@ -284,6 +295,22 @@ impl App {
         sidebar::build(self);
         pages::build(self);
         panel::build(self);
+    }
+
+    /// Saves the settings and stops the connectors, programs of their own, off the main thread: the
+    /// window closes at once, and the app ends when they have stopped.
+    fn shut_down(&self) {
+        self.save_settings();
+        let Some(application) = self.win.application() else { return };
+        STOPPING.set(Some(false));
+        let (hub, held) = (self.hub.clone(), application.hold());
+        glib::spawn_future_local(async move {
+            let _ = gio::spawn_blocking(move || hub.stop()).await;
+            if STOPPING.take() == Some(true) {
+                build(&application);
+            }
+            drop(held);
+        });
     }
 
     pub fn save_settings(&self) {
@@ -638,6 +665,8 @@ fn build(application: &gtk::Application) {
     let mut state = State::default();
     load_settings(&mut state, &win);
     assets::ensure_icon(&state.icon);
+    let hub = ConnectorHub::new(store.clone(), store_path.clone());
+    let runs_connectors = hub.start();
     let app = Rc::new(App {
         store,
         store_path,
@@ -649,6 +678,9 @@ fn build(application: &gtk::Application) {
         scroll: RefCell::default(),
         panel_key: RefCell::default(),
         preview: RefCell::default(),
+        hub,
+        runs_connectors,
+        connector_calls: RefCell::default(),
         css,
         last_css: RefCell::default(),
         pending: Cell::new(false),
@@ -712,6 +744,7 @@ fn build(application: &gtk::Application) {
         let name = key.to_lower().name().map(|n| n.to_string()).unwrap_or_default();
         match (name.as_str(), ctrl, shift, alt) {
             ("k", true, false, false) => dialogs::palette(&a),
+            ("k", true, false, true) => dialogs::connectors::show(&a, None),
             ("l", true, false, false) => dialogs::links::show(&a),
             ("n", true, true, false) => dialogs::edit_project(&a, None),
             ("n", true, false, false) => dialogs::new_task(&a, None),
@@ -742,6 +775,9 @@ fn build(application: &gtk::Application) {
     let a = app.clone();
     let ticks = Cell::new(0u32);
     glib::timeout_add_seconds_local(1, move || {
+        if !a.win.is_visible() {
+            return glib::ControlFlow::Break;
+        }
         if a.store.data_version().unwrap_or(0) != a.st.borrow().version {
             a.refresh();
         }
@@ -755,10 +791,22 @@ fn build(application: &gtk::Application) {
     let weak = Rc::downgrade(&app);
     win.connect_close_request(move |_| {
         if let Some(app) = weak.upgrade() {
-            app.save_settings();
+            app.shut_down();
         }
         glib::Propagation::Proceed
     });
+    // `kill`, logout, and Ctrl-C end the app without closing its window; the connectors stop then too.
+    // A second signal ends it at once.
+    for signal in [1, 2, 15] {
+        let a = app.clone();
+        glib_unix::unix_signal_add_local(signal, move || {
+            if a.win.is_visible() {
+                a.shut_down();
+                a.win.destroy();
+            }
+            glib::ControlFlow::Break
+        });
+    }
     win.present();
 }
 
@@ -782,6 +830,7 @@ fn main() -> glib::ExitCode {
     application.connect_startup(|_| l10n::mirror());
     application.connect_activate(|application| match application.active_window() {
         Some(window) => window.present(),
+        None if STOPPING.get().is_some() => STOPPING.set(Some(true)),
         None => build(application),
     });
     application.run_with_args::<&str>(&[])

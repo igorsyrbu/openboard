@@ -10,6 +10,7 @@ name = "openboard"
 path = "src/main.rs"
 
 [dependencies]
+glib-unix = "0.22"
 gtk4 = { version = "0.11.5", features = ["v4_12"] }
 openboard-core = { path = "../core", default-features = false }
 
