@@ -68,7 +68,7 @@ public sealed class Presenter
         if (isTaskPageOpen)
         {
             if (wanted == taskPageKey && preferTaskPage) return;
-            CloseTaskPage(clearModel: false, resetMode: wanted != taskPageKey);
+            CloseTaskPage(clearModel: false, resetMode: wanted != taskPageKey, clearBaseline: wanted != taskPageKey);
         }
         if (wanted == shownKey) return;
         if (current is not null)
@@ -221,7 +221,7 @@ public sealed class Presenter
         }
     }
 
-    private void CloseTaskPage(bool clearModel, bool resetMode)
+    private void CloseTaskPage(bool clearModel, bool resetMode, bool clearBaseline = false)
     {
         if (!isTaskPageOpen) return;
         isTaskPageOpen = false;
@@ -229,11 +229,8 @@ public sealed class Presenter
         sheetSession = null;
         if (resetMode) preferTaskPage = false;
         shell.SetTaskPage(null);
-        if (clearModel)
-        {
-            Model.TaskDraft = null;
-            sheetBaseline = null;
-        }
+        if (clearModel) Model.TaskDraft = null;
+        if (clearModel || clearBaseline) sheetBaseline = null;
         shell.Invalidate();
     }
 
