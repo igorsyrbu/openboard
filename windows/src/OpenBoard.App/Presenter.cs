@@ -140,6 +140,7 @@ public sealed class Presenter
         if (switchingTaskMode)
         {
             switchingTaskMode = false;
+            promptUnsaved = false;
         }
         else if (promptUnsaved && sheetSession is { } session)
         {
