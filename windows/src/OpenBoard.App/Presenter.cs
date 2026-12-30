@@ -26,7 +26,7 @@ public sealed class Presenter
     {
         this.shell = shell;
         errorBar.Id("error-bar");
-        errorBar.Title = "Something went wrong";
+        errorBar.Title = L10n.Get("Common_ErrorTitle");
         errorBar.HorizontalAlignment = HorizontalAlignment.Center;
         errorBar.VerticalAlignment = VerticalAlignment.Top;
         errorBar.Margin = new Thickness(0, 56, 0, 0);
@@ -49,6 +49,7 @@ public sealed class Presenter
         Presentation.LaneRename => $"rename-lane:{Model.LaneBeingRenamed?.Id}",
         Presentation.LaneDeletion => $"delete-lane:{Model.LanePendingDeletion?.Id}",
         Presentation.ModuleDeletion => $"delete-module:{Model.ModulePendingDeletion?.Id}",
+        Presentation.LabelDeletion => $"delete-label:{Model.LabelPendingDeletion?.Id}",
         Presentation.TaskDeletion => $"delete-task:{Model.TaskPendingDeletion?.Id}",
         Presentation.AddLink => $"add-link:{Model.TaskAddingLink?.Id}",
         Presentation.ModuleEditor => $"module:{Model.ModuleBeingEdited?.Id}",
@@ -84,6 +85,7 @@ public sealed class Presenter
         Presentation.LaneRename when Model.LaneBeingRenamed is { } lane => Dialogs.RenameLane(shell, lane),
         Presentation.LaneDeletion when Model.LanePendingDeletion is { } lane => Dialogs.DeleteLane(shell, lane),
         Presentation.ModuleDeletion when Model.ModulePendingDeletion is { } module => Dialogs.DeleteModule(shell, module),
+        Presentation.LabelDeletion when Model.LabelPendingDeletion is { } label => Dialogs.DeleteLabel(shell, label),
         Presentation.TaskDeletion when Model.TaskPendingDeletion is { } task => Dialogs.DeleteTask(shell, task),
         Presentation.AddLink when Model.TaskAddingLink is { } task => Dialogs.AddLink(shell, task),
         Presentation.ModuleEditor when Model.ModuleBeingEdited is { } module => Dialogs.ModuleEditor(shell, module, isNew: false),
@@ -144,6 +146,7 @@ public sealed class Presenter
             case "rename-lane": Model.LaneBeingRenamed = null; break;
             case "delete-lane": Model.LanePendingDeletion = null; break;
             case "delete-module": Model.ModulePendingDeletion = null; break;
+            case "delete-label": Model.LabelPendingDeletion = null; break;
             case "delete-task": Model.TaskPendingDeletion = null; break;
             case "add-link": Model.TaskAddingLink = null; break;
             case "module": Model.ModuleBeingEdited = null; break;
@@ -151,10 +154,16 @@ public sealed class Presenter
         }
     }
 
+    public void ApplyLanguage()
+    {
+        errorBar.Title = L10n.Get("Common_ErrorTitle");
+    }
+
     public void Prepare(ContentDialog dialog)
     {
         dialog.XamlRoot = shell.Root.XamlRoot;
         dialog.RequestedTheme = shell.Root.ActualTheme;
+        dialog.FlowDirection = shell.Root.FlowDirection;
         dialog.Style ??= (Style)Application.Current.Resources["DefaultContentDialogStyle"];
         AttachDismissHandlers(dialog);
     }
@@ -312,7 +321,7 @@ public sealed class Presenter
         {
             Title = title,
             Content = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true },
-            CloseButtonText = "OK",
+            CloseButtonText = L10n.Get("Common_OK"),
             DefaultButton = ContentDialogButton.Close,
         };
         await ShowDialog(dialog);
@@ -320,11 +329,11 @@ public sealed class Presenter
 
     private static ContentDialog UnsavedDialog() => new ContentDialog
     {
-        Title = "Unsaved changes",
-        Content = new TextBlock { Text = "Save your changes before closing?", TextWrapping = TextWrapping.Wrap },
-        PrimaryButtonText = "Save",
-        SecondaryButtonText = "Discard",
-        CloseButtonText = "Cancel",
+        Title = L10n.Get("Dialog_UnsavedTitle"),
+        Content = new TextBlock { Text = L10n.Get("Dialog_UnsavedBody"), TextWrapping = TextWrapping.Wrap },
+        PrimaryButtonText = L10n.Get("Common_Save"),
+        SecondaryButtonText = L10n.Get("Dialog_Discard"),
+        CloseButtonText = L10n.Get("Common_Cancel"),
         DefaultButton = ContentDialogButton.Primary,
     }.Id("unsaved-changes");
 

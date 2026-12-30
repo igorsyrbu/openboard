@@ -461,4 +461,15 @@ public class IconSearchTests
         var icons = ProjectIcons.Search(" ").ToList();
         Assert.Equal(icons.Count, icons.Select(n => ProjectIcons.VectorPath(n) ?? ProjectIcons.Glyph(n)).Distinct().Count());
     }
+
+    [Fact]
+    public void TabGlyphsMatchMacSymbols()
+    {
+        Assert.Equal("\uF0E2", ProjectTab.Overview.Glyph());
+        Assert.Equal("\uE81E", ProjectTab.WorkItems.Glyph());
+        Assert.Equal("\uE8EC", ProjectTab.Labels.Glyph());
+        Assert.Equal("\uE7B8", ProjectTab.Modules.Glyph());
+        Assert.NotNull(ProjectIcons.VectorPath("shippingbox"));
+        Assert.NotNull(ProjectIcons.VectorPath("shippingbox.fill"));
+    }
 }

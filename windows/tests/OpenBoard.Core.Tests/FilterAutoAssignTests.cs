@@ -52,6 +52,42 @@ public class FilterAutoAssignTests
     }
 
     [Fact]
+    public void NewItemsTakeTheTypeAndPriorityFilters()
+    {
+        using var temp = new TempStore(seeded: true);
+        var model = temp.Model();
+        var other = model.Projects[1];
+        model.Destination = Destination.Project(model.Projects[0].Id);
+        var todo = model.Lanes.First(lane => lane.Status == TaskStatus.Todo);
+
+        model.KindFilter = new HashSet<TaskKind> { TaskKind.Bug };
+        model.PriorityFilter = new HashSet<Priority> { Priority.Urgent };
+        model.BeginNewTask(todo);
+        var draft = model.TaskDraft!;
+        Assert.Equal(TaskKind.Bug, draft.Kind);
+        Assert.Equal(Priority.Urgent, draft.Priority);
+        draft.Title = "Sheet typed";
+        Assert.True(model.Create(draft));
+        Assert.True(model.AddTask("Inline typed", todo));
+        Assert.All(new[] { "Sheet typed", "Inline typed" },
+            title => Assert.True(model.MatchesFilters(model.Tasks.First(task => task.Title == title))));
+
+        // Several: the first of the menu, unless what a new item has anyway passes.
+        model.KindFilter = new HashSet<TaskKind> { TaskKind.Bug, TaskKind.Feature };
+        model.PriorityFilter = new HashSet<Priority> { Priority.Low, Priority.None };
+        Assert.True(model.AddTask("Several", todo));
+        var several = model.Tasks.First(task => task.Title == "Several");
+        Assert.Equal(TaskKind.Feature, several.Kind);
+        Assert.Equal(Priority.None, several.Priority);
+
+        var otherTodo = model.LanesFor(other.Id).First(lane => lane.Status == TaskStatus.Todo);
+        Assert.True(model.AddTask("Other typed", otherTodo));
+        var otherCreated = model.Store.Tasks(other.Id).First(task => task.Title == "Other typed");
+        Assert.Equal(TaskKind.Task, otherCreated.Kind);
+        Assert.Equal(Priority.None, otherCreated.Priority);
+    }
+
+    [Fact]
     public void InlineAddTaskAppliesActiveFiltersOnlyForSelectedProject()
     {
         using var temp = new TempStore(seeded: true);
