@@ -2143,4 +2143,16 @@ Activa Configuración › General › «Añadir openboard a PATH» para usarlo d
     <value>Etiquetas</value>
     <comment>Heading of labels in the search results.</comment>
   </data>
+  <data name="Sheet_ExpandPageTip" xml:space="preserve">
+    <value>Abrir en ventana completa</value>
+    <comment>Tooltip on the task sheet button that opens the full-window editor.</comment>
+  </data>
+  <data name="Sheet_CollapseWindowTip" xml:space="preserve">
+    <value>Volver a la ventana pequeña</value>
+    <comment>Tooltip on the full-window task editor button that returns to the smaller window.</comment>
+  </data>
+  <data name="Sheet_EditAccessibleName" xml:space="preserve">
+    <value>Editar {0}</value>
+    <comment>Screen reader name of the full-window task editor. {0}: task identifier.</comment>
+  </data>
 </root>

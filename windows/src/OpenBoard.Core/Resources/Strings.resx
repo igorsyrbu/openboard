@@ -2715,4 +2715,16 @@ Turn on Settings › General › “Add openboard to PATH” to use it from any 
     <value>Labels</value>
     <comment>Heading of labels in the search results.</comment>
   </data>
+  <data name="Sheet_ExpandPageTip" xml:space="preserve">
+    <value>Open in full window</value>
+    <comment>Tooltip on the task sheet button that opens the full-window editor.</comment>
+  </data>
+  <data name="Sheet_CollapseWindowTip" xml:space="preserve">
+    <value>Back to smaller window</value>
+    <comment>Tooltip on the full-window task editor button that returns to the smaller window.</comment>
+  </data>
+  <data name="Sheet_EditAccessibleName" xml:space="preserve">
+    <value>Edit {0}</value>
+    <comment>Screen reader name of the full-window task editor. {0}: task identifier.</comment>
+  </data>
 </root>

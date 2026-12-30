@@ -264,6 +264,36 @@ foreach ($theme in @('light', 'dark')) {
         if (@($found).Count -lt 1) { throw 'the new work item is not in the store' }
     }
 
+    Step 'expand an existing work item from the sheet to the full window and back' {
+        $beforeTitle = (Agent show WEB-7).title
+        Click 'card-WEB-7'
+        Wait 'task-panel'
+        Keys 'ctrl+o'
+        Wait 'task-sheet'
+        Set-UiValue 'sheet-title' 'Draft across editor modes'
+        Invoke-Ui 'sheet-expand-page'
+        Wait 'task-page'
+        $inPage = Ui get-property 'sheet-title' --property Value
+        if ($inPage -notmatch 'Draft across editor modes') { throw "full-window editor lost unsaved title: $inPage" }
+        Shot 'task-full-page' -Screen
+        Set-UiValue 'sheet-title' 'Draft back to sheet'
+        Invoke-Ui 'task-collapse-window'
+        Wait 'task-sheet'
+        $backInSheet = Ui get-property 'sheet-title' --property Value
+        if ($backInSheet -notmatch 'Draft back to sheet') { throw "smaller window lost unsaved title: $backInSheet" }
+        Invoke-Ui 'sheet-expand-page'
+        Wait 'task-page'
+        Invoke-Ui 'task-cancel'
+        Wait 'unsaved-changes'
+        Invoke-Ui 'Discard' --type Button
+        Gone 'unsaved-changes'
+        Gone 'task-page'
+        $afterTitle = (Agent show WEB-7).title
+        if ($afterTitle -ne $beforeTitle) { throw "discarding full-window edits changed store title to '$afterTitle'" }
+        Invoke-Ui 'panel-close'
+        Gone 'task-panel'
+    }
+
     Step 'shift-click lane add opens full work item sheet' {
         # Plain click still opens inline entry with repeat entry and Escape close.
         # Use In Progress (1 card, visible even on 1024x768 CI displays) and lane headers at the top.
