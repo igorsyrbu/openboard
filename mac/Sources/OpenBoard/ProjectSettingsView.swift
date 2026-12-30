@@ -117,16 +117,19 @@ struct ProjectSettingsView: View {
     /// draft: Save writes it, Cancel drops it.
     private var iconButton: some View {
         Button {
-            isPickingIcon = true
+            isPickingIcon.toggle()
         } label: {
             ProjectTile(icon: draft.icon, size: 40)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .focusEffectDisabled()
-        .help("Change Icon…")
+        // Not `.help`: macOS never shows it in a form row.
+        .overlay { ToolTip(text: String(localized: "Change Icon…")) }
         .accessibilityLabel("Change Icon…")
-        .appKitPopover(isPresented: $isPickingIcon, arrowEdge: .bottom) {
+        // Fades, since the system's closing zoom, still running as Save closes the sheet, brings the sheet
+        // back for a moment.
+        .appKitPopover(isPresented: $isPickingIcon, arrowEdge: .bottom, fades: true) {
             IconPicker(icon: $draft.icon)
         }
     }
@@ -165,6 +168,21 @@ struct ProjectSettingsView: View {
         guard !newLabelName.trimmingCharacters(in: .whitespaces).isEmpty else { return }
         model.createLabel(named: newLabelName, color: newLabelColor, in: draft)
         newLabelName = ""
+    }
+}
+
+/// An AppKit tooltip over a view, which clicks go through.
+private struct ToolTip: NSViewRepresentable {
+    let text: String
+
+    func makeNSView(context: Context) -> NSView { ClickThroughView() }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        view.toolTip = text
+    }
+
+    private final class ClickThroughView: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 }
 
