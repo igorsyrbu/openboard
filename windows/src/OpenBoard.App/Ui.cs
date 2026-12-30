@@ -451,10 +451,13 @@ public static class Ui
 
     public static MenuFlyoutItem Header(string text) => new() { Text = text, IsEnabled = false, FontSize = 12 };
 
-    public static FrameworkElement Unavailable(string glyph, string title, string description, params UIElement[] actions)
+    public static FrameworkElement Unavailable(string glyph, string title, string description, params UIElement[] actions) =>
+        Unavailable(Icon(glyph, 40, TextTertiary), title, description, actions);
+
+    public static FrameworkElement Unavailable(FrameworkElement icon, string title, string description, params UIElement[] actions)
     {
         var column = Column(12,
-            Icon(glyph, 40, TextTertiary).Center(),
+            icon.Center(),
             Subtitle(title).Center(),
             Text(description, 14, null, TextSecondary, wrap: true).Center());
         ((TextBlock)column.Children[2]).TextAlignment = TextAlignment.Center;

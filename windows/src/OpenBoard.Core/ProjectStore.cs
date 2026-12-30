@@ -11,7 +11,7 @@ public sealed class CoreException : Exception
 
     public CoreErrorKind Kind { get; }
 
-    public string UserMessage => Kind == CoreErrorKind.NotFound ? "That item no longer exists." : Message;
+    public string UserMessage => Kind == CoreErrorKind.NotFound ? L10n.Get("Error_NotFound") : Message;
 }
 
 public sealed class ProjectStore : IDisposable
@@ -26,7 +26,16 @@ public sealed class ProjectStore : IDisposable
 
     public static string DefaultPath() => Native.DefaultStorePath();
 
+    public string CheckProjectKey(string key) =>
+        Call("check_project_key", new KeyReq(key), OpenBoardJsonContext.Default.KeyReq, OpenBoardJsonContext.Default.String);
+
     public static string AgentGuide() => Native.Guide();
+
+    public JsonElement Hub(string operation, System.Text.Json.Nodes.JsonObject? args = null)
+    {
+        var json = args is null ? null : WriteJsonObject(args);
+        return Native.Call(handle, "hub_" + operation, json, utf8 => ParseAnswer("hub_" + operation, utf8, OpenBoardJsonContext.Default.JsonElement, expectValue: true));
+    }
 
     public void Dispose() => handle.Dispose();
 
@@ -81,8 +90,8 @@ public sealed class ProjectStore : IDisposable
 
     public List<TaskItem> Tasks(string projectId) =>
         Call("tasks", new ProjectIdReq(projectId), OpenBoardJsonContext.Default.ProjectIdReq, OpenBoardJsonContext.Default.ListTaskItem);
-    public TaskItem CreateTask(string laneId, string title, bool atTop) =>
-        Call("create_task", new CreateTaskReq(laneId, title, atTop), OpenBoardJsonContext.Default.CreateTaskReq, OpenBoardJsonContext.Default.TaskItem);
+    public TaskItem CreateTask(string laneId, string title, bool atTop, string? parentId = null) =>
+        Call("create_task", new CreateTaskReq(laneId, title, atTop, parentId), OpenBoardJsonContext.Default.CreateTaskReq, OpenBoardJsonContext.Default.TaskItem);
     public TaskItem UpdateTask(TaskItem task) =>
         Call("update_task_preserving_commit", new TaskReq(task), OpenBoardJsonContext.Default.TaskReq, OpenBoardJsonContext.Default.TaskItem);
     public string Repository(string projectId) =>
@@ -119,6 +128,8 @@ public sealed class ProjectStore : IDisposable
         Call("task_history", new TaskIdReq(taskId), OpenBoardJsonContext.Default.TaskIdReq, OpenBoardJsonContext.Default.ListTaskChange);
     public void RestoreChange(string change) =>
         Run("restore_change", new RestoreChangeReq(change), OpenBoardJsonContext.Default.RestoreChangeReq);
+    public List<TaskItem> Subtasks(string taskId) =>
+        Call("subtasks", new TaskIdReq(taskId), OpenBoardJsonContext.Default.TaskIdReq, OpenBoardJsonContext.Default.ListTaskItem);
 
     public List<OutsideLink> OutsideLinks(string taskId) =>
         Call("outside_links", new OutsideLinksReq(taskId, null), OpenBoardJsonContext.Default.OutsideLinksReq, OpenBoardJsonContext.Default.ListOutsideLink);
@@ -164,6 +175,8 @@ public sealed class ProjectStore : IDisposable
         Call("create_module", new CreateModuleReq(projectId, name, description), OpenBoardJsonContext.Default.CreateModuleReq, OpenBoardJsonContext.Default.Module);
     public Module UpdateModule(Module module) =>
         Call("update_module", new ModuleReq(module), OpenBoardJsonContext.Default.ModuleReq, OpenBoardJsonContext.Default.Module);
+    public Module SetModuleArchived(string id, bool archived) =>
+        Call("set_module_archived", new SetArchivedReq(id, archived), OpenBoardJsonContext.Default.SetArchivedReq, OpenBoardJsonContext.Default.Module);
     public void DeleteModule(string id) =>
         Run("delete_module", new IdReq(id), OpenBoardJsonContext.Default.IdReq);
 
@@ -193,6 +206,50 @@ public sealed class ProjectStore : IDisposable
 
 
     private static uint Index(int value) => (uint)Math.Max(0, value);
+
+    // Write JsonObject with Utf8JsonWriter so ConnectorPanel hub calls never invoke reflection under NativeAOT.
+    private static string WriteJsonObject(System.Text.Json.Nodes.JsonObject obj)
+    {
+        var buffer = new System.Buffers.ArrayBufferWriter<byte>();
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            WriteNode(writer, obj);
+        }
+        return System.Text.Encoding.UTF8.GetString(buffer.WrittenSpan);
+    }
+
+    private static void WriteNode(Utf8JsonWriter writer, System.Text.Json.Nodes.JsonNode? node)
+    {
+        switch (node)
+        {
+            case null:
+                writer.WriteNullValue();
+                break;
+            case System.Text.Json.Nodes.JsonObject obj:
+                writer.WriteStartObject();
+                foreach (var (key, value) in obj)
+                {
+                    writer.WritePropertyName(key);
+                    WriteNode(writer, value);
+                }
+                writer.WriteEndObject();
+                break;
+            case System.Text.Json.Nodes.JsonArray arr:
+                writer.WriteStartArray();
+                foreach (var item in arr) WriteNode(writer, item);
+                writer.WriteEndArray();
+                break;
+            case System.Text.Json.Nodes.JsonValue val:
+                if (val.TryGetValue<string>(out var s)) writer.WriteStringValue(s);
+                else if (val.TryGetValue<bool>(out var b)) writer.WriteBooleanValue(b);
+                else if (val.TryGetValue<long>(out var l)) writer.WriteNumberValue(l);
+                else if (val.TryGetValue<int>(out var i)) writer.WriteNumberValue(i);
+                else if (val.TryGetValue<double>(out var d)) writer.WriteNumberValue(d);
+                else if (val.TryGetValue<JsonElement>(out var el)) el.WriteTo(writer);
+                else writer.WriteNullValue();
+                break;
+        }
+    }
 
     private void Run<TReq>(string method, TReq arguments, JsonTypeInfo<TReq> reqInfo)
     {

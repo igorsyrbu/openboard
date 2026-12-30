@@ -5,6 +5,7 @@ namespace OpenBoard.Core;
 // Typed request payloads for source-generated System.Text.Json serialization (zero reflection, trim-safe).
 internal readonly record struct IncludeArchivedReq(bool IncludeArchived);
 internal readonly record struct NameReq(string Name);
+internal readonly record struct KeyReq(string Key);
 internal readonly record struct DraftReq(NewProject Draft);
 internal readonly record struct IdReq(string Id);
 internal readonly record struct IdNameReq(string Id, string Name);
@@ -20,7 +21,7 @@ internal readonly record struct SetTaskLabelsReq(string TaskId, List<string> Lab
 internal readonly record struct CreateLaneReq(string ProjectId, string Name, TaskStatus Status);
 internal readonly record struct SetLaneStatusReq(string Id, TaskStatus Status);
 internal readonly record struct DeleteLaneReq(string Id, string MoveTasksTo);
-internal readonly record struct CreateTaskReq(string LaneId, string Title, bool AtTop);
+internal readonly record struct CreateTaskReq(string LaneId, string Title, bool AtTop, string? ParentId);
 internal readonly record struct TaskReq(TaskItem Task);
 internal readonly record struct SetRepositoryReq(string ProjectId, string? Path);
 internal readonly record struct SetTaskCommitReq(TaskItem Task, string? CommitId);
@@ -90,6 +91,7 @@ internal readonly record struct ImportedFileReq(string ImportedFile);
 [JsonSerializable(typeof(long))]
 [JsonSerializable(typeof(IncludeArchivedReq))]
 [JsonSerializable(typeof(NameReq))]
+[JsonSerializable(typeof(KeyReq))]
 [JsonSerializable(typeof(DraftReq))]
 [JsonSerializable(typeof(IdReq))]
 [JsonSerializable(typeof(IdNameReq))]

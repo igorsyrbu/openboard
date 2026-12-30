@@ -21,7 +21,7 @@
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <EnableCoreMrtTooling>false</EnableCoreMrtTooling>
-    <SatelliteResourceLanguages>en-US;ar;es;zh-Hans</SatelliteResourceLanguages>
+    <SatelliteResourceLanguages>en-US;ar;de;es;fr;ja;ko;pt-BR;uk;vi;zh-Hans</SatelliteResourceLanguages>
     <CoreLibraryDir Condition="'$(CoreLibraryDir)' == ''">$(MSBuildThisFileDirectory)../../../core/target/release/</CoreLibraryDir>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)' == 'Release'">
@@ -57,7 +57,8 @@
     <None Include="$(PkgMicrosoft_WindowsAppSDK)/license.txt" Link="licenses/WindowsAppSDK-LICENSE.txt" CopyToPublishDirectory="PreserveNewest" Visible="false" />
     <None Include="$(PkgMicrosoft_WindowsAppSDK)/NOTICE.txt" Link="licenses/WindowsAppSDK-NOTICE.txt" CopyToPublishDirectory="PreserveNewest" Visible="false" />
     <None Include="$(CoreLibraryDir)openboard_core.dll" Condition="Exists('$(CoreLibraryDir)openboard_core.dll')" Link="openboard_core.dll" CopyToOutputDirectory="PreserveNewest" Visible="false" />
-    <None Include="$(CoreLibraryDir)openboard.exe" Condition="Exists('$(CoreLibraryDir)openboard.exe')" Link="bin/openboard.exe" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+    <None Include="$(CoreLibraryDir)openboard-thin.exe" Condition="Exists('$(CoreLibraryDir)openboard-thin.exe')" Link="bin/openboard.exe" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+    <None Include="$(CoreLibraryDir)openboard.exe" Condition="!Exists('$(CoreLibraryDir)openboard-thin.exe') and Exists('$(CoreLibraryDir)openboard.exe')" Link="bin/openboard.exe" CopyToOutputDirectory="PreserveNewest" Visible="false" />
   </ItemGroup>
   <!-- Keep Microsoft.UI.Xaml.Phone.dll: WinUI 3 loads it dynamically for ToggleSwitch and picker controls. -->
   <Target Name="PruneUnusedPublishPayload" AfterTargets="ComputeResolvedFilesToPublishList" Condition="'$(Configuration)' == 'Release'">
@@ -103,7 +104,7 @@
     </ItemGroup>
   </Target>
   <Target Name="RequireNativeCoreForPublish" BeforeTargets="PrepareForPublish">
-    <Error Condition="!Exists('$(CoreLibraryDir)openboard_core.dll') or !Exists('$(CoreLibraryDir)openboard.exe')"
+    <Error Condition="!Exists('$(CoreLibraryDir)openboard_core.dll') or (!Exists('$(CoreLibraryDir)openboard-thin.exe') and !Exists('$(CoreLibraryDir)openboard.exe'))"
            Text="Build the Rust DLL and openboard command for $(RuntimeIdentifier) first, or set CoreLibraryDir to their output directory." />
   </Target>
 </Project>

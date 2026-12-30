@@ -1033,6 +1033,9 @@
   <data name="Panel_Agent" xml:space="preserve">
     <value>Agente</value>
   </data>
+  <data name="Panel_Parent" xml:space="preserve">
+    <value>Elemento principal</value>
+  </data>
   <data name="Panel_AddLinkTip" xml:space="preserve">
     <value>Añadir vínculo… (Ctrl+L)</value>
   </data>
@@ -1379,6 +1382,9 @@ Activa Configuración › General › «Añadir openboard a PATH» para usarlo d
   <data name="Settings_Tab_Icon" xml:space="preserve">
     <value>Icono</value>
   </data>
+  <data name="Settings_Tab_Connectors" xml:space="preserve">
+    <value>Conectores</value>
+  </data>
   <data name="Settings_Section_Agents" xml:space="preserve">
     <value>Agentes</value>
   </data>
@@ -1623,7 +1629,7 @@ Activa Configuración › General › «Añadir openboard a PATH» para usarlo d
     <value>Icono de la aplicación</value>
   </data>
   <data name="Setting_AppIconFootnote" xml:space="preserve">
-    <value>El icono de la barra de título y de tareas cambia de inmediato.</value>
+    <value>La barra de título y Alt+Tab se actualizan de inmediato. Windows puede tardar más en mostrar el nuevo icono en Inicio y en la barra de tareas.</value>
   </data>
   <data name="Opt_Appearance_System" xml:space="preserve">
     <value>Usar configuración del sistema</value>
@@ -2136,5 +2142,77 @@ Activa Configuración › General › «Añadir openboard a PATH» para usarlo d
   <data name="Search_SectionLabels" xml:space="preserve">
     <value>Etiquetas</value>
     <comment>Heading of labels in the search results.</comment>
+  </data>
+  <data name="Welcome_Heading" xml:space="preserve">
+    <value>Haz espacio para tu trabajo.</value>
+    <comment>First-run welcome screen heading.</comment>
+  </data>
+  <data name="Welcome_Subtitle" xml:space="preserve">
+    <value>Organiza proyectos y tareas. Todo se queda en este dispositivo.</value>
+    <comment>First-run welcome screen subtitle.</comment>
+  </data>
+  <data name="Welcome_AccessibleName" xml:space="preserve">
+    <value>Te damos la bienvenida a OpenBoard</value>
+    <comment>Screen reader name for the welcome screen.</comment>
+  </data>
+  <data name="Welcome_CreateProject" xml:space="preserve">
+    <value>Crear un proyecto</value>
+    <comment>Primary button on the welcome screen.</comment>
+  </data>
+  <data name="Welcome_ImportData" xml:space="preserve">
+    <value>Importar datos existentes</value>
+    <comment>Secondary button on the welcome screen.</comment>
+  </data>
+  <data name="Welcome_Skip" xml:space="preserve">
+    <value>Omitir</value>
+    <comment>Dismiss button on the welcome screen.</comment>
+  </data>
+  <data name="Onboarding_CreateFirstTitle" xml:space="preserve">
+    <value>Crea tu primer proyecto</value>
+    <comment>Heading above the first-project board preview.</comment>
+  </data>
+  <data name="Onboarding_DraftProjectName" xml:space="preserve">
+    <value>Tu proyecto</value>
+    <comment>Placeholder project name in the first-project board preview.</comment>
+  </data>
+  <data name="Onboarding_PreviewHintStart" xml:space="preserve">
+    <value>Escribe un nombre en la barra lateral para empezar.</value>
+    <comment>Hint in the first-project preview before a name is entered.</comment>
+  </data>
+  <data name="Onboarding_PreviewHintFixKey" xml:space="preserve">
+    <value>Corrige la clave o bórrala para usar la sugerida.</value>
+    <comment>Hint in the first-project preview when the custom key is invalid.</comment>
+  </data>
+  <data name="Onboarding_PreviewHintReady" xml:space="preserve">
+    <value>Pulsa Intro o elige Crear para abrir tu tablero.</value>
+    <comment>Hint in the first-project preview when the draft can be created.</comment>
+  </data>
+  <data name="Onboarding_PreviewFirstTask" xml:space="preserve">
+    <value>Tu primera tarea</value>
+    <comment>Sample card title inside the first-project board preview.</comment>
+  </data>
+  <data name="Onboarding_PreviewBadge" xml:space="preserve">
+    <value>Vista previa del tablero</value>
+    <comment>Caption on the first-project board preview card.</comment>
+  </data>
+  <data name="NewProject_KeyOptional" xml:space="preserve">
+    <value>Clave (opcional)</value>
+    <comment>Label for the optional project key field.</comment>
+  </data>
+  <data name="NewProject_SubtitleHint" xml:space="preserve">
+    <value>Solo es obligatorio un nombre. Puedes cambiar estos ajustes más tarde.</value>
+    <comment>Hint below the New Project heading in the sidebar.</comment>
+  </data>
+  <data name="NewProject_KeyAutomatic" xml:space="preserve">
+    <value>Automática</value>
+    <comment>Placeholder for the project key box when no name has been typed yet.</comment>
+  </data>
+  <data name="NewProject_KeyGenerated" xml:space="preserve">
+    <value>Se genera a partir del nombre del proyecto.</value>
+    <comment>Hint under the project key field before a project name is entered.</comment>
+  </data>
+  <data name="NewProject_FirstTaskId" xml:space="preserve">
+    <value>ID de la primera tarea · {0}</value>
+    <comment>Hint showing the first task ID. {0} = LTR-isolated sample task ID e.g. WEB-1.</comment>
   </data>
 </root>

@@ -9,23 +9,78 @@ public static partial class ShortcutIcons
     public static void Refresh(string icon)
     {
         if (!OperatingSystem.IsWindows() || Environment.ProcessPath is not { } exe) return;
+        RefreshFolders(ShortcutFolders(), exe, icon);
+    }
+
+    internal static IEnumerable<string> ShortcutFolders()
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        bool Add(string path) => path.Length > 0 && seen.Add(path);
+
         var programs = Environment.GetFolderPath(Environment.SpecialFolder.Programs);
-        var roaming = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-        if (programs.Length > 0) Update(Path.Combine(programs, "OpenBoard.lnk"), exe, icon);
-        if (roaming.Length == 0) return;
-        var pins = Path.Combine(roaming, @"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar");
-        try
+        if (Add(programs)) yield return programs;
+        if (programs.Length > 0)
         {
-            foreach (var path in Directory.EnumerateFiles(pins, "*.lnk"))
-                Update(path, exe, icon);
+            var programGroup = Path.Combine(programs, "OpenBoard");
+            if (Add(programGroup)) yield return programGroup;
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        var desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+        if (Add(desktop)) yield return desktop;
+        var commonDesktop = Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory);
+        if (Add(commonDesktop)) yield return commonDesktop;
+        var roaming = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+        if (roaming.Length > 0)
+        {
+            var pins = Path.Combine(roaming, @"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar");
+            if (Add(pins)) yield return pins;
+        }
+    }
+
+    internal static int RefreshFolders(IEnumerable<string> folders, string exe, string icon)
+    {
+        var updated = 0;
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var folder in folders)
+        {
+            if (string.IsNullOrEmpty(folder) || !seen.Add(folder) || !Directory.Exists(folder)) continue;
+            var folderUpdated = 0;
+            try
+            {
+                foreach (var path in Directory.EnumerateFiles(folder, "*.lnk"))
+                {
+                    if (Update(path, exe, icon)) folderUpdated++;
+                }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            if (folderUpdated > 0)
+            {
+                updated += folderUpdated;
+                NotifyDirectory(folder);
+            }
+        }
+        return updated;
+    }
+
+    private static string NormalizePath(string value)
+    {
+        if (value.Length == 0) return value;
+        var expanded = Environment.ExpandEnvironmentVariables(value);
+        try { return Path.GetFullPath(expanded); }
+        catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { return expanded; }
+    }
+
+    private static unsafe void NotifyDirectory(string folder)
+    {
+        const int updateDir = 0x1000;
+        const uint pathW = 5;
+        fixed (char* dir = folder)
+            SHChangeNotify(updateDir, pathW, (nint)dir, 0);
     }
 
     private static bool ManagedIcon(string current, string exe, string icon)
     {
-        if (current.Length == 0 || current.Equals(exe, StringComparison.OrdinalIgnoreCase)) return true;
-        if (!string.Equals(Path.GetDirectoryName(current), Path.GetDirectoryName(icon), StringComparison.OrdinalIgnoreCase))
+        if (current.Length == 0 || NormalizePath(current).Equals(NormalizePath(exe), StringComparison.OrdinalIgnoreCase)) return true;
+        if (!string.Equals(Path.GetDirectoryName(NormalizePath(current)), Path.GetDirectoryName(NormalizePath(icon)), StringComparison.OrdinalIgnoreCase))
             return false;
         var name = Path.GetFileName(current);
         return Enum.GetValues<AppIconStyle>().Any(style => Enum.GetValues<AppIconLook>().Any(look =>
@@ -58,13 +113,13 @@ public static partial class ShortcutIcons
                 char* buffer = stackalloc char[capacity];
                 if (((delegate* unmanaged[Stdcall]<nint, char*, int, nint, uint, int>)shell[getPath])
                     (link, buffer, capacity, 0, rawPath) != 0 ||
-                    !exe.Equals(new string(buffer), StringComparison.OrdinalIgnoreCase)) return false;
+                    !NormalizePath(exe).Equals(NormalizePath(new string(buffer)), StringComparison.OrdinalIgnoreCase)) return false;
 
                 int index = 0;
                 if (((delegate* unmanaged[Stdcall]<nint, char*, int, int*, int>)shell[getIconLocation])
                     (link, buffer, capacity, &index) != 0 || index != 0) return false;
                 var current = new string(buffer);
-                if (current.Equals(icon, StringComparison.OrdinalIgnoreCase) || !ManagedIcon(current, exe, icon))
+                if (NormalizePath(current).Equals(NormalizePath(icon), StringComparison.OrdinalIgnoreCase) || !ManagedIcon(current, exe, icon))
                     return false;
                 if (((delegate* unmanaged[Stdcall]<nint, char*, int, int>)shell[setIconLocation])(link, location, 0) != 0 ||
                     ((delegate* unmanaged[Stdcall]<nint, char*, int, int>)persist[save])(file, name, 1) != 0)
