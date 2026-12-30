@@ -3666,8 +3666,7 @@ mod tests {
         assert!(run(&store, "start_timer", json!({ "id": "WEB-1", "agent": "bad agent!" })).is_err());
         assert!(run(&store, "stop_timer", json!({ "id": "WEB-1", "agent": "bad agent!" })).is_err());
 
-        // Plain CLI (actor "cli") shares the human "" timer with the desktop apps, and can stop an
-        // agent's timer on a task when no user timer is running on it.
+        // Plain CLI (actor "cli") shares the human "" timer with the desktop apps.
         store.set_actor("");
         let app_timer = store
             .start_timer(
@@ -3680,6 +3679,27 @@ mod tests {
         let stopped_from_cli = run(&store, "stop_timer", json!({ "id": "WEB-1" })).unwrap();
         assert_eq!(stopped_from_cli["entry"]["id"], app_timer.id);
         assert!(stopped_from_cli["entry"]["ended_at"].is_number());
+
+        // Fallback: when no human timer runs on the item, plain CLI / human stop closes an agent's
+        // running timer on that item, even if the human has a separate timer running on another item.
+        let claude_only = run(&store, "start_timer", json!({ "id": "WEB-1", "agent": "claude" })).unwrap();
+        store.set_actor("cli");
+        let stopped_claude_fallback = run(&store, "stop_timer", json!({ "id": "WEB-1" })).unwrap();
+        assert_eq!(stopped_claude_fallback["entry"]["id"], claude_only["entry"]["id"]);
+        assert_eq!(stopped_claude_fallback["entry"]["actor"], "claude");
+        assert!(stopped_claude_fallback["entry"]["ended_at"].is_number());
+
+        let human_web1 = run(&store, "start_timer", json!({ "id": "WEB-1" })).unwrap();
+        let codex_web2 = run(&store, "start_timer", json!({ "id": "WEB-2", "agent": "codex" })).unwrap();
+        store.set_actor("");
+        let stopped_codex_fallback = run(&store, "stop_timer", json!({ "id": "WEB-2" })).unwrap();
+        assert_eq!(stopped_codex_fallback["entry"]["id"], codex_web2["entry"]["id"]);
+        assert_eq!(stopped_codex_fallback["entry"]["actor"], "codex");
+        assert!(stopped_codex_fallback["entry"]["ended_at"].is_number());
+        // Human's own timer on WEB-1 stays running.
+        let web1_after = run(&store, "list_time", json!({ "id": "WEB-1" })).unwrap();
+        assert_eq!(web1_after["entries"][0]["id"], human_web1["entry"]["id"]);
+        assert!(web1_after["entries"][0]["ended_at"].is_null());
     }
 
     #[test]
