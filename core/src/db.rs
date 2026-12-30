@@ -40,6 +40,7 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
     add_attachments,
     add_task_parent,
     add_task_time_entries,
+    add_time_entry_actor,
 ];
 
 pub(crate) const DEFAULT_LANES: [(&str, TaskStatus); 4] = [
@@ -311,6 +312,16 @@ fn add_task_time_entries(conn: &Connection) -> Result<(), CoreError> {
         CREATE INDEX IF NOT EXISTS time_entry_by_task ON task_time_entry (task_id, started_at);
         -- One timer runs at a time.
         CREATE UNIQUE INDEX IF NOT EXISTS running_time_entry ON task_time_entry ((1)) WHERE ended_at IS NULL;",
+    )?;
+    Ok(())
+}
+
+/// Scope running timers per actor/agent so parallel agents do not stop each other's timers.
+fn add_time_entry_actor(conn: &Connection) -> Result<(), CoreError> {
+    add_column(conn, "task_time_entry", "actor", "TEXT NOT NULL DEFAULT ''")?;
+    conn.execute_batch(
+        "DROP INDEX IF EXISTS running_time_entry;
+         CREATE UNIQUE INDEX IF NOT EXISTS running_time_entry ON task_time_entry (actor) WHERE ended_at IS NULL;",
     )?;
     Ok(())
 }
@@ -1007,7 +1018,7 @@ pub(crate) fn delete_change(conn: &Connection, seq: i64) -> Result<(), CoreError
     Ok(())
 }
 
-const TIME_COLUMNS: &str = "id, task_id, started_at, ended_at, seconds, note";
+const TIME_COLUMNS: &str = "id, task_id, started_at, ended_at, seconds, note, actor";
 
 fn time_entry_from_row(row: &Row) -> rusqlite::Result<TimeEntry> {
     Ok(TimeEntry {
@@ -1017,10 +1028,11 @@ fn time_entry_from_row(row: &Row) -> rusqlite::Result<TimeEntry> {
         ended_at: row.get(3)?,
         seconds: row.get(4)?,
         note: row.get(5)?,
+        actor: row.get(6)?,
     })
 }
 
-/// Time entries of one task or of all, newest first, the running timer among them.
+/// Time entries of one task or of all, newest first, running timers among them.
 pub(crate) fn time_entries(conn: &Connection, task_id: Option<&str>) -> Result<Vec<TimeEntry>, CoreError> {
     let mut statement = conn.prepare_cached(&format!(
         "SELECT {TIME_COLUMNS} FROM task_time_entry WHERE ?1 IS NULL OR task_id = ?1 ORDER BY started_at DESC, id"
@@ -1035,21 +1047,37 @@ pub(crate) fn time_entry(conn: &Connection, id: &str) -> Result<TimeEntry, CoreE
         .ok_or_else(|| CoreError::not_found(id))
 }
 
-/// The one timer that can be running.
-pub(crate) fn running_timer(conn: &Connection) -> Result<Option<TimeEntry>, CoreError> {
-    let sql = format!("SELECT {TIME_COLUMNS} FROM task_time_entry WHERE ended_at IS NULL");
-    Ok(conn.prepare_cached(&sql)?.query_row([], time_entry_from_row).optional()?)
+/// All timers currently running across actors.
+pub(crate) fn running_timers(conn: &Connection) -> Result<Vec<TimeEntry>, CoreError> {
+    let sql = format!("SELECT {TIME_COLUMNS} FROM task_time_entry WHERE ended_at IS NULL ORDER BY started_at DESC, id");
+    let mut statement = conn.prepare_cached(&sql)?;
+    let rows = statement.query_map([], time_entry_from_row)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// The one timer that can be running for `actor`.
+pub(crate) fn running_timer_for(conn: &Connection, actor: &str) -> Result<Option<TimeEntry>, CoreError> {
+    let sql = format!("SELECT {TIME_COLUMNS} FROM task_time_entry WHERE ended_at IS NULL AND actor = ?1");
+    Ok(conn.prepare_cached(&sql)?.query_row([actor], time_entry_from_row).optional()?)
 }
 
 pub(crate) fn write_time_entry(conn: &Connection, entry: &TimeEntry) -> Result<(), CoreError> {
     conn.prepare_cached(
-        "INSERT INTO task_time_entry (id, task_id, started_at, ended_at, seconds, note)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+        "INSERT INTO task_time_entry (id, task_id, started_at, ended_at, seconds, note, actor)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
          ON CONFLICT (id) DO UPDATE SET
              task_id = excluded.task_id, started_at = excluded.started_at, ended_at = excluded.ended_at,
-             seconds = excluded.seconds, note = excluded.note",
+             seconds = excluded.seconds, note = excluded.note, actor = excluded.actor",
     )?
-    .execute(params![entry.id, entry.task_id, entry.started_at, entry.ended_at, entry.seconds, entry.note])?;
+    .execute(params![
+        entry.id,
+        entry.task_id,
+        entry.started_at,
+        entry.ended_at,
+        entry.seconds,
+        entry.note,
+        entry.actor
+    ])?;
     Ok(())
 }
 
@@ -1068,17 +1096,43 @@ pub(crate) fn upsert_time_entry(conn: &Connection, entry: &TimeEntry) -> Result<
     })
 }
 
-/// Stops the running timer, if it's on `task_id` (any task for `None`), and logs its time.
-pub(crate) fn stop_timer(conn: &Connection, task_id: Option<&str>) -> Result<Option<TimeEntry>, CoreError> {
-    let Some(running) = running_timer(conn)?.filter(|entry| task_id.is_none_or(|id| entry.task_id == id)) else {
-        return Ok(None);
-    };
+fn finish_timer(conn: &Connection, running: TimeEntry) -> Result<TimeEntry, CoreError> {
     // A clock set back meanwhile still logs a second.
     let ended_at = now_millis().max(running.started_at);
     let seconds = ((ended_at - running.started_at) / 1000).max(1);
     let entry = TimeEntry { ended_at: Some(ended_at), seconds, ..running };
     upsert_time_entry(conn, &entry)?;
-    Ok(Some(entry))
+    Ok(entry)
+}
+
+/// Stops `actor`'s running timer, if it's on `task_id` (any task for `None`), and logs its time.
+pub(crate) fn stop_timer_for(
+    conn: &Connection,
+    actor: &str,
+    task_id: Option<&str>,
+) -> Result<Option<TimeEntry>, CoreError> {
+    let Some(running) = running_timer_for(conn, actor)?.filter(|entry| task_id.is_none_or(|id| entry.task_id == id))
+    else {
+        return Ok(None);
+    };
+    Ok(Some(finish_timer(conn, running)?))
+}
+
+/// Stops every running timer on `task_id`, across all actors, and logs each one's time.
+pub(crate) fn stop_task_timers(conn: &Connection, task_id: &str) -> Result<Vec<TimeEntry>, CoreError> {
+    let sql = format!(
+        "SELECT {TIME_COLUMNS} FROM task_time_entry WHERE ended_at IS NULL AND task_id = ?1 ORDER BY started_at ASC, id"
+    );
+    let running: Vec<TimeEntry> = {
+        let mut statement = conn.prepare_cached(&sql)?;
+        let rows = statement.query_map([task_id], time_entry_from_row)?;
+        rows.collect::<Result<_, _>>()?
+    };
+    let mut stopped = Vec::with_capacity(running.len());
+    for entry in running {
+        stopped.push(finish_timer(conn, entry)?);
+    }
+    Ok(stopped)
 }
 
 /// A task's changes, newest first; `None` gives every task's, oldest first, for export.

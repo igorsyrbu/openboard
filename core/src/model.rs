@@ -415,6 +415,8 @@ pub struct TimeEntry {
     pub seconds: i64,
     #[serde(default)]
     pub note: String,
+    #[serde(default)]
+    pub actor: String,
 }
 
 /// Everything a project starts with, from the New Project form in the sidebar.

@@ -1389,61 +1389,19 @@ impl ProjectStore {
         crate::external_import::import_external(self, &project_id, &content)
     }
 
-    /// Starts a timer on a task. Only one runs at a time: another one stops first and keeps its time.
+    /// Starts a timer on a task for the session's actor. One runs per actor: another running timer
+    /// for the same actor stops first and keeps its time, leaving other actors' timers alone.
     pub fn start_timer(&self, task_id: String, note: String) -> Result<TimeEntry, CoreError> {
-        let mut connection = self.connection();
-        let transaction = db::write(&mut connection)?;
-        let task = db::task(&transaction, &task_id)?;
-        if is_finished(&task) {
-            return Err(CoreError::invalid(format!(
-                "{} is done or archived. Move it to an open lane first, or log the time.",
-                task_name(&transaction, &task)
-            )));
-        }
-        db::stop_timer(&transaction, None)?;
-        let entry = TimeEntry {
-            id: db::new_id(),
-            task_id,
-            started_at: db::now_millis(),
-            ended_at: None,
-            seconds: 0,
-            note: note.trim().to_string(),
-        };
-        db::upsert_time_entry(&transaction, &entry)?;
-        transaction.commit()?;
-        Ok(entry)
+        self.start_timer_for(task_id, note, self.current_actor())
     }
 
-    /// Stops the timer running on a task; `None` when none is.
+    /// Stops the session actor's timer running on a task; `None` when none is.
     pub fn stop_timer(&self, task_id: String) -> Result<Option<TimeEntry>, CoreError> {
-        let mut connection = self.connection();
-        let transaction = db::write(&mut connection)?;
-        db::task(&transaction, &task_id)?;
-        let stopped = db::stop_timer(&transaction, Some(&task_id))?;
-        transaction.commit()?;
-        Ok(stopped)
+        self.stop_timer_for(task_id, self.current_actor())
     }
 
     pub fn log_time(&self, task_id: String, seconds: i64, note: String) -> Result<TimeEntry, CoreError> {
-        if seconds <= 0 {
-            return Err(CoreError::invalid("Logged duration must be greater than zero."));
-        }
-        let millis = seconds.checked_mul(1000).ok_or_else(|| CoreError::invalid("Duration is too large."))?;
-        let mut connection = self.connection();
-        let transaction = db::write(&mut connection)?;
-        db::task(&transaction, &task_id)?;
-        let now = db::now_millis();
-        let entry = TimeEntry {
-            id: db::new_id(),
-            task_id,
-            started_at: now.saturating_sub(millis),
-            ended_at: Some(now),
-            seconds,
-            note: note.trim().to_string(),
-        };
-        db::upsert_time_entry(&transaction, &entry)?;
-        transaction.commit()?;
-        Ok(entry)
+        self.log_time_for(task_id, seconds, note, self.current_actor())
     }
 
     /// A task's time entries, newest first. The one without an end is the running timer.
@@ -1467,6 +1425,69 @@ impl ProjectStore {
 }
 
 impl ProjectStore {
+    pub(crate) fn start_timer_for(&self, task_id: String, note: String, actor: String) -> Result<TimeEntry, CoreError> {
+        let mut connection = self.connection();
+        let transaction = db::write(&mut connection)?;
+        let task = db::task(&transaction, &task_id)?;
+        if is_finished(&task) {
+            return Err(CoreError::invalid(format!(
+                "{} is done or archived. Move it to an open lane first, or log the time.",
+                task_name(&transaction, &task)
+            )));
+        }
+        db::stop_timer_for(&transaction, &actor, None)?;
+        let entry = TimeEntry {
+            id: db::new_id(),
+            task_id,
+            started_at: db::now_millis(),
+            ended_at: None,
+            seconds: 0,
+            note: note.trim().to_string(),
+            actor,
+        };
+        db::upsert_time_entry(&transaction, &entry)?;
+        transaction.commit()?;
+        Ok(entry)
+    }
+
+    pub(crate) fn stop_timer_for(&self, task_id: String, actor: String) -> Result<Option<TimeEntry>, CoreError> {
+        let mut connection = self.connection();
+        let transaction = db::write(&mut connection)?;
+        db::task(&transaction, &task_id)?;
+        let stopped = db::stop_timer_for(&transaction, &actor, Some(&task_id))?;
+        transaction.commit()?;
+        Ok(stopped)
+    }
+
+    pub(crate) fn log_time_for(
+        &self,
+        task_id: String,
+        seconds: i64,
+        note: String,
+        actor: String,
+    ) -> Result<TimeEntry, CoreError> {
+        if seconds <= 0 {
+            return Err(CoreError::invalid("Logged duration must be greater than zero."));
+        }
+        let millis = seconds.checked_mul(1000).ok_or_else(|| CoreError::invalid("Duration is too large."))?;
+        let mut connection = self.connection();
+        let transaction = db::write(&mut connection)?;
+        db::task(&transaction, &task_id)?;
+        let now = db::now_millis();
+        let entry = TimeEntry {
+            id: db::new_id(),
+            task_id,
+            started_at: now.saturating_sub(millis),
+            ended_at: Some(now),
+            seconds,
+            note: note.trim().to_string(),
+            actor,
+        };
+        db::upsert_time_entry(&transaction, &entry)?;
+        transaction.commit()?;
+        Ok(entry)
+    }
+
     /// Apply only the label edits from the dialog. Leave the machine-local repository
     /// and labels added by other clients alone.
     pub(crate) fn save_project_labels(
@@ -1952,7 +1973,7 @@ pub(crate) fn end_claim_if_finished(connection: &Connection, task: &TaskItem, ac
     if !is_finished(task) {
         return Ok(false);
     }
-    db::stop_timer(connection, Some(&task.id))?;
+    db::stop_task_timers(connection, &task.id)?;
     if task.agent_session == AgentSession::None {
         return Ok(false);
     }
@@ -3841,6 +3862,113 @@ mod tests {
         store.delete_time_entry(store.time_entries(one.clone()).unwrap()[0].id.clone()).unwrap();
         assert_eq!((store.time_entries(one).unwrap().len(), store.latest_change().unwrap()), (1, feed));
         assert!(store.delete_time_entry("missing".into()).is_err());
+    }
+
+    #[test]
+    fn one_timer_runs_per_actor_and_finishing_a_task_stops_every_timer_on_it() {
+        let store = store();
+        let project = store.create_project("Website".into()).unwrap();
+        let todo = lane(&store, &project, TaskStatus::Todo).id;
+        let done = lane(&store, &project, TaskStatus::Done);
+        let make = |title: &str| store.create_task(todo.clone(), title.into(), false).unwrap().id;
+        let (one, two, three) = (make("One"), make("Two"), make("Three"));
+        let running_actors = |id: &str| {
+            let mut actors: Vec<String> = store
+                .time_entries(id.into())
+                .unwrap()
+                .into_iter()
+                .filter(|entry| entry.ended_at.is_none())
+                .map(|entry| entry.actor)
+                .collect();
+            actors.sort();
+            actors
+        };
+
+        // Human ("") and two named agents run concurrently without stopping each other.
+        store.set_actor("");
+        let human = store.start_timer(one.clone(), "Manual".into()).unwrap();
+        assert_eq!(human.actor, "");
+        store.set_actor("claude");
+        let claude = store.start_timer(two.clone(), "Impl".into()).unwrap();
+        assert_eq!(claude.actor, "claude");
+        store.set_actor("codex");
+        let codex = store.start_timer(two.clone(), "Review".into()).unwrap();
+        assert_eq!(codex.actor, "codex");
+
+        assert_eq!(running_actors(&one), vec![""]);
+        assert_eq!(running_actors(&two), vec!["claude", "codex"]);
+
+        // Starting a new timer for claude stops only claude's previous timer.
+        store.set_actor("claude");
+        store.start_timer(three.clone(), String::new()).unwrap();
+        assert_eq!(running_actors(&one), vec![""]);
+        assert_eq!(running_actors(&two), vec!["codex"]);
+        assert_eq!(running_actors(&three), vec!["claude"]);
+
+        // Stopping codex on `one` (where only human runs) returns None and leaves human running.
+        store.set_actor("codex");
+        assert!(store.stop_timer(one.clone()).unwrap().is_none());
+        assert_eq!(running_actors(&one), vec![""]);
+
+        // Stopping claude on `three` stops only claude's timer.
+        store.set_actor("claude");
+        let stopped = store.stop_timer(three.clone()).unwrap().unwrap();
+        assert_eq!(stopped.actor, "claude");
+        assert!(stopped.ended_at.is_some());
+        assert!(running_actors(&three).is_empty());
+
+        // Moving a task with multiple active timers to Done stops all of them.
+        store.set_actor("claude");
+        store.start_timer(two.clone(), String::new()).unwrap();
+        assert_eq!(running_actors(&two), vec!["claude", "codex"]);
+        store.move_task(two.clone(), done.id, 0).unwrap();
+        assert!(running_actors(&two).is_empty());
+        assert_eq!(running_actors(&one), vec![""]);
+    }
+
+    #[test]
+    fn migrating_from_global_running_timer_index_allows_per_actor_timers() {
+        let root = std::env::temp_dir().join(format!("openboard-timer-migrate-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let db_path = root.join("OpenBoard.sqlite");
+
+        // Simulate a schema-26 store with a single running timer and the old global unique index.
+        {
+            let store = ProjectStore::open(db_path.to_string_lossy().into_owned()).unwrap();
+            let project = store.create_project("Web".into()).unwrap();
+            let todo = lane(&store, &project, TaskStatus::Todo).id;
+            let t1 = store.create_task(todo, "Existing".into(), false).unwrap();
+            store.start_timer(t1.id, "Before upgrade".into()).unwrap();
+            let conn = store.connection();
+            conn.execute_batch(
+                "DROP INDEX IF EXISTS running_time_entry;
+                 ALTER TABLE task_time_entry DROP COLUMN actor;
+                 CREATE UNIQUE INDEX running_time_entry ON task_time_entry ((1)) WHERE ended_at IS NULL;
+                 PRAGMA user_version = 26;",
+            )
+            .unwrap();
+        }
+
+        // Re-opening runs migration 27 cleanly; the existing timer keeps actor "" and a second actor can start one.
+        let store = ProjectStore::open(db_path.to_string_lossy().into_owned()).unwrap();
+        let project = store.projects(false).unwrap().remove(0);
+        let todo = lane(&store, &project, TaskStatus::Todo).id;
+        let t1 = store.tasks(project.id.clone()).unwrap().remove(0);
+        let t2 = store.create_task(todo, "Second".into(), false).unwrap();
+        store.set_actor("claude");
+        store.start_timer(t2.id.clone(), "Parallel".into()).unwrap();
+
+        let entries_t1 = store.time_entries(t1.id).unwrap();
+        assert_eq!(entries_t1.len(), 1);
+        assert!(entries_t1[0].ended_at.is_none());
+        assert_eq!(entries_t1[0].actor, "");
+        let entries_t2 = store.time_entries(t2.id).unwrap();
+        assert_eq!(entries_t2.len(), 1);
+        assert!(entries_t2[0].ended_at.is_none());
+        assert_eq!(entries_t2[0].actor, "claude");
+
+        drop(store);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

@@ -261,7 +261,8 @@ pub const TOOLS: &[Tool] = &[
                 "properties": {
                     "id": { "type": "string", "description": "Task id, like WEB-12" },
                     "duration": { "type": "string", "description": "Duration such as 30m, 1h30m, 45s" },
-                    "note": { "type": "string" }
+                    "note": { "type": "string" },
+                    "agent": { "type": "string", "description": "Agent name to attribute the entry to (defaults to the session's actor)" }
                 },
                 "required": ["id", "duration"]
             })
@@ -269,13 +270,14 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "start_timer",
-        description: "Start a timer on a work item. Only one runs at a time: one already running, on any item, stops first and keeps its time. Finishing or archiving the item stops it.",
+        description: "Start a timer on a work item. One timer runs per agent/actor: starting another stops only that actor's running timer and keeps its time. Finishing or archiving the item stops every timer on it.",
         schema: || {
             json!({
                 "type": "object",
                 "properties": {
                     "id": { "type": "string", "description": "Task id, like WEB-12" },
-                    "note": { "type": "string" }
+                    "note": { "type": "string" },
+                    "agent": { "type": "string", "description": "Agent name that owns the timer (defaults to the session's actor)" }
                 },
                 "required": ["id"]
             })
@@ -283,8 +285,17 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "stop_timer",
-        description: "Stop the timer running on a work item and log its time. `entry` is null when none was running.",
-        schema: || json!({ "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] }),
+        description: "Stop the caller's (or named agent's) timer running on a work item and log its time. `entry` is null when none was running for that actor.",
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description": "Task id, like WEB-12" },
+                    "agent": { "type": "string", "description": "Agent name whose timer to stop (defaults to the session's actor)" }
+                },
+                "required": ["id"]
+            })
+        },
     },
     Tool {
         name: "list_time",
@@ -1706,11 +1717,19 @@ fn parse_duration_seconds(raw: &str) -> Result<i64, CoreError> {
     Ok(total)
 }
 
+fn time_actor(store: &ProjectStore, args: &Args) -> Result<String, CoreError> {
+    match args.text("agent") {
+        Some(raw) => normalize_agent(&raw),
+        None => Ok(store.current_actor()),
+    }
+}
+
 fn log_time(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     let (context, task) = find_task(store, &args.required("id")?)?;
     let seconds = parse_duration_seconds(&args.required("duration")?)?;
     let note = args.text("note").unwrap_or_default();
-    let entry = store.log_time(task.id, seconds, note)?;
+    let actor = time_actor(store, args)?;
+    let entry = store.log_time_for(task.id, seconds, note, actor)?;
     Ok(json!({ "task": format!("{}-{}", context.project.key, task.number), "entry": entry }))
 }
 
@@ -1729,7 +1748,8 @@ fn list_time(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
 fn start_timer(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     let (context, task) = find_task(store, &args.required("id")?)?;
     let note = args.text("note").unwrap_or_default();
-    let entry = store.start_timer(task.id, note)?;
+    let actor = time_actor(store, args)?;
+    let entry = store.start_timer_for(task.id, note, actor)?;
     Ok(json!({ "task": format!("{}-{}", context.project.key, task.number), "entry": entry }))
 }
 
@@ -1746,7 +1766,8 @@ fn delete_time(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
 
 fn stop_timer(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     let (context, task) = find_task(store, &args.required("id")?)?;
-    let entry = store.stop_timer(task.id)?;
+    let actor = time_actor(store, args)?;
+    let entry = store.stop_timer_for(task.id, actor)?;
     Ok(json!({ "task": format!("{}-{}", context.project.key, task.number), "entry": entry }))
 }
 
@@ -2115,18 +2136,18 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
             "list_time"
         }
         "time-log" => {
-            need(2, "time-log <ID> <DURATION> [--note …]")?;
+            need(2, "time-log <ID> <DURATION> [--note …] [--agent <NAME>]")?;
             options.insert("id".into(), json!(positional[0]));
             options.insert("duration".into(), json!(positional[1]));
             "log_time"
         }
         "time-start" => {
-            need(1, "time-start <ID> [--note …]")?;
+            need(1, "time-start <ID> [--note …] [--agent <NAME>]")?;
             options.insert("id".into(), json!(positional[0]));
             "start_timer"
         }
         "time-stop" => {
-            need(1, "time-stop <ID>")?;
+            need(1, "time-stop <ID> [--agent <NAME>]")?;
             options.insert("id".into(), json!(positional[0]));
             "stop_timer"
         }
@@ -3587,6 +3608,59 @@ mod tests {
         assert!(run(&store, tool, json!({ "id": "WEB-1", "entry_id": entry })).is_err());
         run(&store, tool, args).unwrap();
         assert_eq!(mcp("list_time", json!({ "id": "WEB-2" }))["total_seconds"], 0);
+    }
+
+    #[test]
+    fn parallel_agents_run_independent_timers_by_actor_or_flag() {
+        let store = store();
+        for title in ["One", "Two"] {
+            run(&store, "create_task", json!({ "project": "WEB", "title": title })).unwrap();
+        }
+
+        // Two agents using CLI --agent flags do not stop each other's running timers.
+        let Command::Tool(start_tool, start_claude) =
+            parse_command(&["time-start".into(), "WEB-1".into(), "--agent".into(), "claude".into()]).unwrap()
+        else {
+            panic!()
+        };
+        let started_claude = run(&store, start_tool, start_claude).unwrap();
+        assert_eq!(started_claude["entry"]["actor"], "claude");
+
+        let Command::Tool(start_tool2, start_codex) =
+            parse_command(&["time-start".into(), "WEB-2".into(), "--agent".into(), "codex".into()]).unwrap()
+        else {
+            panic!()
+        };
+        let started_codex = run(&store, start_tool2, start_codex).unwrap();
+        assert_eq!(started_codex["entry"]["actor"], "codex");
+
+        // Both timers remain running concurrently.
+        let web1 = run(&store, "list_time", json!({ "id": "WEB-1" })).unwrap();
+        let web2 = run(&store, "list_time", json!({ "id": "WEB-2" })).unwrap();
+        assert!(web1["entries"][0]["ended_at"].is_null());
+        assert!(web2["entries"][0]["ended_at"].is_null());
+
+        // Stopping claude on WEB-1 leaves codex running on WEB-2.
+        let Command::Tool(stop_tool, stop_claude) =
+            parse_command(&["time-stop".into(), "WEB-1".into(), "--agent".into(), "claude".into()]).unwrap()
+        else {
+            panic!()
+        };
+        let stopped_claude = run(&store, stop_tool, stop_claude).unwrap();
+        assert!(stopped_claude["entry"]["ended_at"].is_number());
+        assert!(run(&store, "list_time", json!({ "id": "WEB-2" })).unwrap()["entries"][0]["ended_at"].is_null());
+
+        // Session actor (e.g. MCP clientInfo.name) is used automatically when `agent` is omitted.
+        store.set_actor("codex");
+        let stopped_codex = run(&store, "stop_timer", json!({ "id": "WEB-2" })).unwrap();
+        assert_eq!(stopped_codex["entry"]["actor"], "codex");
+        assert!(stopped_codex["entry"]["ended_at"].is_number());
+
+        // Manual log_time records the explicit --agent or session actor, and rejects invalid agent names.
+        let logged = run(&store, "log_time", json!({ "id": "WEB-1", "duration": "15m", "agent": "claude" })).unwrap();
+        assert_eq!(logged["entry"]["actor"], "claude");
+        assert!(run(&store, "start_timer", json!({ "id": "WEB-1", "agent": "bad agent!" })).is_err());
+        assert!(run(&store, "stop_timer", json!({ "id": "WEB-1", "agent": "bad agent!" })).is_err());
     }
 
     #[test]

@@ -1,6 +1,6 @@
 {
   "format": "openboard",
-  "version": 17,
+  "version": 18,
   "exported_at": 1795042800000,
   "projects": [
     {
@@ -1551,7 +1551,8 @@
       "started_at": 1793700000000,
       "ended_at": 1793705400000,
       "seconds": 5400,
-      "note": "Schema and migrations"
+      "note": "Schema and migrations",
+      "actor": ""
     },
     {
       "id": "0fd39467-d37a-54a2-b96c-ee0a89769635",
@@ -1559,7 +1560,8 @@
       "started_at": 1794870000000,
       "ended_at": 1794872700000,
       "seconds": 2700,
-      "note": "Tried a spring first"
+      "note": "Tried a spring first",
+      "actor": ""
     },
     {
       "id": "740f68bc-ae2c-5056-9fa0-1fee76a40d08",
@@ -1567,7 +1569,8 @@
       "started_at": 1794960000000,
       "ended_at": 1794963600000,
       "seconds": 3600,
-      "note": ""
+      "note": "",
+      "actor": ""
     }
   ]
 }
