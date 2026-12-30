@@ -270,14 +270,14 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "start_timer",
-        description: "Start a timer on a work item. One timer runs per agent/actor: starting another stops only that actor's running timer and keeps its time. Finishing or archiving the item stops every timer on it.",
+        description: "Start a timer on a work item. One timer runs per agent/actor: starting another stops only that actor's running timer and keeps its time (pass distinct `agent` names for parallel sessions of the same client). Finishing or archiving the item stops every timer on it.",
         schema: || {
             json!({
                 "type": "object",
                 "properties": {
                     "id": { "type": "string", "description": "Task id, like WEB-12" },
                     "note": { "type": "string" },
-                    "agent": { "type": "string", "description": "Agent name that owns the timer (defaults to the session's actor)" }
+                    "agent": { "type": "string", "description": "Agent name that owns the timer (defaults to the session's actor; plain CLI shares the user timer)" }
                 },
                 "required": ["id"]
             })
@@ -291,7 +291,7 @@ pub const TOOLS: &[Tool] = &[
                 "type": "object",
                 "properties": {
                     "id": { "type": "string", "description": "Task id, like WEB-12" },
-                    "agent": { "type": "string", "description": "Agent name whose timer to stop (defaults to the session's actor)" }
+                    "agent": { "type": "string", "description": "Agent name whose timer to stop (defaults to the session's actor; plain CLI stops the user timer or any running timer on the item)" }
                 },
                 "required": ["id"]
             })
@@ -1720,7 +1720,11 @@ fn parse_duration_seconds(raw: &str) -> Result<i64, CoreError> {
 fn time_actor(store: &ProjectStore, args: &Args) -> Result<String, CoreError> {
     match args.text("agent") {
         Some(raw) => normalize_agent(&raw),
-        None => Ok(store.current_actor()),
+        None => {
+            let actor = store.current_actor();
+            // Plain CLI runs (default actor "cli") share the user's "" timer with the desktop apps.
+            Ok(if actor == "cli" { String::new() } else { actor })
+        }
     }
 }
 
@@ -3661,6 +3665,21 @@ mod tests {
         assert_eq!(logged["entry"]["actor"], "claude");
         assert!(run(&store, "start_timer", json!({ "id": "WEB-1", "agent": "bad agent!" })).is_err());
         assert!(run(&store, "stop_timer", json!({ "id": "WEB-1", "agent": "bad agent!" })).is_err());
+
+        // Plain CLI (actor "cli") shares the human "" timer with the desktop apps, and can stop an
+        // agent's timer on a task when no user timer is running on it.
+        store.set_actor("");
+        let app_timer = store
+            .start_timer(
+                store.tasks(store.projects(false).unwrap()[0].id.clone()).unwrap()[0].id.clone(),
+                String::new(),
+            )
+            .unwrap();
+        assert_eq!(app_timer.actor, "");
+        store.set_actor("cli");
+        let stopped_from_cli = run(&store, "stop_timer", json!({ "id": "WEB-1" })).unwrap();
+        assert_eq!(stopped_from_cli["entry"]["id"], app_timer.id);
+        assert!(stopped_from_cli["entry"]["ended_at"].is_number());
     }
 
     #[test]

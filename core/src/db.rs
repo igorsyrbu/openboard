@@ -1106,13 +1106,27 @@ fn finish_timer(conn: &Connection, running: TimeEntry) -> Result<TimeEntry, Core
 }
 
 /// Stops `actor`'s running timer, if it's on `task_id` (any task for `None`), and logs its time.
+/// When the human actor (`""`) stops a specific task with no user timer running, stops the newest
+/// running timer on that task so the desktop app / plain CLI can stop a left-behind agent timer.
 pub(crate) fn stop_timer_for(
     conn: &Connection,
     actor: &str,
     task_id: Option<&str>,
 ) -> Result<Option<TimeEntry>, CoreError> {
-    let Some(running) = running_timer_for(conn, actor)?.filter(|entry| task_id.is_none_or(|id| entry.task_id == id))
-    else {
+    let running = match running_timer_for(conn, actor)?.filter(|entry| task_id.is_none_or(|id| entry.task_id == id)) {
+        Some(entry) => Some(entry),
+        None if actor.is_empty() => match task_id {
+            Some(target) => {
+                let sql = format!(
+                    "SELECT {TIME_COLUMNS} FROM task_time_entry WHERE ended_at IS NULL AND task_id = ?1 ORDER BY started_at DESC, id LIMIT 1"
+                );
+                conn.prepare_cached(&sql)?.query_row([target], time_entry_from_row).optional()?
+            }
+            None => None,
+        },
+        None => None,
+    };
+    let Some(running) = running else {
         return Ok(None);
     };
     Ok(Some(finish_timer(conn, running)?))

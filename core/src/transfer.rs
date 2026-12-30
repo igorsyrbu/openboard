@@ -927,6 +927,29 @@ mod tests {
     }
 
     #[test]
+    fn version_17_time_entries_without_actor_import_with_empty_actor() {
+        let source = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        let project = source.create_project("Web".into()).unwrap();
+        let todo = lane(&source, &project.id, TaskStatus::Todo);
+        let task = source.create_task(todo.id, "Legacy".into(), false).unwrap();
+        source.set_actor("claude");
+        source.log_time(task.id.clone(), 600, "Before v18".into()).unwrap();
+
+        let mut file: serde_json::Value = serde_json::from_str(&source.export_json().unwrap()).unwrap();
+        file["version"] = serde_json::json!(17);
+        for entry in file["time_entries"].as_array_mut().unwrap() {
+            entry.as_object_mut().unwrap().remove("actor");
+        }
+
+        let target = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        target.import_json(file.to_string(), ImportMode::Replace).unwrap();
+        let imported = target.time_entries(task.id).unwrap();
+        assert_eq!(imported.len(), 1);
+        assert_eq!(imported[0].seconds, 600);
+        assert_eq!(imported[0].actor, "");
+    }
+
+    #[test]
     fn replace_import_emits_delete_for_time_entry_whose_task_is_missing() {
         let source = ProjectStore::open(IN_MEMORY.into()).unwrap();
         let project = source.create_project("Web".into()).unwrap();

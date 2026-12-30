@@ -61,8 +61,9 @@ openboard time WEB-12                               list logged time entries and
 openboard time-log WEB-12 30m [--note …] [--agent claude]
                                                     log time spent (30m, 1h30m, 90s)
 openboard time-start WEB-12 [--note …] [--agent claude]
-                                                    start a timer; one runs per agent/actor, so another one for the
-                                                    same actor stops first (done and archive stop every timer on it)
+                                                    start a timer; one runs per agent/actor (pass distinct
+                                                    --agent names for parallel sessions of the same client;
+                                                    plain CLI shares the user timer; done/archive stop all)
 openboard time-stop WEB-12 [--agent claude]         stop your running timer on the item and log its time
 openboard time-delete WEB-12 <entry-id>             delete a time entry by its id from `time`
 openboard archive WEB-12                            hide it from the board; kept, with its history
