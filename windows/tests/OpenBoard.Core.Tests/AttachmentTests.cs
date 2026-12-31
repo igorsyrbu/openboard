@@ -190,11 +190,175 @@ public class AttachmentTests
         Assert.Equal("1.5 GB", NoteImages.FormatFileSize((long)(1.5 * 1024 * 1024 * 1024)));
 
         Assert.Equal("![shot (final)](attachments/abc.png)", NoteImages.MarkdownSnippet("shot [final].png", "abc.png"));
+        Assert.Equal("pasted-image-20261231-091530.png", NoteImages.PastedImageName(new DateTimeOffset(2026, 12, 31, 9, 15, 30, TimeSpan.FromHours(5.5))));
+        var pending = NoteImages.PendingStorageKey("photo.JPG");
+        Assert.Matches("^pending-[0-9a-f]{32}\\.JPG$", pending);
+        Assert.Equal(pending, NoteImages.PendingStorageKeyFromSource($"attachments/{pending}"));
+        Assert.Null(NoteImages.PendingStorageKeyFromSource("attachments/abc.png"));
+        Assert.Null(NoteImages.PendingStorageKeyFromSource($"https://example.com/attachments/{pending}"));
+        Assert.Equal(
+            "Before\n\nAfter",
+            NoteImages.RemoveImageByStorageKey($"Before\n![edited alt](attachments/{pending})\nAfter", pending));
+        Assert.Equal(
+            "Before\n\n![other](attachments/keep.png)\nAfter",
+            NoteImages.RemoveImageByStorageKey($"Before\n![edited alt](attachments/{pending})\n![other](attachments/keep.png)\nAfter", pending));
         Assert.Equal(@"C:\Users\demo\attachments\a.png", NoteImages.NormalizeDisplayPath(@"\\?\C:\Users\demo\attachments\a.png"));
         Assert.Equal(@"\\server\share\a.png", NoteImages.NormalizeDisplayPath(@"\\?\UNC\server\share\a.png"));
         Assert.True(NoteImages.IsPreviewableImage("photo.JPG", "0123456789abcdef0123456789abcdef"));
         Assert.True(NoteImages.IsPreviewableImage("image", "0123456789abcdef0123456789abcdef.webp"));
         Assert.False(NoteImages.IsPreviewableImage("report.pdf", "0123456789abcdef0123456789abcdef.pdf"));
+    }
+
+    [Fact]
+    public void CreatingTaskWithPendingAttachmentsResolvesMarkdownAndDeletesStagedFiles()
+    {
+        using var temp = new TempStore();
+        var model = temp.Model();
+        var project = temp.Store.CreateProject("Files");
+        var lane = temp.Store.Lanes(project.Id).First(item => item.Status == TaskStatus.Todo);
+        model.Reload();
+
+        var staged = Path.Combine(temp.Folder, "staged-shot.png");
+        var bytes = new byte[] { 137, 80, 78, 71, 4, 5, 6 };
+        File.WriteAllBytes(staged, bytes);
+        var key = NoteImages.PendingStorageKey("shot.png");
+        var snippet = NoteImages.MarkdownSnippet("shot.png", key);
+        var draft = new TaskDraft
+        {
+            ProjectId = project.Id, LaneId = lane.Id, Title = "New item with pasted image",
+            Notes = $"Intro\n{snippet}\nOutro",
+        };
+        draft.PendingAttachments.Add(new PendingAttachment(key, staged, "shot.png"));
+
+        Assert.True(model.Create(draft));
+        Assert.Empty(draft.PendingAttachments);
+        Assert.False(File.Exists(staged));
+
+        var task = temp.Store.Tasks(project.Id).Single(item => item.Title == "New item with pasted image");
+        var attachment = Assert.Single(temp.Store.Attachments(task.Id));
+        Assert.Equal("shot.png", attachment.Filename);
+        Assert.Equal(bytes, File.ReadAllBytes(temp.Store.AttachmentPath(attachment.Id)));
+        Assert.DoesNotContain(key, task.Notes);
+        Assert.Contains($"![shot](attachments/{attachment.StorageKey})", task.Notes);
+        Assert.Contains("Intro", task.Notes);
+        Assert.Contains("Outro", task.Notes);
+    }
+
+    [Fact]
+    public void CreatingTaskWithUnreadablePendingAttachmentDropsSnippetAndKeepsTask()
+    {
+        using var temp = new TempStore();
+        var model = temp.Model();
+        var project = temp.Store.CreateProject("Files");
+        var lane = temp.Store.Lanes(project.Id).First(item => item.Status == TaskStatus.Todo);
+        model.Reload();
+
+        var key = NoteImages.PendingStorageKey("missing.png");
+        var snippet = NoteImages.MarkdownSnippet("missing.png", key);
+        var draft = new TaskDraft
+        {
+            ProjectId = project.Id, LaneId = lane.Id, Title = "New item with missing image",
+            Notes = $"Before\n{snippet}\nAfter",
+        };
+        draft.PendingAttachments.Add(new PendingAttachment(key, Path.Combine(temp.Folder, "missing.png"), "missing.png"));
+
+        Assert.True(model.Create(draft));
+        Assert.Empty(draft.PendingAttachments);
+        Assert.NotNull(model.ErrorMessage);
+        var task = temp.Store.Tasks(project.Id).Single(item => item.Title == "New item with missing image");
+        Assert.Empty(temp.Store.Attachments(task.Id));
+        Assert.DoesNotContain(key, task.Notes);
+        Assert.DoesNotContain("missing.png", task.Notes);
+        Assert.Contains("Before", task.Notes);
+        Assert.Contains("After", task.Notes);
+    }
+
+    [Fact]
+    public void CreatingTaskWithUnreadablePendingAttachmentRemovesEditedPlaceholder()
+    {
+        using var temp = new TempStore();
+        var model = temp.Model();
+        var project = temp.Store.CreateProject("Files");
+        var lane = temp.Store.Lanes(project.Id).First(item => item.Status == TaskStatus.Todo);
+        model.Reload();
+
+        var key = NoteImages.PendingStorageKey("missing.png");
+        var draft = new TaskDraft
+        {
+            ProjectId = project.Id, LaneId = lane.Id, Title = "New item with edited image alt",
+            Notes = $"Before\n![my edited screenshot](attachments/{key})\nAfter",
+        };
+        draft.PendingAttachments.Add(new PendingAttachment(key, Path.Combine(temp.Folder, "missing.png"), "missing.png"));
+
+        Assert.True(model.Create(draft));
+        Assert.Empty(draft.PendingAttachments);
+        Assert.NotNull(model.ErrorMessage);
+        var task = temp.Store.Tasks(project.Id).Single(item => item.Title == "New item with edited image alt");
+        Assert.Empty(temp.Store.Attachments(task.Id));
+        Assert.DoesNotContain(key, task.Notes);
+        Assert.DoesNotContain("my edited screenshot", task.Notes);
+        Assert.Contains("Before", task.Notes);
+        Assert.Contains("After", task.Notes);
+    }
+
+    [Fact]
+    public void DiscardingPendingAttachmentsDeletesStagedFiles()
+    {
+        using var temp = new TempStore();
+        var staged = Path.Combine(temp.Folder, "staged.png");
+        File.WriteAllBytes(staged, [1, 2, 3]);
+        var draft = new TaskDraft();
+        draft.PendingAttachments.Add(new PendingAttachment(NoteImages.PendingStorageKey("shot.png"), staged, "shot.png"));
+
+        draft.DiscardPendingAttachments();
+
+        Assert.Empty(draft.PendingAttachments);
+        Assert.False(File.Exists(staged));
+    }
+
+    [Fact]
+    public void TaskDraftCopyWithSharedPendingAttachmentsKeepsStagedFilesUntilCleared()
+    {
+        using var temp = new TempStore();
+        var model = temp.Model();
+        var staged = Path.Combine(temp.Folder, "staged.png");
+        File.WriteAllBytes(staged, [1, 2, 3]);
+        var key = NoteImages.PendingStorageKey("shot.png");
+        var draft = new TaskDraft { Title = "New item" };
+        draft.PendingAttachments.Add(new PendingAttachment(key, staged, "shot.png"));
+        model.TaskDraft = draft;
+
+        var copy = draft with { Title = "Edited title" };
+        model.TaskDraft = copy;
+
+        Assert.Same(copy, model.TaskDraft);
+        Assert.Equal(key, Assert.Single(copy.PendingAttachments).StorageKey);
+        Assert.True(File.Exists(staged));
+
+        model.TaskDraft = null;
+
+        Assert.Null(model.TaskDraft);
+        Assert.Empty(copy.PendingAttachments);
+        Assert.False(File.Exists(staged));
+    }
+
+    [Fact]
+    public void ReplacingTaskDraftDeletesStagedFiles()
+    {
+        using var temp = new TempStore();
+        var model = temp.Model();
+        var staged = Path.Combine(temp.Folder, "staged.png");
+        File.WriteAllBytes(staged, [1, 2, 3]);
+        var draft = new TaskDraft { Title = "New item" };
+        draft.PendingAttachments.Add(new PendingAttachment(NoteImages.PendingStorageKey("shot.png"), staged, "shot.png"));
+        model.TaskDraft = draft;
+
+        var replacement = new TaskDraft { Title = "Another item" };
+        model.TaskDraft = replacement;
+
+        Assert.Same(replacement, model.TaskDraft);
+        Assert.Empty(draft.PendingAttachments);
+        Assert.False(File.Exists(staged));
     }
 
     [Fact]

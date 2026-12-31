@@ -1903,9 +1903,6 @@ Bật Cài đặt › Chung › «Thêm openboard vào PATH» để dùng lệnh
   <data name="Notes_ImageTip" xml:space="preserve">
     <value>Thêm hình ảnh</value>
   </data>
-  <data name="Notes_ImageNeedsTask" xml:space="preserve">
-    <value>Hãy tạo hạng mục công việc trước khi thêm hình ảnh.</value>
-  </data>
   <data name="Notes_ImageUnreadable" xml:space="preserve">
     <value>Không thể đọc hình ảnh đã chọn.</value>
   </data>

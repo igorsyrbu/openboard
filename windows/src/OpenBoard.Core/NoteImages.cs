@@ -48,6 +48,28 @@ public static partial class NoteImages
         return $"![{alt}](attachments/{storageKey})";
     }
 
+    public static string PastedImageName(DateTimeOffset time) =>
+        $"pasted-image-{time.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture)}.png";
+
+    public static string PendingStorageKey(string fileName) =>
+        $"pending-{Guid.NewGuid():N}{Path.GetExtension(fileName)}";
+
+    public static string? PendingStorageKeyFromSource(string source)
+    {
+        var normalized = source.Replace('\\', '/');
+        const string prefix = "attachments/";
+        if (!normalized.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return null;
+        var key = normalized[prefix.Length..];
+        return key.StartsWith("pending-", StringComparison.Ordinal) && IsSupportedImage(key) ? key : null;
+    }
+
+    public static string RemoveImageByStorageKey(string markdown, string storageKey)
+    {
+        if (string.IsNullOrEmpty(markdown) || string.IsNullOrEmpty(storageKey)) return markdown;
+        var pattern = @"!\[[^\]]*\]\(\s*attachments/" + Regex.Escape(storageKey) + @"\s*\)";
+        return Regex.Replace(markdown, pattern, "");
+    }
+
     public static string FormatFileSize(long bytes)
     {
         if (bytes < 0) bytes = 0;

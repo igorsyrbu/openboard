@@ -1959,10 +1959,6 @@ Włącz Ustawienia › Ogólne › „Dodaj openboard do PATH”, aby używać g
     <value>Dodaj obraz</value>
     <comment>Tooltip.</comment>
   </data>
-  <data name="Notes_ImageNeedsTask" xml:space="preserve">
-    <value>Utwórz element roboczy, zanim dodasz obraz.</value>
-    <comment>Error.</comment>
-  </data>
   <data name="Notes_ImageUnreadable" xml:space="preserve">
     <value>Nie udało się odczytać wybranego obrazu.</value>
     <comment>Error.</comment>

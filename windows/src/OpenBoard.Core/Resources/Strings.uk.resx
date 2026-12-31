@@ -1959,10 +1959,6 @@
     <value>Додати зображення</value>
     <comment>Tooltip.</comment>
   </data>
-  <data name="Notes_ImageNeedsTask" xml:space="preserve">
-    <value>Спочатку створіть робочий елемент, а потім додайте зображення.</value>
-    <comment>Error.</comment>
-  </data>
   <data name="Notes_ImageUnreadable" xml:space="preserve">
     <value>Не вдалося прочитати вибране зображення.</value>
     <comment>Error.</comment>

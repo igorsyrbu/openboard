@@ -26,6 +26,8 @@ public sealed class MarkdownEditor
 
     private readonly MainWindow shell;
     private readonly Func<string?> notesTaskId;
+    private readonly Func<string, string, Task<string?>>? stagePendingAttachment;
+    private readonly Func<string, string?>? pendingImagePath;
 
     private readonly Grid root = new();
     private readonly Grid body = new();
@@ -168,10 +170,16 @@ public sealed class MarkdownEditor
         ShowMode();
     }
 
-    public MarkdownEditor(MainWindow shell, Func<string?>? notesTaskId = null)
+    public MarkdownEditor(
+        MainWindow shell,
+        Func<string?>? notesTaskId = null,
+        Func<string, string, Task<string?>>? stagePendingAttachment = null,
+        Func<string, string?>? pendingImagePath = null)
     {
         this.shell = shell;
         this.notesTaskId = notesTaskId ?? (() => shell.Model.SelectedTaskId);
+        this.stagePendingAttachment = stagePendingAttachment;
+        this.pendingImagePath = pendingImagePath;
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         BuildToolbar();
@@ -439,12 +447,33 @@ public sealed class MarkdownEditor
     {
         e.Handled = true;
         var content = Clipboard.GetContent();
-        if (!content.Contains(StandardDataFormats.Text)) return;
-        var pasted = (await content.GetTextAsync()).Replace("\r\n", "\n").Replace('\r', '\n');
-        var selection = box.Document.Selection;
-        var start = Math.Min(selection.StartPosition, text.Length);
-        var end = Math.Min(selection.EndPosition, text.Length);
-        Replace(text[..start] + pasted + text[end..], start + pasted.Length, 0);
+        if (content.Contains(StandardDataFormats.Text))
+        {
+            var pasted = (await content.GetTextAsync()).Replace("\r\n", "\n").Replace('\r', '\n');
+            var selection = box.Document.Selection;
+            var start = Math.Min(selection.StartPosition, text.Length);
+            var end = Math.Min(selection.EndPosition, text.Length);
+            Replace(text[..start] + pasted + text[end..], start + pasted.Length, 0);
+            return;
+        }
+        var images = await ClipboardImages.ReadAsync(content);
+        if (!images.HasImage) return;
+        try
+        {
+            var taskId = notesTaskId();
+            if (images.Files.Count == 0)
+            {
+                shell.ShowError(L10n.Get("Notes_ImageUnreadable"));
+                return;
+            }
+            foreach (var image in images.Files)
+                await InsertAttachmentAsync(taskId, image.Path, image.FileName);
+            if (images.Unreadable) shell.ShowError(L10n.Get("Notes_ImageUnreadable"));
+        }
+        finally
+        {
+            images.DeleteTemporaries();
+        }
     }
 
     private static bool IsDown(VirtualKey key) =>
@@ -1105,11 +1134,8 @@ public sealed class MarkdownEditor
     private async Task InsertImage()
     {
         EnsureEditing();
-        if (notesTaskId() is not { } taskId)
-        {
-            shell.ShowError(L10n.Get("Notes_ImageNeedsTask"));
-            return;
-        }
+        var taskId = notesTaskId();
+        if (taskId is null && stagePendingAttachment is null) return;
         var picker = new FileOpenPicker();
         WinRT.Interop.InitializeWithWindow.Initialize(picker, shell.Handle);
         foreach (var ext in NoteImages.SupportedExtensions) picker.FileTypeFilter.Add(ext);
@@ -1123,20 +1149,48 @@ public sealed class MarkdownEditor
         }
         try
         {
-            var added = shell.Model.AddAttachment(taskId, local.Value.Path, file.Name);
-            if (added is null) return;
-            var markup = NoteImages.MarkdownSnippet(added.Filename, added.StorageKey);
-            var (start, length) = Selection();
-            var prefix = start > 0 && text[start - 1] != '\n' ? "\n" : "";
-            var suffix = start + length < text.Length && text[start + length] != '\n' ? "\n" : "";
-            var inserted = prefix + markup + suffix;
-            Replace(text[..start] + inserted + text[(start + length)..], start + inserted.Length, 0);
-            box.Focus(FocusState.Programmatic);
+            await InsertAttachmentAsync(taskId, local.Value.Path, file.Name);
         }
         finally
         {
             PickerPath.DeleteTemporary(local.Value.Path, local.Value.Temporary);
         }
+    }
+
+    private async Task<bool> InsertAttachmentAsync(string? taskId, string sourcePath, string fileName)
+    {
+        string? markup;
+        if (taskId is not null)
+        {
+            var added = shell.Model.AddAttachment(taskId, sourcePath, fileName);
+            if (added is null) return false;
+            markup = NoteImages.MarkdownSnippet(added.Filename, added.StorageKey);
+        }
+        else if (stagePendingAttachment is not null)
+        {
+            markup = await stagePendingAttachment(sourcePath, fileName);
+            if (markup is null)
+            {
+                shell.ShowError(L10n.Get("Notes_ImageUnreadable"));
+                return false;
+            }
+        }
+        else
+        {
+            return false;
+        }
+        InsertMarkupAtCursor(markup);
+        return true;
+    }
+
+    private void InsertMarkupAtCursor(string markup)
+    {
+        var (start, length) = Selection();
+        var prefix = start > 0 && text[start - 1] != '\n' ? "\n" : "";
+        var suffix = start + length < text.Length && text[start + length] != '\n' ? "\n" : "";
+        var inserted = prefix + markup + suffix;
+        Replace(text[..start] + inserted + text[(start + length)..], start + inserted.Length, 0);
+        box.Focus(FocusState.Programmatic);
     }
 
     private int IndentOf(MdLine line) =>
@@ -1299,6 +1353,8 @@ public sealed class MarkdownEditor
     private string? AttachmentImagePath(string source)
     {
         var found = NoteImages.ExtractLocalImages(shell.Model.StorePath, $"![]({source})");
-        return found.Count == 1 ? found[0].FullPath : null;
+        if (found.Count == 1) return found[0].FullPath;
+        if (pendingImagePath?.Invoke(source) is { } pending && NoteImages.IsSafeExistingFile(pending)) return pending;
+        return null;
     }
 }

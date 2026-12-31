@@ -1959,10 +1959,6 @@
     <value>이미지 추가</value>
     <comment>Tooltip.</comment>
   </data>
-  <data name="Notes_ImageNeedsTask" xml:space="preserve">
-    <value>이미지를 추가하려면 먼저 작업 항목을 만드세요.</value>
-    <comment>Error.</comment>
-  </data>
   <data name="Notes_ImageUnreadable" xml:space="preserve">
     <value>선택한 이미지를 읽을 수 없습니다.</value>
     <comment>Error.</comment>

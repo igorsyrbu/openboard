@@ -42,7 +42,15 @@ public static class TaskSheet
             TextWrapping = TextWrapping.Wrap,
             MaxHeight = 110,
         }.Id("sheet-title");
-        var notes = new MarkdownEditor(shell, () => draft.EditingTaskId) { Placeholder = L10n.Get("Sheet_DescriptionPlaceholder"), MinEditorHeight = 180 };
+        var notes = new MarkdownEditor(
+            shell,
+            () => draft.EditingTaskId,
+            isEditing ? null : (sourcePath, fileName) => StagePendingAsync(draft, sourcePath, fileName),
+            isEditing ? null : source => PendingImagePath(draft, source))
+        {
+            Placeholder = L10n.Get("Sheet_DescriptionPlaceholder"),
+            MinEditorHeight = 180,
+        };
         notes.Text = draft.Notes;
         notes.Element.Id("sheet-notes");
         var notesScroll = new ScrollViewer
@@ -239,6 +247,32 @@ public static class TaskSheet
         };
         dialog.Content = content;
         return dialog;
+    }
+
+    private static async Task<string?> StagePendingAsync(TaskDraft draft, string sourcePath, string fileName)
+    {
+        var temp = Path.Combine(Path.GetTempPath(), $"openboard-pending-{Guid.NewGuid():N}{Path.GetExtension(fileName)}");
+        try
+        {
+            await using (var input = File.OpenRead(sourcePath))
+            await using (var output = File.Create(temp))
+                await input.CopyToAsync(output);
+            var key = NoteImages.PendingStorageKey(fileName);
+            draft.PendingAttachments.Add(new PendingAttachment(key, temp, fileName));
+            return NoteImages.MarkdownSnippet(fileName, key);
+        }
+        catch
+        {
+            try { File.Delete(temp); }
+            catch { }
+            return null;
+        }
+    }
+
+    private static string? PendingImagePath(TaskDraft draft, string source)
+    {
+        var key = NoteImages.PendingStorageKeyFromSource(source);
+        return key is null ? null : draft.PendingAttachments.FirstOrDefault(item => item.StorageKey == key)?.SourcePath;
     }
 
     public sealed class SheetSession

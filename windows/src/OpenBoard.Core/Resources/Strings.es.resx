@@ -1959,10 +1959,6 @@ Activa Configuración › General › «Añadir openboard a PATH» para usarlo d
     <value>Añadir imagen</value>
     <comment>Tooltip.</comment>
   </data>
-  <data name="Notes_ImageNeedsTask" xml:space="preserve">
-    <value>Crea el elemento de trabajo antes de añadir una imagen.</value>
-    <comment>Error.</comment>
-  </data>
   <data name="Notes_ImageUnreadable" xml:space="preserve">
     <value>No se pudo leer la imagen seleccionada.</value>
     <comment>Error.</comment>
