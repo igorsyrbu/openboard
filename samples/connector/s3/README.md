@@ -48,6 +48,7 @@ You need a bucket and an access key that can read and write it:
 
 | Service | Endpoint | Region |
 |---|---|---|
+| Railway | `https://t3.storageapi.dev` (use the base endpoint from Credentials; the connector adds the bucket name to the host) | `auto` |
 | Cloudflare R2 | `https://<account id>.r2.cloudflarestorage.com` (R2 › API › Manage API tokens, "Object Read & Write") | `auto` |
 | Backblaze B2 | `https://s3.<region>.backblazeb2.com` (an application key for the bucket) | e.g. `us-west-004` |
 | AWS S3 | `https://s3.<region>.amazonaws.com` | e.g. `us-east-1` |
