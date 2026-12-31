@@ -289,6 +289,15 @@ fn card(app: &A, s: &State, key: &str, task: &TaskItem, row: Option<&SwimlaneMov
     card
 }
 
+/// The commands that move a board lane, and where to among the board lanes: `move_lane` doesn't count
+/// the backlog.
+fn lane_moves(lanes: &[Lane], id: &str) -> Vec<(&'static str, u32)> {
+    let board: Vec<&Lane> = lanes.iter().filter(|lane| lane.status != TaskStatus::Backlog).collect();
+    let Some(at) = board.iter().position(|lane| lane.id == id) else { return Vec::new() };
+    let moves = l10n::left_and_right(at).into_iter();
+    moves.filter(|(_, to)| *to < board.len()).map(|(title, to)| (title, to as u32)).collect()
+}
+
 fn lane_items(app: &A, s: &State, lane: &Lane) -> Vec<Item> {
     let mut items = Vec::new();
     let (a, id, name) = (app.clone(), lane.id.clone(), lane.name.clone());
@@ -310,14 +319,11 @@ fn lane_items(app: &A, s: &State, lane: &Lane) -> Vec<Item> {
                 }));
             }
         }
-        let at = s.lanes.iter().position(|l| l.id == lane.id).unwrap_or(0);
-        for (title, to) in l10n::left_and_right(at) {
-            if (1..s.lanes.len()).contains(&to) {
-                let (a, id) = (app.clone(), lane.id.clone());
-                items.push(ui::item(title, move || {
-                    a.act(a.store.move_lane(id.clone(), to as u32));
-                }));
-            }
+        for (title, to) in lane_moves(&s.lanes, &lane.id) {
+            let (a, id) = (app.clone(), lane.id.clone());
+            items.push(ui::item(title, move || {
+                a.act(a.store.move_lane(id.clone(), to));
+            }));
         }
     }
     let a = app.clone();
@@ -1166,4 +1172,56 @@ fn archived(app: &A, project: &Project) -> gtk::Widget {
         body.append(&row);
     }
     scrolled(app, "archived", &body)
+}
+
+#[cfg(test)]
+mod tests {
+    use openboard_core::ProjectStore;
+
+    use super::*;
+    use crate::l10n::{Lang, tests::shown_in};
+
+    /// The board lanes' names after choosing `title` in the menu of the lane at `at`, or `None` when
+    /// its menu doesn't have that command.
+    fn after(title: &str, at: usize) -> Option<String> {
+        let store = ProjectStore::open(":memory:".into()).unwrap();
+        let project = store.create_project("Lane moves".into()).unwrap();
+        let lanes = store.lanes(project.id.clone()).unwrap();
+        let board: Vec<&Lane> = lanes.iter().filter(|lane| lane.status != TaskStatus::Backlog).collect();
+        for (lane, name) in board.iter().zip(["A", "B", "C"]) {
+            store.rename_lane(lane.id.clone(), name.into()).unwrap();
+        }
+        let id = &board[at].id;
+        let (_, to) = lane_moves(&lanes, id).into_iter().find(|(shown, _)| *shown == title)?;
+        let moved = store.move_lane(id.clone(), to).unwrap();
+        Some(moved.iter().filter(|lane| lane.status != TaskStatus::Backlog).map(|lane| lane.name.as_str()).collect())
+    }
+
+    #[test]
+    fn a_lane_moves_one_place_and_stops_at_the_edges() {
+        assert_eq!(after("Move left", 0), None);
+        assert_eq!(after("Move left", 1).as_deref(), Some("BAC"));
+        assert_eq!(after("Move left", 2).as_deref(), Some("ACB"));
+        assert_eq!(after("Move right", 0).as_deref(), Some("BAC"));
+        assert_eq!(after("Move right", 1).as_deref(), Some("ACB"));
+        assert_eq!(after("Move right", 2), None);
+    }
+
+    #[test]
+    fn a_lane_moves_the_other_way_when_the_window_is_mirrored() {
+        shown_in(Lang::Arabic, || {
+            assert_eq!(after(tr!("Move left"), 0).as_deref(), Some("BAC"));
+            assert_eq!(after(tr!("Move right"), 0), None);
+            assert_eq!(after(tr!("Move right"), 1).as_deref(), Some("BAC"));
+        });
+    }
+
+    #[test]
+    fn the_backlog_has_no_moves() {
+        let store = ProjectStore::open(":memory:".into()).unwrap();
+        let project = store.create_project("Lane moves".into()).unwrap();
+        let lanes = store.lanes(project.id).unwrap();
+        let backlog = lanes.iter().find(|lane| lane.status == TaskStatus::Backlog).unwrap();
+        assert!(lane_moves(&lanes, &backlog.id).is_empty());
+    }
 }
