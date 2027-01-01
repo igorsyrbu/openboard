@@ -4,7 +4,7 @@ import SwiftUI
 
 /// Project name, key, look, and labels, as a sheet over the main window.
 struct ProjectSettingsView: View {
-    let model: AppModel
+    @Bindable var model: AppModel
     @ViewState private var draft: Project
     @ViewState private var repositoryPath = ""
     @ViewState private var newLabelName = ""
@@ -28,7 +28,7 @@ struct ProjectSettingsView: View {
             Form {
                 Section {
                     HStack(spacing: 12) {
-                        ProjectTile(icon: draft.icon, size: 40)
+                        iconButton
                         VStack(alignment: .leading, spacing: 2) {
                             TextField("Name", text: $draft.name)
                                 .labelsHidden()
@@ -54,12 +54,6 @@ struct ProjectSettingsView: View {
                     }
                     Text("Commit IDs resolve against this working tree. Git supplies the full hash and read-only committer timestamp.")
                         .font(.caption).foregroundStyle(.secondary)
-                }
-
-                Section("Icon") {
-                    IconPicker(icon: $draft.icon)
-                        .padding(-12)
-                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
                 Section {
@@ -118,6 +112,27 @@ struct ProjectSettingsView: View {
         }
     }
 
+    /// The project's icon, which opens the picker like the one in the page header. A pick is part of the
+    /// draft: Save writes it, Cancel drops it.
+    private var iconButton: some View {
+        Button {
+            model.isPickingSettingsIcon.toggle()
+        } label: {
+            ProjectTile(icon: draft.icon, size: 40)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .focusEffectDisabled()
+        // Not `.help`: macOS never shows it in a form row.
+        .overlay { ToolTip(text: String(localized: "Change Icon…")) }
+        .accessibilityLabel("Change Icon…")
+        // Fades, since the system's closing zoom, still running as Save closes the sheet, brings the sheet
+        // back for a moment.
+        .appKitPopover(isPresented: $model.isPickingSettingsIcon, arrowEdge: .bottom, fades: true) {
+            IconPicker(icon: $draft.icon)
+        }
+    }
+
     private func save() {
         if commit() { dismiss() }
     }
@@ -152,6 +167,21 @@ struct ProjectSettingsView: View {
         guard !newLabelName.trimmingCharacters(in: .whitespaces).isEmpty else { return }
         model.createLabel(named: newLabelName, color: newLabelColor, in: draft)
         newLabelName = ""
+    }
+}
+
+/// An AppKit tooltip over a view, which clicks go through.
+private struct ToolTip: NSViewRepresentable {
+    let text: String
+
+    func makeNSView(context: Context) -> NSView { ClickThroughView() }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        view.toolTip = text
+    }
+
+    private final class ClickThroughView: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 }
 

@@ -217,6 +217,10 @@ final class AppModel {
     var iconEditorProjectID: String? {
         didSet { if iconEditorProjectID != nil { opened(.iconEditor) } }
     }
+    /// Whether the icon popover in Project Settings is open. It belongs to that sheet, which stays open.
+    var isPickingSettingsIcon = false {
+        didSet { if isPickingSettingsIcon { opened(.settingsIcon) } }
+    }
     var isManagingProjects = false {
         didSet { if isManagingProjects { opened(.manageProjects) } }
     }
@@ -629,7 +633,7 @@ final class AppModel {
     enum Presentation {
         case commit, search, newTask, addLink, themeEditor, iconEditor, manageProjects, archive, projectSettings
         case projectDeletion, labelDeletion, laneRename, laneDeletion, taskDeletion, moduleEditor, newModule, projectList
-        case connectorQuestion
+        case connectorQuestion, settingsIcon
     }
 
     @ObservationIgnored private var isClosingPresentations = false
@@ -648,7 +652,7 @@ final class AppModel {
         if kept != .iconEditor { iconEditorProjectID = nil }
         if kept != .manageProjects { isManagingProjects = false }
         if kept != .archive { archiveProjectID = nil }
-        if kept != .projectSettings { projectBeingEdited = nil }
+        if kept != .projectSettings && kept != .settingsIcon { projectBeingEdited = nil }
         if kept != .projectDeletion { projectPendingDeletion = nil }
         if kept != .labelDeletion { labelPendingDeletion = nil }
         if kept != .laneRename { laneBeingRenamed = nil }
@@ -658,6 +662,7 @@ final class AppModel {
         if kept != .newModule { isCreatingModule = false }
         if kept != .projectList { isShowingProjectList = false }
         if kept != .connectorQuestion { connectorAsking = nil }
+        if kept != .settingsIcon { isPickingSettingsIcon = false }
     }
 
     /// Something is open over the window (a sheet, a prompt, search), so a question waits its turn
