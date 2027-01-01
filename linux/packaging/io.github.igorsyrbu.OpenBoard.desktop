@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=OpenBoard
+Comment=Plan. Organize. Execute.
+Exec=openboard
+Icon=io.github.igorsyrbu.OpenBoard
+Terminal=false
+Categories=Office;ProjectManagement;
+StartupWMClass=io.github.igorsyrbu.OpenBoard

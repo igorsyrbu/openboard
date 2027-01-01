@@ -6,8 +6,9 @@
 #
 # The DMG is attached twice: OpenBoard-0.2.0.dmg, and OpenBoard.dmg, which the
 # site's download links point at through releases/latest, so they never change.
-# The Linux app goes beside it the same way: OpenBoard-0.2.0-linux-x86_64.tar.gz and
-# OpenBoard-linux-x86_64.tar.gz. Unpack it and run ./install.sh; the font and icons are inside.
+# The Linux app goes beside it the same way: OpenBoard-0.2.0-linux-x86_64.tar.gz,
+# OpenBoard-0.2.0-linux-amd64.deb, OpenBoard-0.2.0-linux-x86_64.AppImage, and their unversioned
+# copies. Unpack the tarball and run ./install.sh; the font and icons are inside.
 # The Windows zips (x64 and arm64) attach the same way after the DMG job creates the release.
 #
 # The Mac app is signed with the project's own certificate ("OpenBoard Release Signing", self-signed,
@@ -87,7 +88,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: GTK 4
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgtk-4-dev
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgtk-4-dev dpkg-dev desktop-file-utils xvfb
       - name: Test and build
         working-directory: linux
         run: cargo test --locked && cargo build --release --locked
@@ -99,10 +100,17 @@ jobs:
           cp site/shared/icons/columns-dark.png dist/OpenBoard/openboard.png
           tar -C dist -czf "dist/OpenBoard-$version-linux-x86_64.tar.gz" OpenBoard
           cp "dist/OpenBoard-$version-linux-x86_64.tar.gz" dist/OpenBoard-linux-x86_64.tar.gz
+      - name: Build and check packages
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          linux/packaging/package.sh "$version" linux/target/release/openboard dist
+          linux/packaging/check.sh dist
+          cp "dist/OpenBoard-$version-linux-amd64.deb" dist/OpenBoard-linux-amd64.deb
+          cp "dist/OpenBoard-$version-linux-x86_64.AppImage" dist/OpenBoard-linux-x86_64.AppImage
       - name: Attach to the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$GITHUB_REF_NAME" dist/*.tar.gz
+        run: gh release upload "$GITHUB_REF_NAME" dist/*.tar.gz dist/*.deb dist/*.AppImage
 
   windows:
     needs: dmg

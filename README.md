@@ -177,11 +177,26 @@ Pop-Location
 
 The same Rust core with a GTK 4 window, in `linux/`. Ubuntu 24.04 or later (GTK 4.12 or later).
 
-Download `OpenBoard-linux-x86_64.tar.gz` from the
-[Releases page](https://github.com/igorsyrbu/openboard/releases), unpack it, and run
-`./install.sh` in the `OpenBoard` folder.
+On Ubuntu or Debian, download `OpenBoard-linux-amd64.deb` from the
+[Releases page](https://github.com/igorsyrbu/openboard/releases) and install it:
 
-That installs `~/.local/bin/openboard`, a desktop entry, and the icon. The Inter font and the app icons
+```bash
+sudo apt install ./OpenBoard-linux-amd64.deb
+```
+
+That installs `/usr/bin/openboard`, a desktop entry, and the icon. Remove it with
+`sudo apt remove openboard`.
+
+On any distro with GTK 4.12 or later, you can also download `OpenBoard-linux-x86_64.AppImage`, make
+it executable (`chmod +x OpenBoard-linux-x86_64.AppImage`), and run it.
+
+Or download `OpenBoard-linux-x86_64.tar.gz`, unpack it, and run `./install.sh` in the `OpenBoard`
+folder, which installs `~/.local/bin/openboard`, a desktop entry, and the icon for the current user.
+If you used `install.sh` before switching to a package, remove `~/.local/bin/openboard` and
+`~/.local/share/applications/io.github.igorsyrbu.OpenBoard.desktop` so they don't shadow the
+package.
+
+The Inter font and the app icons
 are inside the binary, so it looks the same on any desktop. `openboard` alone opens the
 app; with arguments it is the agent command (`openboard projects`, `openboard mcp`). The data is
 `~/.local/share/OpenBoard/OpenBoard.sqlite`, with attached files
