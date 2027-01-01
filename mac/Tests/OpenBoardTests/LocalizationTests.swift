@@ -24,7 +24,7 @@ final class LocalizationTests: XCTestCase {
                     let forms = try XCTUnwrap(entry["count"] as? [String: String])
                     let needed = switch folder.lastPathComponent {
                     case "ar.lproj": ["zero", "one", "two", "few", "many", "other"]
-                    case "fr.lproj": ["one", "other"]
+                    case "fr.lproj", "it.lproj": ["one", "other"]
                     default: ["one", "few", "many", "other"]
                     }
                     all[key] = try needed.map { try XCTUnwrap(forms[$0], key) }
@@ -57,6 +57,14 @@ final class LocalizationTests: XCTestCase {
                 }
             }
         }
+    }
+
+    func testItalianCountsUseSingularOnlyForOne() throws {
+        let folder = Self.mac.appending(path: "Resources/it.lproj")
+        let bundle = try XCTUnwrap(Bundle(url: folder))
+        let format = bundle.localizedString(forKey: "%lld items", value: nil, table: nil)
+        let shown = [0, 1, 2].map { String(format: format, locale: Locale(identifier: "it"), $0) }
+        XCTAssertEqual(shown, ["0 elementi", "1 elemento", "2 elementi"])
     }
 
     func testUkrainianCountsHaveThreeForms() throws {

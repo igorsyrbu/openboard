@@ -5,7 +5,7 @@ OpenBoard for Windows uses standard `.NET` `.resx` resources (`windows/src/OpenB
 ## Language Selection & Live Switching
 
 - Stored in machine-local `settings.json` under `"language"` (default `"system"` = follow Windows UI culture).
-- The picker always offers the system default and English. Each translated option appears when its satellite assembly ships with the app. Recognized options include `العربية` (`ar`, RTL), `Español` (`es`), `简体中文` (`zh-Hans`), `Polski` (`pl`), `Português (Brasil)` (`pt-BR`, for every Portuguese locale), `Tiếng Việt` (`vi`), `Українська` (`uk`), `한국어` (`ko`), `日本語` (`ja`), `Français` (`fr`), `Deutsch` (`de`).
+- The picker always offers the system default and English. Each translated option appears when its satellite assembly ships with the app. Recognized options include `العربية` (`ar`, RTL), `Español` (`es`), `简体中文` (`zh-Hans`), `Polski` (`pl`), `Português (Brasil)` (`pt-BR`, for every Portuguese locale), `Tiếng Việt` (`vi`), `Українська` (`uk`), `한국어` (`ko`), `日本語` (`ja`), `Italiano` (`it`), `Français` (`fr`), `Deutsch` (`de`).
 - A new language is a `Strings.<tag>.resx`, a row in `L10n.Supported`, its locales in `L10n.MatchLanguage`, its count forms in `L10n.SelectPluralCategory`, and its tag in `LocalizationTests`.
 - Simplified Chinese follows Windows for `zh-CN`, `zh-SG`, and `zh-Hans` locales. Traditional Chinese locales retain the English fallback. Chinese counts use the Other plural form.
 - Dev/test pseudo-locales (`APP_SET="language=qps-ploc"` for +35% LTR expansion and `APP_SET="language=qps-plocm"` for RTL expansion) are supported for layout stress testing without appearing in the user-facing dropdown.

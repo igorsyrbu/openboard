@@ -337,6 +337,21 @@ const SPANISH_MONTHS: [&str; 12] = [
     "noviembre",
     "diciembre",
 ];
+const ITALIAN_MONTHS: [&str; 12] = [
+    "gennaio",
+    "febbraio",
+    "marzo",
+    "aprile",
+    "maggio",
+    "giugno",
+    "luglio",
+    "agosto",
+    "settembre",
+    "ottobre",
+    "novembre",
+    "dicembre",
+];
+const ITALIAN_WEEKDAYS: [&str; 7] = ["lunedì", "martedì", "mercoledì", "giovedì", "venerdì", "sabato", "domenica"];
 const SPANISH_WEEKDAYS: [&str; 7] = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"];
 const CHINESE_WEEKDAYS: [&str; 7] = ["星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日"];
 const GERMAN_MONTHS: [(&str, &str); 12] = [
@@ -391,6 +406,7 @@ fn short_day(day: &glib::DateTime) -> String {
         Lang::Portuguese => {
             format!("{} de {}.", day.day_of_month(), &PORTUGUESE_MONTHS[day.month() as usize - 1][..3])
         }
+        Lang::Italian => format!("{} {}", day.day_of_month(), &ITALIAN_MONTHS[day.month() as usize - 1][..3]),
         Lang::Spanish => format!("{} {}", day.day_of_month(), &SPANISH_MONTHS[day.month() as usize - 1][..3]),
         Lang::Ukrainian => format!("{} {}", day.day_of_month(), UKRAINIAN_MONTHS[day.month() as usize - 1].1),
         Lang::Vietnamese => format!("{} thg {}", day.day_of_month(), day.month()),
@@ -424,6 +440,10 @@ pub fn long_day(day: &glib::DateTime) -> String {
         Lang::Portuguese => {
             let month = PORTUGUESE_MONTHS[day.month() as usize - 1];
             format!("{}, {} de {month} de {}", PORTUGUESE_WEEKDAYS[weekday], day.day_of_month(), day.year())
+        }
+        Lang::Italian => {
+            let month = ITALIAN_MONTHS[day.month() as usize - 1];
+            format!("{} {} {month} {}", ITALIAN_WEEKDAYS[weekday], day.day_of_month(), day.year())
         }
         Lang::Spanish => {
             let month = SPANISH_MONTHS[day.month() as usize - 1];
@@ -466,7 +486,9 @@ pub fn stamp(millis: i64) -> String {
         Lang::Portuguese => {
             format!("{} de {} às {:02}:{:02}", short_day(&at), at.year(), at.hour(), at.minute())
         }
-        Lang::Spanish => format!("{} {}, {:02}:{:02}", short_day(&at), at.year(), at.hour(), at.minute()),
+        Lang::Italian | Lang::Spanish => {
+            format!("{} {}, {:02}:{:02}", short_day(&at), at.year(), at.hour(), at.minute())
+        }
         Lang::Ukrainian => format!("{} {} р. о {:02}:{:02}", short_day(&at), at.year(), at.hour(), at.minute()),
         Lang::Vietnamese => format!("{} năm {} lúc {:02}:{:02}", short_day(&at), at.year(), at.hour(), at.minute()),
     }
@@ -1393,6 +1415,16 @@ mod tests {
             assert_eq!(due_text("2020-05-01"), "1 مايو");
             assert_eq!(long_day(&at), "الاثنين، 28 ديسمبر 2026");
             assert_eq!(stamp(at.to_unix() * 1000), "28 ديسمبر 2026، 14:05");
+        });
+    }
+
+    #[test]
+    fn italian_dates_use_their_own_words_and_order() {
+        let at = glib::DateTime::from_local(2026, 12, 28, 14, 5, 0.0).unwrap();
+        shown_in(Lang::Italian, || {
+            assert_eq!(due_text("2020-05-01"), "1 mag");
+            assert_eq!(long_day(&at), "lunedì 28 dicembre 2026");
+            assert_eq!(stamp(at.to_unix() * 1000), "28 dic 2026, 14:05");
         });
     }
 
