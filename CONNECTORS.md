@@ -126,7 +126,7 @@ Types: `text`, `secret`, `url`, `number`, `toggle`, `choice`, `list` (lines), `f
 - `options_from: "repos"` fills a menu by running the program with `options repos`.
 - Secrets go to the system's password store (Keychain, Credential Manager, Secret Service; a file
   only its owner can read where there is none). They are never in the store, exports, or logs, and
-  values that show up in the log are masked.
+  values that show up in the log, or in a run's status, error, question, or option labels, are masked.
 - Settings stay on the computer they were made on: they aren't exported or synced.
 
 ## Running

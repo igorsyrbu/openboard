@@ -204,7 +204,7 @@ impl Connectors {
                 Ok((true, line)) => match serde_json::from_str::<Value>(&line) {
                     Ok(message @ Value::Object(_)) => {
                         read_message(&message, &mut outcome);
-                        on_line(&message);
+                        on_line(&log.masked_message(&message));
                         if message.get("error").is_some() {
                             log.line(&line);
                         }
@@ -252,6 +252,7 @@ impl Connectors {
             log.line(&format!("question left out: {problem}"));
             outcome.question = None;
         }
+        log.mask_outcome(&mut outcome);
         log.line(&format!("--- exit {} ---", outcome.exit_code.map_or("none".into(), |code| code.to_string())));
         log.finish()?;
         if matches!(call, Call::Run | Call::Action { .. }) {
@@ -307,7 +308,8 @@ fn read_message(message: &Value, outcome: &mut Outcome) {
     }
 }
 
-/// A connector's log: lines appended with secrets masked, trimmed to its limit at the end.
+/// A connector's log: lines appended with secrets masked, trimmed to its limit at the end. The same
+/// masking covers what a run says outside the log, since `status.json` keeps it and the apps show it.
 struct Log {
     path: PathBuf,
     file: std::fs::File,
@@ -325,8 +327,58 @@ impl Log {
     }
 
     fn line(&mut self, line: &str) {
-        let masked = self.secrets.iter().fold(line.to_string(), |line, secret| line.replace(secret.as_str(), "••••"));
+        let masked = self.mask(line);
         let _ = writeln!(self.file, "{masked}");
+    }
+
+    fn mask(&self, text: &str) -> String {
+        self.secrets.iter().fold(text.to_string(), |text, secret| text.replace(secret.as_str(), "••••"))
+    }
+
+    /// A copy of a message with every text a person is shown masked. An option's `value` stays as it
+    /// is, since it's what gets saved as the setting.
+    fn masked_message(&self, message: &Value) -> Value {
+        let mut masked = message.clone();
+        for key in ["status", "error", "message"] {
+            self.mask_value(masked.get_mut(key));
+        }
+        if let Some(question) = masked.get_mut("question") {
+            for key in ["title", "message"] {
+                self.mask_value(question.get_mut(key));
+            }
+            for choice in question.get_mut("choices").and_then(Value::as_array_mut).into_iter().flatten() {
+                self.mask_value(choice.get_mut("label"));
+            }
+        }
+        for option in masked.get_mut("options").and_then(Value::as_array_mut).into_iter().flatten() {
+            // An option without a label, or a bare string, shows its value.
+            let value = option.as_str().or_else(|| option.get("value").and_then(Value::as_str));
+            let Some(label) = option.get("label").and_then(Value::as_str).or(value) else { continue };
+            let shown = self.mask(label);
+            if shown != label {
+                *option = serde_json::json!({ "value": value, "label": shown });
+            }
+        }
+        masked
+    }
+
+    fn mask_value(&self, value: Option<&mut Value>) {
+        if let Some(Value::String(text)) = value {
+            *text = self.mask(text);
+        }
+    }
+
+    fn mask_outcome(&self, outcome: &mut Outcome) {
+        outcome.status = self.mask(&outcome.status);
+        outcome.error = self.mask(&outcome.error);
+        outcome.answer = outcome.answer.as_ref().map(|answer| self.masked_message(answer));
+        if let Some(question) = &mut outcome.question {
+            question.title = self.mask(&question.title);
+            question.message = self.mask(&question.message);
+            for choice in &mut question.choices {
+                choice.label = self.mask(&choice.label);
+            }
+        }
     }
 
     fn finish(self) -> Result<(), CoreError> {
@@ -377,6 +429,101 @@ fn helper_for(exe: &Path, windows: bool) -> PathBuf {
         exe.parent().and_then(Path::parent).map(|contents| contents.join("Helpers").join(name))
     };
     beside_app.filter(|path| path.is_file()).unwrap_or_else(|| exe.to_path_buf())
+}
+
+#[cfg(test)]
+mod masking_tests {
+    use super::*;
+    use crate::connector::tests::fixture;
+    use serde_json::json;
+
+    #[test]
+    fn a_secret_is_masked_in_what_a_run_shows_and_keeps() {
+        let manifest = json!({
+            "id": "leaky", "name": "Leaky", "version": "1.0.0",
+            "run": { "macos": "bin/run", "linux": "bin/run", "windows": "bin/run.cmd" },
+            "mode": "manual", "permissions": ["read"], "contract": 1,
+            "settings": [{ "key": "token", "label": "Token", "type": "secret", "required": true }]
+        });
+        let shell = "#!/bin/sh\ncat > /dev/null\necho '{\"status\": \"Using hunter22\"}'\n\
+                     echo '{\"error\": \"401 for hunter22\"}'\n";
+        let batch = "@echo off\r\necho {\"status\": \"Using hunter22\"}\r\necho {\"error\": \"401 for hunter22\"}\r\n";
+        let (source, connectors) = fixture(manifest, shell);
+        std::fs::write(source.join("bin/run.cmd"), batch).unwrap();
+        connectors.add(&source).unwrap();
+        connectors.set("leaky", "token", Some(json!("hunter22")), None).unwrap();
+        let setting = Setting {
+            helper: PathBuf::from("openboard"),
+            store_path: source.join("store.sqlite").to_string_lossy().into_owned(),
+            projects: vec![],
+        };
+
+        let mut lines = Vec::new();
+        let outcome =
+            connectors.call("leaky", &Call::Run, &setting, None, None, |line| lines.push(line.to_string())).unwrap();
+        let kept = connectors.get("leaky").unwrap().last_run.unwrap();
+
+        for text in [&outcome.status, &outcome.error, &kept.status, &kept.error, &lines.join("\n")] {
+            assert!(text.contains("••••") && !text.contains("hunter22"), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_secret_is_masked_in_questions_and_option_labels() {
+        let manifest = json!({
+            "id": "nosy", "name": "Nosy", "version": "1.0.0",
+            "run": { "macos": "bin/run", "linux": "bin/run", "windows": "bin/run.cmd" },
+            "mode": "manual", "permissions": ["read"], "contract": 1,
+            "actions": [{ "id": "retry", "label": "Retry" }],
+            "settings": [
+                { "key": "token", "label": "Token", "type": "secret", "required": true },
+                { "key": "repo", "label": "Repo", "type": "choice", "options_from": "repos" }
+            ]
+        });
+        let question = r#"{"question": {"title": "Retry hunter22?", "message": "hunter22 expired",
+            "choices": [{"action": "retry", "label": "Use hunter22"}]}}"#
+            .replace('\n', " ");
+        let options = r#"{"options": [{"value": "a", "label": "Repo of hunter22"}, "hunter22-bare"]}"#;
+        let shell = format!(
+            "#!/bin/sh\ncat > /dev/null\nif [ \"$1\" = options ]; then echo '{options}'; else echo '{question}'; fi\n"
+        );
+        let batch = format!(
+            "@echo off\r\nif \"%1\"==\"options\" goto options\r\necho {question}\r\ngoto :eof\r\n\
+             :options\r\necho {options}\r\n"
+        );
+        let (source, connectors) = fixture(manifest, &shell);
+        std::fs::write(source.join("bin/run.cmd"), batch).unwrap();
+        connectors.add(&source).unwrap();
+        connectors.set("nosy", "token", Some(json!("hunter22")), None).unwrap();
+        let setting = Setting {
+            helper: PathBuf::from("openboard"),
+            store_path: source.join("store.sqlite").to_string_lossy().into_owned(),
+            projects: vec![],
+        };
+
+        let mut lines = Vec::new();
+        let outcome =
+            connectors.call("nosy", &Call::Run, &setting, None, None, |line| lines.push(line.to_string())).unwrap();
+        let kept = connectors.get("nosy").unwrap().last_run.unwrap();
+        for text in [
+            serde_json::to_string(&outcome.question).unwrap(),
+            serde_json::to_string(&kept.question).unwrap(),
+            lines.join("\n"),
+        ] {
+            assert!(text.contains("Retry ••••?") && !text.contains("hunter22"), "{text}");
+        }
+
+        let listed = connectors
+            .call("nosy", &Call::Options("repos".into()), &setting, None, None, |_| {})
+            .unwrap()
+            .answer
+            .unwrap();
+        // The value is what gets saved as the setting, so only what a menu shows is masked.
+        assert_eq!(
+            listed["options"],
+            json!([{ "value": "a", "label": "Repo of ••••" }, { "value": "hunter22-bare", "label": "••••-bare" }])
+        );
+    }
 }
 
 #[cfg(test)]
