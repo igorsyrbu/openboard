@@ -95,6 +95,13 @@ openboard changes [--since SEQ] [--follow] [--skip-device ID] [--connector NAME]
                                                     what device ID made), for sync and connectors;
                                                     --connector starts at its saved position and
                                                     leaves out its own writes (OPENBOARD_ACTOR=NAME)
+openboard changes --brief [--since SEQ] [--project P] [--actor NAME] [--not-actor NAME]
+                                                    recent task changes as a person sees them, as
+                                                    {"changes": [...], "latest": SEQ}; fields are
+                                                    created, archived, restored, title, notes (only
+                                                    that they changed), status, lane, priority, type,
+                                                    due, labels, and module; without --since, the
+                                                    last 50; pass latest as --since next time
 openboard connector-state github [--position SEQ] [--set KEY=VALUE]… [--unset KEY]… [--clear]
                                                     what a connector keeps on this device: its place
                                                     in the feed and small values (not synced or
@@ -145,13 +152,13 @@ while MCP records the client's `clientInfo.name` and app edits record `""`.
 ## MCP
 
 Add it to Claude Code with `claude mcp add openboard -- openboard mcp`. Tools: `set_project_repository`, `list_projects`,
-`list_tasks`, `next_task`, `get_task`, `search_tasks`, `create_task`, `create_tasks`, `create_label`, `create_module`,
+`list_tasks`, `next_task`, `get_task`, `list_changes`, `search_tasks`, `create_task`, `create_tasks`, `create_label`, `create_module`,
 `update_task`, `claim_task`, `release_task`, `log_time`, `start_timer`, `stop_timer`, `list_time`, `archive_task`, `restore_task`, `link_task`, `unlink_task`,
 `list_attachments`, `add_attachment`, `remove_attachment`, `get_history`, `restore_change`. They take the same fields as the command, in snake_case (`append_notes`,
 `add_labels`, `include_done`, `archived`, `agent_session`, `blocked`). There is no delete tool: archive instead, which
 the user can undo in the app. Export, import, connector links (`connect` and the rest), and creating or editing
 projects and lanes (and editing labels and modules) are on the command only;
-`get_task` shows an item's `outside_links`.
+`get_task` shows an item's `outside_links`. `list_changes` takes `since`, `project`, `actor`, and `not_actor`; each entry has `seq`, `at`, `actor`, `id`, `title`, `field`, and for value changes `old` and `new` (left out for notes), and the answer ends with `latest`, the newest change number.
 
 ## Claiming work
 
@@ -193,7 +200,7 @@ The macOS, Windows, and Linux apps share a Rust core and SQLite file format.
 
 - `core/` Rust crate `openboard-core`: models, rules, SQLite (`rusqlite`, bundled), JSON export and import. All logic and validation live here. `uniffi` is enabled by default for macOS (`uniffi-cli` enables `uniffi-bindgen`); Windows (`--no-default-features`) and Linux (`default-features = false`) omit UniFFI. `build.rs` extracts the agent guide prefix of `AGENTS.md` into `OUT_DIR/agent_guide.txt` so only the guide is embedded.
   - `src/store.rs` the `ProjectStore` object exported to Swift; task edits record a `TaskChange` each (the task's history). `src/db.rs` schema migrations and queries. `src/transfer.rs` export and import. `src/search.rs` the ⌘K search: every word must match somewhere (title, notes, id, labels, module, cycle, project), ranked, any script.
-  - `src/agent.rs` what agents use: tools (`list_projects`, `list_tasks`, `get_task`, `search_tasks`, `create_task`, `update_task`, `claim_task`, `release_task`, `archive_task`, `restore_task`, `link_task`, `unlink_task`, the connector links for the command only (`connect_task`, `list_connections`, `set_connection_state`, `disconnect_task`, kept in `outside_link`; `get_task` shows them), `get_history`, `restore_change`, plus `delete_task` for the command only: agents archive instead) that take names people see (`WEB-12`, lane names, label names), the MCP handler, and the command-line parser. `src/bin/openboard.rs` is the standalone `openboard` command (`openboard mcp` serves MCP on stdio); `src/bin/openboard_thin.rs` is the thin Windows launcher shipped as `bin/openboard.exe` that loads `openboard_core.dll` and calls `ob_cli_run`. The first part of `AGENTS.md` (above its marker line) is the guide built into the binary (`openboard help`, MCP `instructions`), so keep it in step with the tools.
+  - `src/agent.rs` what agents use: tools (`list_projects`, `list_tasks`, `get_task`, `list_changes`, `search_tasks`, `create_task`, `update_task`, `claim_task`, `release_task`, `archive_task`, `restore_task`, `link_task`, `unlink_task`, the connector links for the command only (`connect_task`, `list_connections`, `set_connection_state`, `disconnect_task`, kept in `outside_link`; `get_task` shows them), `get_history`, `restore_change`, plus `delete_task` for the command only: agents archive instead) that take names people see (`WEB-12`, lane names, label names), the MCP handler, and the command-line parser. `src/bin/openboard.rs` is the standalone `openboard` command (`openboard mcp` serves MCP on stdio); `src/bin/openboard_thin.rs` is the thin Windows launcher shipped as `bin/openboard.exe` that loads `openboard_core.dll` and calls `ob_cli_run`. The first part of `AGENTS.md` (above its marker line) is the guide built into the binary (`openboard help`, MCP `instructions`), so keep it in step with the tools.
 - `mac/` the macOS app: `Package.swift`, `Info.plist.in`, `build.sh`, `Sources/`, `Tests/`, `tools/` (`snap.sh`, `stress.sh`, `make_icon.swift`). Run `swift build` and `swift test` from inside it. A `build.sh` at the repo root only calls `mac/build.sh`, and the DMG still goes to `dist/` at the root. Names below that don't start with `core/`, `linux/`, `windows/`, `samples/`, or `site/` (`Sources/`, `tools/`, `build.sh`) are inside `mac/`.
 - `mac/Sources/OpenBoardCore/` and `mac/Sources/OpenBoardCoreFFI/include/` are generated by `mac/build.sh` (UniFFI). Never edit them; they are git-ignored.
 - `mac/Sources/OpenBoard/` the SwiftUI app. `AppModel.swift` holds state and calls the store (projects, labels, modules, and lanes in `AppModel+Projects.swift`; work items, export, and import in `AppModel+Tasks.swift`); views stay thin. The loaded arrays are written only in `AppModel.swift` (`reload`, the `replaceLocally` helpers), and `attempt` wraps every store call so a failure shows as `errorMessage`. `Entry.swift` is `@main`: the app, or the agent command when started as `openboard`.

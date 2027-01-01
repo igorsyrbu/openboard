@@ -88,6 +88,21 @@ pub const TOOLS: &[Tool] = &[
         schema: || json!({ "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] }),
     },
     Tool {
+        name: "list_changes",
+        description: "List recent changes to work items as a person sees them: created, archived, restored, title, notes (only that they changed), status, lane, priority, type, due, labels, and module. Without since, the last 50 changes. Each entry has seq, at, actor, id (like WEB-12), title, field, old, and new, where old and new are left out for created, archived, restored, and notes. The answer ends with latest, the newest change number, to pass as since next time.",
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "since": { "type": "integer", "description": "Only changes after this change number (seq); leave out for the last 50 changes" },
+                    "project": { "type": "string", "description": "Only changes in this project, by key or name, like WEB" },
+                    "actor": { "type": "string", "description": "Only changes made by this actor, like claude" },
+                    "not_actor": { "type": "string", "description": "Leave out changes made by this actor, like claude" }
+                }
+            })
+        },
+    },
+    Tool {
         name: "search_tasks",
         description: "Search work items in every project. Every word must match the title, notes, id, labels, module, or project.",
         schema: || {
@@ -479,6 +494,7 @@ pub fn call(store: &Arc<ProjectStore>, tool: &str, args: &Value) -> Result<Value
         "list_tasks" => list_tasks(store, &args),
         "next_task" => next_task(store, &args),
         "get_task" => get_task(store, &args),
+        "list_changes" => list_changes(store, &args),
         "search_tasks" => search_tasks(store, &args),
         "create_task" => create_task(store, &args),
         "create_tasks" => create_tasks(store, &args),
@@ -1114,6 +1130,36 @@ fn get_history(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
         .filter(|entry| actor.as_deref().is_none_or(|actor| entry["actor"] == actor))
         .collect::<Vec<_>>();
     Ok(json!({ "project": project.key, "history": entries }))
+}
+
+/// `list_changes`: recent task changes in readable form, optionally filtered by change number,
+/// project, actor, or actor left out.
+fn list_changes(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
+    let since = match args.0.get("since") {
+        None | Some(Value::Null) => None,
+        Some(Value::Number(number)) => Some(
+            number
+                .as_i64()
+                .filter(|since| *since >= 0)
+                .ok_or_else(|| CoreError::invalid("since takes a change number (`seq`), 0 or more."))?,
+        ),
+        Some(Value::String(text)) if text.trim().is_empty() => None,
+        Some(Value::String(text)) => Some(
+            text.trim()
+                .parse::<i64>()
+                .ok()
+                .filter(|since| *since >= 0)
+                .ok_or_else(|| CoreError::invalid("since takes a change number (`seq`), 0 or more."))?,
+        ),
+        Some(_) => return Err(CoreError::invalid("since takes a change number (`seq`), 0 or more.")),
+    };
+    let project_id = match args.text("project").filter(|project| !project.trim().is_empty()) {
+        Some(wanted) => project_by_key(store, &wanted)?.id,
+        None => String::new(),
+    };
+    let actor = args.text("actor").map(|actor| actor.trim().to_string()).unwrap_or_default();
+    let not_actor = args.text("not_actor").map(|actor| actor.trim().to_string()).unwrap_or_default();
+    store.changes_brief(since, &project_id, &actor, &not_actor)
 }
 
 fn search_tasks(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
@@ -1908,7 +1954,7 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
         if let Some(name) = arg.strip_prefix("--") {
             let key = name.replace('-', "_");
             match key.as_str() {
-                "all" | "top" | "yes" | "archived" | "force" | "replace" | "follow" | "blocked" | "clear" => {
+                "all" | "top" | "yes" | "archived" | "force" | "replace" | "follow" | "blocked" | "clear" | "brief" => {
                     options.insert(key, json!(true));
                 }
                 "no_due" => {
@@ -2218,6 +2264,34 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
             "delete_task"
         }
         "changes" => {
+            if options.remove("brief").is_some() {
+                let usage = "changes --brief [--since SEQ] [--project P] [--actor NAME] [--not-actor NAME]";
+                exactly(0, usage)?;
+                for raw_only in ["follow", "skip_device", "connector"] {
+                    if options.contains_key(raw_only) {
+                        return Err(CoreError::invalid(format!(
+                            "--brief can't be combined with --{}.",
+                            raw_only.replace('_', "-")
+                        )));
+                    }
+                }
+                if let Some(value) = options.get("since").cloned() {
+                    let since = value
+                        .as_str()
+                        .and_then(|text| text.parse::<i64>().ok())
+                        .filter(|seq| *seq >= 0)
+                        .ok_or_else(|| CoreError::invalid("--since takes a change number (`seq`), 0 or more."))?;
+                    options.insert("since".into(), json!(since));
+                }
+                let known = ["since", "project", "actor", "not_actor"];
+                if let Some(other) = options.keys().find(|key| !known.contains(&key.as_str())) {
+                    return Err(CoreError::invalid(format!(
+                        "Unexpected --{}. Usage: openboard {usage}",
+                        other.replace('_', "-")
+                    )));
+                }
+                return Ok(Command::Tool("list_changes", Value::Object(options)));
+            }
             exactly(0, "changes [--since SEQ] [--follow] [--skip-device ID] [--connector NAME]")?;
             let since = match options.get("since").and_then(Value::as_str) {
                 Some(text) => Some(
@@ -3041,6 +3115,21 @@ mod tests {
         assert!(parse_command(&argv("changes|--since|x")).is_err());
         assert!(parse_command(&argv("changes|--all")).is_err());
         assert!(parse_command(&argv("changes|extra")).is_err());
+        assert_eq!(parse_command(&argv("changes|--brief")).unwrap(), Command::Tool("list_changes", json!({})));
+        assert_eq!(
+            parse_command(&argv("changes|--brief|--since|42|--project|WEB|--actor|claude|--not-actor|codex")).unwrap(),
+            Command::Tool(
+                "list_changes",
+                json!({ "since": 42, "project": "WEB", "actor": "claude", "not_actor": "codex" })
+            )
+        );
+        assert!(parse_command(&argv("changes|--brief|--since|-1")).is_err());
+        assert!(parse_command(&argv("changes|--brief|--since|x")).is_err());
+        assert!(parse_command(&argv("changes|--brief|--follow")).is_err());
+        assert!(parse_command(&argv("changes|--brief|--connector|github")).is_err());
+        assert!(parse_command(&argv("changes|--brief|--skip-device|0123456789abcdef")).is_err());
+        assert!(parse_command(&argv("changes|--brief|--all")).is_err());
+        assert!(parse_command(&argv("changes|--brief|extra")).is_err());
         assert!(parse_command(&argv("add|WEB")).is_err());
         assert!(parse_command(&argv("edit|WEB-1|--title")).is_err());
         assert!(parse_command(&argv("frobnicate")).is_err());
@@ -3070,6 +3159,7 @@ mod tests {
                 "list_tasks",
                 "next_task",
                 "get_task",
+                "list_changes",
                 "search_tasks",
                 "create_task",
                 "create_tasks",
@@ -3119,6 +3209,164 @@ mod tests {
         assert_eq!(bad["result"]["isError"], true);
         let unknown = handle_mcp(&store, &json!({ "jsonrpc": "2.0", "id": 6, "method": "resources/list" })).unwrap();
         assert_eq!(unknown["error"]["code"], -32601);
+    }
+
+    #[test]
+    fn list_changes_shows_task_changes_as_a_person_sees_them() {
+        let store = store();
+        store.set_actor("claude");
+        run(
+            &store,
+            "create_task",
+            json!({
+                "project": "WEB", "title": "Checkout bug", "notes": "secret notes",
+                "priority": "high", "type": "bug", "due": "2026-01-05", "labels": ["Bug"], "module": "Launch"
+            }),
+        )
+        .unwrap();
+
+        store.set_actor("codex");
+        run(
+            &store,
+            "update_task",
+            json!({
+                "id": "WEB-1", "title": "Checkout fixed", "notes": "more secret notes",
+                "priority": "urgent", "type": "feature", "due": "2026-01-09",
+                "labels": ["Design"], "module": "", "status": "doing"
+            }),
+        )
+        .unwrap();
+        run(&store, "archive_task", json!({ "id": "WEB-1" })).unwrap();
+        run(&store, "restore_task", json!({ "id": "WEB-1" })).unwrap();
+
+        // Other projects, and rows that aren't task fields people see, stay out.
+        run(&store, "create_project", json!({ "name": "Mobile", "key": "APP" })).unwrap();
+        run(&store, "create_task", json!({ "project": "APP", "title": "Phone thing" })).unwrap();
+        run(&store, "create_task", json!({ "project": "WEB", "title": "Child", "parent": "WEB-1" })).unwrap();
+        run(&store, "update_task", json!({ "id": "WEB-2", "parent": "WEB-1" })).unwrap();
+
+        let answer = run(&store, "list_changes", json!({ "project": "WEB" })).unwrap();
+        assert_eq!(answer["latest"], store.latest_change().unwrap());
+        let entries = answer["changes"].as_array().unwrap();
+        let ids: Vec<&str> = entries.iter().map(|entry| entry["id"].as_str().unwrap()).collect();
+        assert!(ids.contains(&"WEB-1") && ids.contains(&"WEB-2") && !ids.contains(&"APP-1"), "{ids:?}");
+        let seqs: Vec<i64> = entries.iter().map(|entry| entry["seq"].as_i64().unwrap()).collect();
+        assert!(seqs.windows(2).all(|pair| pair[0] < pair[1]), "{seqs:?}");
+
+        let web1: Vec<&Value> = entries.iter().filter(|entry| entry["id"] == "WEB-1").collect();
+        let field = |name: &str| -> Vec<&Value> { web1.iter().copied().filter(|e| e["field"] == name).collect() };
+        assert!(web1.iter().all(|entry| entry["title"] == "Checkout fixed" && entry["id"] == "WEB-1"));
+        let text = answer.to_string();
+        assert!(!text.contains("secret"), "notes text must not be in the answer: {text}");
+
+        // Created, notes, archived, and restored only say what happened.
+        let created = field("created");
+        assert_eq!(created.len(), 1);
+        assert_eq!((&created[0]["actor"], &created[0]["title"]), (&json!("claude"), &json!("Checkout fixed")));
+        for name in ["created", "notes", "archived", "restored"] {
+            let matching = field(name);
+            assert!(!matching.is_empty(), "missing {name} in {web1:#?}");
+            for entry in matching {
+                let object = entry.as_object().unwrap();
+                assert!(!object.contains_key("old") && !object.contains_key("new"), "{name}: {entry}");
+            }
+        }
+
+        // Value changes carry readable old and new values.
+        assert_eq!(
+            (&field("title")[0]["old"], &field("title")[0]["new"]),
+            (&json!("Checkout bug"), &json!("Checkout fixed"))
+        );
+        assert_eq!((&field("status")[0]["old"], &field("status")[0]["new"]), (&json!("todo"), &json!("doing")));
+        assert_eq!((&field("lane")[0]["old"], &field("lane")[0]["new"]), (&json!("To Do"), &json!("In Progress")));
+        // Creating an item writes its other fields right after it appears, so each field can have
+        // more than one row; the last one is the edit above.
+        let last = |name: &str| -> (Value, Value) {
+            let entry = field(name).pop().unwrap_or_else(|| panic!("missing {name} in {web1:#?}"));
+            (entry["old"].clone(), entry["new"].clone())
+        };
+        assert_eq!(last("priority"), (json!("high"), json!("urgent")));
+        assert_eq!(last("type"), (json!("bug"), json!("feature")));
+        assert_eq!(last("due"), (json!("2026-01-05"), json!("2026-01-09")));
+        assert_eq!(last("module"), (json!("Launch"), Value::Null));
+        assert_eq!((&field("priority")[0]["old"], &field("priority")[0]["new"]), (&json!("none"), &json!("high")));
+        assert_eq!((&field("due")[0]["old"], &field("due")[0]["new"]), (&Value::Null, &json!("2026-01-05")));
+        assert_eq!((&field("module")[0]["old"], &field("module")[0]["new"]), (&Value::Null, &json!("Launch")));
+        let labels = field("labels");
+        assert_eq!(labels.len(), 2);
+        assert_eq!((&labels[0]["old"], &labels[0]["new"]), (&json!([]), &json!(["Bug"])));
+        assert_eq!((&labels[1]["old"], &labels[1]["new"]), (&json!(["Bug"]), &json!(["Design"])));
+
+        // Labels, modules, parent links, and project/lane rows are the only kinds shown.
+        let allowed = [
+            "created", "archived", "restored", "title", "notes", "status", "lane", "priority", "type", "due", "labels",
+            "module",
+        ];
+        assert!(entries.iter().all(|entry| allowed.contains(&entry["field"].as_str().unwrap())), "{entries:#?}");
+
+        // Filters: project by name, actor, not_actor; a cancelled actor filter gives nothing.
+        let by_name = run(&store, "list_changes", json!({ "project": "website" })).unwrap();
+        assert_eq!(by_name, answer);
+        let by_claude = run(&store, "list_changes", json!({ "actor": "Claude" })).unwrap();
+        let claude_entries = by_claude["changes"].as_array().unwrap();
+        assert!(!claude_entries.is_empty() && claude_entries.iter().all(|entry| entry["actor"] == "claude"));
+        assert!(claude_entries.iter().any(|entry| entry["field"] == "created"));
+        assert!(claude_entries.iter().all(|entry| {
+            !["title", "status", "lane", "archived", "restored"].contains(&entry["field"].as_str().unwrap())
+        }));
+        let without_claude = run(&store, "list_changes", json!({ "not_actor": "claude" })).unwrap();
+        let other_entries = without_claude["changes"].as_array().unwrap();
+        assert!(!other_entries.is_empty() && other_entries.iter().all(|entry| entry["actor"] == "codex"));
+        assert!(other_entries.iter().any(|entry| entry["id"] == "APP-1"));
+        let neither = run(&store, "list_changes", json!({ "actor": "codex", "not_actor": "codex" })).unwrap();
+        assert_eq!(neither["changes"], json!([]));
+        assert!(run(&store, "list_changes", json!({ "project": "NOPE" })).is_err());
+
+        // since: nothing new until another change, then only that change.
+        let latest = answer["latest"].as_i64().unwrap();
+        let empty = run(&store, "list_changes", json!({ "project": "WEB", "since": latest })).unwrap();
+        assert_eq!(empty, json!({ "changes": [], "latest": latest }));
+        run(&store, "create_task", json!({ "project": "WEB", "title": "After" })).unwrap();
+        let after = run(&store, "list_changes", json!({ "project": "WEB", "since": latest })).unwrap();
+        let after_entries = after["changes"].as_array().unwrap();
+        assert_eq!(after_entries.len(), 1);
+        assert_eq!(
+            (&after_entries[0]["id"], &after_entries[0]["title"], &after_entries[0]["field"]),
+            (&json!("WEB-3"), &json!("After"), &json!("created"))
+        );
+        assert!(after["latest"].as_i64().unwrap() > latest);
+        for bad in [json!({ "since": -1 }), json!({ "since": "x" }), json!({ "since": 1.5 }), json!({ "since": true })]
+        {
+            assert!(run(&store, "list_changes", bad.clone()).is_err(), "{bad}");
+        }
+
+        // MCP answers with the same object.
+        let response = handle_mcp(
+            &store,
+            &json!({ "jsonrpc": "2.0", "id": 9, "method": "tools/call",
+            "params": { "name": "list_changes", "arguments": { "project": "WEB", "since": latest } } }),
+        )
+        .unwrap();
+        assert_eq!(response["result"]["isError"], false);
+        let text = response["result"]["content"][0]["text"].as_str().unwrap();
+        assert_eq!(serde_json::from_str::<Value>(text).unwrap(), after);
+
+        // Inside a batch the store already holds a transaction; reading still works and sees its snapshot.
+        let batched =
+            run_batch(&store, &[json!({ "tool": "list_changes", "args": { "project": "WEB", "since": latest } })])
+                .unwrap();
+        assert_eq!(batched, vec![after]);
+
+        // Without since: the last 50 changes, oldest first.
+        for index in 1..=55 {
+            run(&store, "update_task", json!({ "id": "WEB-3", "title": format!("After {index}") })).unwrap();
+        }
+        let capped = run(&store, "list_changes", json!({ "project": "WEB" })).unwrap();
+        let capped_entries = capped["changes"].as_array().unwrap();
+        assert_eq!(capped_entries.len(), 50);
+        let newest = capped["latest"].as_i64().unwrap();
+        assert_eq!(capped_entries.last().unwrap()["title"], "After 55");
+        assert_eq!(capped_entries.first().unwrap()["seq"].as_i64().unwrap(), newest - 49);
     }
 
     #[test]

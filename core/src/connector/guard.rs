@@ -11,8 +11,8 @@ use crate::error::CoreError;
 /// The permission a tool needs, or `None` for tools no connector may use.
 fn needs(tool: &str) -> Option<Permission> {
     Some(match tool {
-        "list_projects" | "list_tasks" | "get_task" | "search_tasks" | "get_history" | "list_connections"
-        | "list_attachments" | "list_time" | "export_data" => Permission::Read,
+        "list_projects" | "list_tasks" | "get_task" | "search_tasks" | "list_changes" | "get_history"
+        | "list_connections" | "list_attachments" | "list_time" | "export_data" => Permission::Read,
         "create_task" | "create_tasks" | "update_task" | "claim_task" | "release_task" | "archive_task"
         | "restore_task" | "link_task" | "unlink_task" | "add_attachment" | "remove_attachment" | "restore_change"
         | "log_time" | "start_timer" | "stop_timer" => Permission::WriteTasks,
@@ -89,6 +89,7 @@ mod tests {
         });
         let manifest = Manifest::parse(&value.to_string()).unwrap();
         check_tool(&manifest, "get_task", &json!({})).unwrap();
+        check_tool(&manifest, "list_changes", &json!({})).unwrap();
         check_tool(&manifest, "connect_task", &json!({})).unwrap();
         let error = check_tool(&manifest, "update_task", &json!({})).unwrap_err().to_string();
         assert_eq!(
