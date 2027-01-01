@@ -63,12 +63,20 @@ public static partial class NoteImages
         return key.StartsWith("pending-", StringComparison.Ordinal) && IsSupportedImage(key) ? key : null;
     }
 
+    public static bool HasImageByStorageKey(string markdown, string storageKey)
+    {
+        if (string.IsNullOrEmpty(markdown) || string.IsNullOrEmpty(storageKey)) return false;
+        return Regex.IsMatch(markdown, ImageByStorageKeyPattern(storageKey));
+    }
+
     public static string RemoveImageByStorageKey(string markdown, string storageKey)
     {
         if (string.IsNullOrEmpty(markdown) || string.IsNullOrEmpty(storageKey)) return markdown;
-        var pattern = @"!\[[^\]]*\]\(\s*attachments/" + Regex.Escape(storageKey) + @"\s*\)";
-        return Regex.Replace(markdown, pattern, "");
+        return Regex.Replace(markdown, ImageByStorageKeyPattern(storageKey), "");
     }
+
+    private static string ImageByStorageKeyPattern(string storageKey) =>
+        @"!\[[^\]]*\]\(\s*attachments/" + Regex.Escape(storageKey) + @"\s*\)";
 
     public static string FormatFileSize(long bytes)
     {

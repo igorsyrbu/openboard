@@ -202,6 +202,9 @@ public class AttachmentTests
         Assert.Equal(
             "Before\n\n![other](attachments/keep.png)\nAfter",
             NoteImages.RemoveImageByStorageKey($"Before\n![edited alt](attachments/{pending})\n![other](attachments/keep.png)\nAfter", pending));
+        Assert.True(NoteImages.HasImageByStorageKey($"Before\n![edited alt](attachments/{pending})\nAfter", pending));
+        Assert.False(NoteImages.HasImageByStorageKey("Before\nAfter", pending));
+        Assert.False(NoteImages.HasImageByStorageKey("![other](attachments/keep.png)", pending));
         Assert.Equal(@"C:\Users\demo\attachments\a.png", NoteImages.NormalizeDisplayPath(@"\\?\C:\Users\demo\attachments\a.png"));
         Assert.Equal(@"\\server\share\a.png", NoteImages.NormalizeDisplayPath(@"\\?\UNC\server\share\a.png"));
         Assert.True(NoteImages.IsPreviewableImage("photo.JPG", "0123456789abcdef0123456789abcdef"));
@@ -362,6 +365,210 @@ public class AttachmentTests
     }
 
     [Fact]
+    public void CreatingTaskSkipsPendingAttachmentRemovedFromNotes()
+    {
+        using var temp = new TempStore();
+        var model = temp.Model();
+        var project = temp.Store.CreateProject("Files");
+        var lane = temp.Store.Lanes(project.Id).First(item => item.Status == TaskStatus.Todo);
+        model.Reload();
+
+        var staged = Path.Combine(temp.Folder, "staged-removed.png");
+        File.WriteAllBytes(staged, [137, 80, 78, 71, 4, 5, 6]);
+        var key = NoteImages.PendingStorageKey("shot.png");
+        var notesWithImage = $"Intro\n{NoteImages.MarkdownSnippet("shot.png", key)}\nOutro";
+        var draft = new TaskDraft
+        {
+            ProjectId = project.Id, LaneId = lane.Id, Title = "New item without the pasted image",
+            Notes = NoteImages.RemoveImageByStorageKey(notesWithImage, key),
+        };
+        draft.PendingAttachments.Add(new PendingAttachment(key, staged, "shot.png"));
+
+        Assert.True(model.Create(draft));
+
+        Assert.Empty(draft.PendingAttachments);
+        Assert.False(File.Exists(staged));
+        var task = temp.Store.Tasks(project.Id).Single(item => item.Title == "New item without the pasted image");
+        Assert.Empty(temp.Store.Attachments(task.Id));
+        Assert.Equal("Intro\n\nOutro", task.Notes);
+        Assert.DoesNotContain(key, task.Notes);
+    }
+
+    [Fact]
+    public void CreatingTaskKeepsPendingAttachmentWhoseAltTextWasEdited()
+    {
+        using var temp = new TempStore();
+        var model = temp.Model();
+        var project = temp.Store.CreateProject("Files");
+        var lane = temp.Store.Lanes(project.Id).First(item => item.Status == TaskStatus.Todo);
+        model.Reload();
+
+        var staged = Path.Combine(temp.Folder, "staged-edited.png");
+        var bytes = new byte[] { 137, 80, 78, 71, 7, 8, 9 };
+        File.WriteAllBytes(staged, bytes);
+        var key = NoteImages.PendingStorageKey("shot.png");
+        var draft = new TaskDraft
+        {
+            ProjectId = project.Id, LaneId = lane.Id, Title = "New item with edited alt text",
+            Notes = $"Before\n![my edited screenshot](attachments/{key})\nAfter",
+        };
+        draft.PendingAttachments.Add(new PendingAttachment(key, staged, "shot.png"));
+
+        Assert.True(model.Create(draft));
+
+        var task = temp.Store.Tasks(project.Id).Single(item => item.Title == "New item with edited alt text");
+        var attachment = Assert.Single(temp.Store.Attachments(task.Id));
+        Assert.Equal(bytes, File.ReadAllBytes(temp.Store.AttachmentPath(attachment.Id)));
+        Assert.Contains($"![my edited screenshot](attachments/{attachment.StorageKey})", task.Notes);
+        Assert.DoesNotContain(key, task.Notes);
+        Assert.False(File.Exists(staged));
+    }
+
+    [Fact]
+    public async Task StagingPendingAttachmentCopiesFileAndDiscardDeletesIt()
+    {
+        using var temp = new TempStore();
+        var source = Path.Combine(temp.Folder, "photo.png");
+        var bytes = new byte[] { 137, 80, 78, 71, 10, 11, 12 };
+        File.WriteAllBytes(source, bytes);
+        var pending = new PendingAttachmentCollection();
+
+        var markup = await pending.StageAsync(source, "photo.png");
+
+        var staged = Assert.Single(pending);
+        Assert.Equal(NoteImages.MarkdownSnippet("photo.png", staged.StorageKey), markup);
+        Assert.NotEqual(Path.GetFullPath(source), Path.GetFullPath(staged.SourcePath));
+        Assert.Equal(bytes, File.ReadAllBytes(staged.SourcePath));
+
+        pending.Discard();
+
+        Assert.Empty(pending);
+        Assert.False(File.Exists(staged.SourcePath));
+        Assert.Null(await pending.StageAsync(source, "again.png"));
+    }
+
+    [Fact]
+    public async Task DiscardDuringStagingDeletesTemporaryFileWhenCopyFinishes()
+    {
+        var pending = new PendingAttachmentCollection();
+        var started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        string? copied = null;
+        var stage = pending.StageAsync("source.png", "shot.png", default, async (_, destination, _) =>
+        {
+            copied = destination;
+            await File.WriteAllBytesAsync(destination, [1, 2, 3]);
+            started.TrySetResult(true);
+            await release.Task;
+        });
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.True(File.Exists(copied));
+
+        pending.Discard();
+        release.TrySetResult(true);
+
+        Assert.Null(await stage);
+        Assert.Empty(pending);
+        Assert.False(File.Exists(copied));
+    }
+
+    [Fact]
+    public async Task CancelledStagingDeletesTemporaryFileWhenCopyFinishes()
+    {
+        var pending = new PendingAttachmentCollection();
+        using var cancel = new CancellationTokenSource();
+        var started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        string? copied = null;
+        var stage = pending.StageAsync("source.png", "shot.png", cancel.Token, async (_, destination, _) =>
+        {
+            copied = destination;
+            await File.WriteAllBytesAsync(destination, [1, 2, 3]);
+            started.TrySetResult(true);
+            await release.Task;
+        });
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        cancel.Cancel();
+        release.TrySetResult(true);
+
+        Assert.Null(await stage);
+        Assert.Empty(pending);
+        Assert.False(File.Exists(copied));
+    }
+
+    [Fact]
+    public async Task InvalidatingAttachmentContextCancelsPasteAndDeletesTemporaryFile()
+    {
+        var context = new AttachmentContext();
+        var (version, token) = context.Capture();
+        var pending = new PendingAttachmentCollection();
+        var started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        string? copied = null;
+        var stage = pending.StageAsync("source.png", "shot.png", token, async (_, destination, _) =>
+        {
+            copied = destination;
+            await File.WriteAllBytesAsync(destination, [4, 5, 6]);
+            started.TrySetResult(true);
+            await release.Task;
+        });
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        context.Invalidate();
+        Assert.False(context.IsCurrent(version));
+        Assert.True(token.IsCancellationRequested);
+        release.TrySetResult(true);
+
+        Assert.Null(await stage);
+        Assert.Empty(pending);
+        Assert.False(File.Exists(copied));
+        var (nextVersion, nextToken) = context.Capture();
+        Assert.True(context.IsCurrent(nextVersion));
+        Assert.False(nextToken.IsCancellationRequested);
+    }
+
+    [Fact]
+    public async Task AwaitingPendingStageBeforeCreateKeepsImage()
+    {
+        using var temp = new TempStore();
+        var model = temp.Model();
+        var project = temp.Store.CreateProject("Files");
+        var lane = temp.Store.Lanes(project.Id).First(item => item.Status == TaskStatus.Todo);
+        model.Reload();
+
+        var source = Path.Combine(temp.Folder, "clipboard.png");
+        var bytes = new byte[] { 137, 80, 78, 71, 13, 14, 15 };
+        File.WriteAllBytes(source, bytes);
+        var draft = new TaskDraft { ProjectId = project.Id, LaneId = lane.Id, Title = "New item pasted before Create" };
+        var started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var stage = draft.PendingAttachments.StageAsync(source, "pasted.png", default, async (_, destination, _) =>
+        {
+            await File.WriteAllBytesAsync(destination, bytes);
+            started.TrySetResult(true);
+            await release.Task;
+        });
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var idle = draft.PendingAttachments.WaitForIdleAsync();
+        Assert.False(idle.IsCompleted);
+
+        release.TrySetResult(true);
+        await idle;
+        var markup = await stage;
+        Assert.NotNull(markup);
+        draft.Notes = $"Intro\n{markup}";
+
+        Assert.True(model.Create(draft));
+
+        var task = temp.Store.Tasks(project.Id).Single(item => item.Title == "New item pasted before Create");
+        var attachment = Assert.Single(temp.Store.Attachments(task.Id));
+        Assert.Equal(bytes, File.ReadAllBytes(temp.Store.AttachmentPath(attachment.Id)));
+        Assert.Contains($"![pasted](attachments/{attachment.StorageKey})", task.Notes);
+        Assert.Empty(draft.PendingAttachments);
+    }
+
+    [Fact]
     public void AppModelAttachmentHelpersRoundTripAndFireReloaded()
     {
         using var temp = new TempStore();
@@ -388,9 +595,65 @@ public class AttachmentTests
         Assert.Equal(2, model.AttachmentsFor(task.Id).Count);
         Assert.Contains("folder", model.ErrorMessage ?? "");
 
-        Assert.True(model.RemoveAttachment(added.Id));
+        Assert.True(model.RemoveAttachment(added));
         Assert.Equal(3, reloadedCount);
         Assert.Single(model.AttachmentsFor(task.Id));
+    }
+
+    [Fact]
+    public void RemovingAttachmentRemovesItsNoteImageReferenceAndKeepsOtherAttachments()
+    {
+        using var temp = new TempStore();
+        var model = temp.Model();
+        var (project, task) = CreateTask(temp.Store);
+        model.Reload();
+
+        var firstSrc = Path.Combine(temp.Folder, "first.png");
+        File.WriteAllBytes(firstSrc, [137, 80, 78, 71, 1, 2, 3]);
+        var secondSrc = Path.Combine(temp.Folder, "second.jpg");
+        File.WriteAllBytes(secondSrc, [255, 216, 255, 224, 4, 5, 6]);
+
+        var first = model.AddAttachment(task.Id, firstSrc, "first.png")!;
+        var second = model.AddAttachment(task.Id, secondSrc, "second.jpg")!;
+        var current = model.Tasks.Single(item => item.Id == task.Id);
+        var firstSnippet = NoteImages.MarkdownSnippet(first.Filename, first.StorageKey);
+        var secondSnippet = NoteImages.MarkdownSnippet(second.Filename, second.StorageKey);
+        var notes = $"Intro\n{firstSnippet}\nMiddle\n{secondSnippet}\nOutro";
+        model.Save(current with { Notes = notes }, current);
+        Assert.Equal(notes, model.Tasks.Single(item => item.Id == task.Id).Notes);
+
+        var firstPath = model.AttachmentPath(first.Id)!;
+        Assert.True(model.RemoveAttachment(first));
+
+        Assert.False(File.Exists(firstPath));
+        Assert.Equal(new[] { second.Id }, model.AttachmentsFor(task.Id).Select(item => item.Id).ToArray());
+        var saved = temp.Store.Tasks(project.Id).Single(item => item.Id == task.Id);
+        Assert.Equal($"Intro\n\nMiddle\n{secondSnippet}\nOutro", saved.Notes);
+        Assert.DoesNotContain(first.StorageKey, saved.Notes);
+        Assert.Equal(saved.Notes, model.Tasks.Single(item => item.Id == task.Id).Notes);
+    }
+
+    [Fact]
+    public void RemovingUnreferencedAttachmentLeavesNotesAlone()
+    {
+        using var temp = new TempStore();
+        var model = temp.Model();
+        var (project, task) = CreateTask(temp.Store);
+        model.Reload();
+
+        var src = Path.Combine(temp.Folder, "spec.txt");
+        File.WriteAllText(src, "spec");
+        var added = model.AddAttachment(task.Id, src, "spec.txt")!;
+        var current = model.Tasks.Single(item => item.Id == task.Id);
+        model.Save(current with { Notes = "No image here" }, current);
+        Assert.Equal("No image here", model.Tasks.Single(item => item.Id == task.Id).Notes);
+
+        Assert.True(model.RemoveAttachment(added));
+
+        var saved = temp.Store.Tasks(project.Id).Single(item => item.Id == task.Id);
+        Assert.Equal("No image here", saved.Notes);
+        Assert.Equal("No image here", model.Tasks.Single(item => item.Id == task.Id).Notes);
+        Assert.Empty(model.AttachmentsFor(task.Id));
     }
 }
 

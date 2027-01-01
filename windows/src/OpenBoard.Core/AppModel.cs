@@ -64,7 +64,7 @@ public sealed record TaskDraft
     /// The work item as it was when the sheet opened, so saving changes only what the sheet changed.
     public TaskItem? Base { get; init; }
     /// Images pasted or picked into a new work item, attached once it is created.
-    public List<PendingAttachment> PendingAttachments { get; init; } = new();
+    public PendingAttachmentCollection PendingAttachments { get; init; } = new();
 
     public static TaskDraft Editing(TaskItem task) => new()
     {
@@ -73,11 +73,7 @@ public sealed record TaskDraft
         EditingTaskId = task.Id, Base = task,
     };
 
-    public void DiscardPendingAttachments()
-    {
-        foreach (var pending in PendingAttachments) pending.DeleteSource();
-        PendingAttachments.Clear();
-    }
+    public void DiscardPendingAttachments() => PendingAttachments.Discard();
 }
 
 public sealed record PinnedItem(Pin Pin, TaskItem? Task, Module? Module);
@@ -610,9 +606,23 @@ public sealed class AppModel : INotifyPropertyChanged
         return added;
     }
 
-    public bool RemoveAttachment(string id)
+    public bool RemoveAttachment(Attachment attachment)
     {
-        if (!Attempt(() => Store.RemoveAttachment(id))) return false;
+        var task = Tasks.FirstOrDefault(item => item.Id == attachment.TaskId) ?? FindTaskById(attachment.TaskId);
+        if (!Attempt(() => Store.RemoveAttachment(attachment.Id))) return false;
+        if (task is not null)
+        {
+            var notes = NoteImages.RemoveImageByStorageKey(task.Notes, attachment.StorageKey);
+            if (notes != task.Notes && Attempt(() => Store.UpdateTaskFrom(task, task with { Notes = notes })) is { } saved)
+            {
+                var index = Tasks.ToList().FindIndex(item => item.Id == saved.Id);
+                if (index >= 0)
+                {
+                    ReplaceLocally(saved, index);
+                    return true;
+                }
+            }
+        }
         Reloaded?.Invoke();
         return true;
     }
@@ -1642,6 +1652,11 @@ public sealed class AppModel : INotifyPropertyChanged
         var notes = draft.Notes;
         foreach (var pending in draft.PendingAttachments)
         {
+            if (!NoteImages.HasImageByStorageKey(notes, pending.StorageKey))
+            {
+                pending.DeleteSource();
+                continue;
+            }
             Attachment? added = null;
             try { added = Store.AddAttachment(task.Id, pending.SourcePath, pending.FileName); }
             catch (CoreException error) { ErrorMessage = error.UserMessage; }

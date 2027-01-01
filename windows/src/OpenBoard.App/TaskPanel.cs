@@ -472,6 +472,7 @@ public sealed class TaskPanel
         {
             if (taskId is not null)
             {
+                notes.InvalidateAttachmentContext();
                 notes.DismissLink();
                 SaveText();
             }
@@ -493,6 +494,7 @@ public sealed class TaskPanel
         lastRenderKey = renderKey;
         if (isNew && taskId is not null)
         {
+            notes.InvalidateAttachmentContext();
             notes.DismissLink();
             SaveText();
         }
@@ -976,6 +978,28 @@ public sealed class TaskPanel
         }
     }
 
+    private void RemoveAttachment(Attachment attachment)
+    {
+        if (Model.SelectedTask is not { } task || task.Id != attachment.TaskId) return;
+        SaveText();
+        if (!Model.RemoveAttachment(attachment)) return;
+        if (this.taskId == attachment.TaskId && Model.Tasks.FirstOrDefault(item => item.Id == attachment.TaskId) is { } updated)
+        {
+            syncing = true;
+            try
+            {
+                loadedNotes = updated.Notes;
+                notes.Text = updated.Notes;
+            }
+            finally
+            {
+                syncing = false;
+            }
+            UpdateSaveButtons();
+            RenderNoteImages(notes.Text);
+        }
+    }
+
     internal async void AttachFilesAsync()
     {
         if (Model.SelectedTask is not { } task) return;
@@ -1138,7 +1162,6 @@ public sealed class TaskPanel
             var meta = Ui.Column(1, nameText, subText).Margin(8, 0, 6, 0).Align(vertical: VerticalAlignment.Center);
 
             var targetPath = path;
-            var attachmentId = item.Id;
             var openBtn = CompactIconButton("\uE8A7", L10n.Get(missing ? "Panel_FileIsMissing" : "Panel_OpenFile"), () =>
             {
                 if (targetPath is not null) OpenAttachmentAsync(targetPath);
@@ -1151,7 +1174,7 @@ public sealed class TaskPanel
             }, 11);
             revealBtn.IsEnabled = !missing;
 
-            var removeBtn = CompactIconButton("\uE711", L10n.Get("Panel_RemoveAttachment"), () => Model.RemoveAttachment(attachmentId), 10);
+            var removeBtn = CompactIconButton("\uE711", L10n.Get("Panel_RemoveAttachment"), () => RemoveAttachment(item), 10);
 
             var actions = Ui.Row(0, openBtn, revealBtn, removeBtn).Align(vertical: VerticalAlignment.Center);
             var row = new Border

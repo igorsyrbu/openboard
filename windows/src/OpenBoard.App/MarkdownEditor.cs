@@ -26,8 +26,10 @@ public sealed class MarkdownEditor
 
     private readonly MainWindow shell;
     private readonly Func<string?> notesTaskId;
-    private readonly Func<string, string, Task<string?>>? stagePendingAttachment;
+    private readonly Func<string, string, CancellationToken, Task<string?>>? stagePendingAttachment;
     private readonly Func<string, string?>? pendingImagePath;
+    private readonly AttachmentContext attachmentContext = new();
+    private readonly List<TaskCompletionSource<bool>> attachmentOperations = new();
 
     private readonly Grid root = new();
     private readonly Grid body = new();
@@ -173,7 +175,7 @@ public sealed class MarkdownEditor
     public MarkdownEditor(
         MainWindow shell,
         Func<string?>? notesTaskId = null,
-        Func<string, string, Task<string?>>? stagePendingAttachment = null,
+        Func<string, string, CancellationToken, Task<string?>>? stagePendingAttachment = null,
         Func<string, string?>? pendingImagePath = null)
     {
         this.shell = shell;
@@ -289,6 +291,7 @@ public sealed class MarkdownEditor
         {
             var normalized = value ?? "";
             if (normalized == text && (editing || preview.Child is not null)) return;
+            attachmentContext.Invalidate();
             composing = false;
             text = normalized;
             MarkTextMutated();
@@ -443,32 +446,74 @@ public sealed class MarkdownEditor
         Changed?.Invoke();
     }
 
+    public void InvalidateAttachmentContext() => attachmentContext.Invalidate();
+
+    /// <summary>Waits until the paste or image pick already under way has finished or been cancelled.</summary>
+    public async Task WaitForAttachmentsAsync()
+    {
+        while (attachmentOperations.Count > 0)
+        {
+            var pending = attachmentOperations.Select(item => item.Task).ToArray();
+            await Task.WhenAll(pending);
+        }
+    }
+
+    private async Task RunAttachmentOperationAsync(Func<Task> operation)
+    {
+        var signal = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        attachmentOperations.Add(signal);
+        try { await operation(); }
+        catch { }
+        finally
+        {
+            attachmentOperations.Remove(signal);
+            signal.TrySetResult(true);
+        }
+    }
+
+    private bool AttachmentTargetCurrent(string? taskId, long context) =>
+        attachmentContext.IsCurrent(context) && string.Equals(notesTaskId(), taskId, StringComparison.Ordinal);
+
     private async void OnPaste(object sender, TextControlPasteEventArgs e)
     {
         e.Handled = true;
         var content = Clipboard.GetContent();
+        var taskId = notesTaskId();
+        var (context, token) = attachmentContext.Capture();
         if (content.Contains(StandardDataFormats.Text))
         {
-            var pasted = (await content.GetTextAsync()).Replace("\r\n", "\n").Replace('\r', '\n');
-            var selection = box.Document.Selection;
-            var start = Math.Min(selection.StartPosition, text.Length);
-            var end = Math.Min(selection.EndPosition, text.Length);
-            Replace(text[..start] + pasted + text[end..], start + pasted.Length, 0);
+            await RunAttachmentOperationAsync(async () =>
+            {
+                var pasted = (await content.GetTextAsync()).Replace("\r\n", "\n").Replace('\r', '\n');
+                if (!AttachmentTargetCurrent(taskId, context)) return;
+                var selection = box.Document.Selection;
+                var start = Math.Min(selection.StartPosition, text.Length);
+                var end = Math.Min(selection.EndPosition, text.Length);
+                Replace(text[..start] + pasted + text[end..], start + pasted.Length, 0);
+            });
             return;
         }
+        await RunAttachmentOperationAsync(() => PasteImagesAsync(content, taskId, context, token));
+    }
+
+    private async Task PasteImagesAsync(DataPackageView content, string? taskId, long context, CancellationToken token)
+    {
         var images = await ClipboardImages.ReadAsync(content);
         if (!images.HasImage) return;
         try
         {
-            var taskId = notesTaskId();
+            if (!AttachmentTargetCurrent(taskId, context)) return;
             if (images.Files.Count == 0)
             {
                 shell.ShowError(L10n.Get("Notes_ImageUnreadable"));
                 return;
             }
             foreach (var image in images.Files)
-                await InsertAttachmentAsync(taskId, image.Path, image.FileName);
-            if (images.Unreadable) shell.ShowError(L10n.Get("Notes_ImageUnreadable"));
+            {
+                if (!AttachmentTargetCurrent(taskId, context)) return;
+                await InsertAttachmentAsync(taskId, image.Path, image.FileName, context, token);
+            }
+            if (images.Unreadable && AttachmentTargetCurrent(taskId, context)) shell.ShowError(L10n.Get("Notes_ImageUnreadable"));
         }
         finally
         {
@@ -1136,20 +1181,26 @@ public sealed class MarkdownEditor
         EnsureEditing();
         var taskId = notesTaskId();
         if (taskId is null && stagePendingAttachment is null) return;
+        var (context, token) = attachmentContext.Capture();
+        await RunAttachmentOperationAsync(() => InsertImageAsync(taskId, context, token));
+    }
+
+    private async Task InsertImageAsync(string? taskId, long context, CancellationToken token)
+    {
         var picker = new FileOpenPicker();
         WinRT.Interop.InitializeWithWindow.Initialize(picker, shell.Handle);
         foreach (var ext in NoteImages.SupportedExtensions) picker.FileTypeFilter.Add(ext);
         var file = await picker.PickSingleFileAsync();
-        if (file is null) return;
+        if (file is null || !AttachmentTargetCurrent(taskId, context)) return;
         var local = await PickerPath.LocalAsync(file);
         if (local is null)
         {
-            shell.ShowError(L10n.Get("Notes_ImageUnreadable"));
+            if (AttachmentTargetCurrent(taskId, context)) shell.ShowError(L10n.Get("Notes_ImageUnreadable"));
             return;
         }
         try
         {
-            await InsertAttachmentAsync(taskId, local.Value.Path, file.Name);
+            await InsertAttachmentAsync(taskId, local.Value.Path, file.Name, context, token);
         }
         finally
         {
@@ -1157,18 +1208,21 @@ public sealed class MarkdownEditor
         }
     }
 
-    private async Task<bool> InsertAttachmentAsync(string? taskId, string sourcePath, string fileName)
+    private async Task<bool> InsertAttachmentAsync(string? taskId, string sourcePath, string fileName, long context, CancellationToken token)
     {
         string? markup;
         if (taskId is not null)
         {
+            if (!AttachmentTargetCurrent(taskId, context)) return false;
             var added = shell.Model.AddAttachment(taskId, sourcePath, fileName);
             if (added is null) return false;
             markup = NoteImages.MarkdownSnippet(added.Filename, added.StorageKey);
         }
         else if (stagePendingAttachment is not null)
         {
-            markup = await stagePendingAttachment(sourcePath, fileName);
+            if (!AttachmentTargetCurrent(taskId, context)) return false;
+            markup = await stagePendingAttachment(sourcePath, fileName, token);
+            if (!AttachmentTargetCurrent(taskId, context)) return false;
             if (markup is null)
             {
                 shell.ShowError(L10n.Get("Notes_ImageUnreadable"));
@@ -1179,6 +1233,7 @@ public sealed class MarkdownEditor
         {
             return false;
         }
+        if (!AttachmentTargetCurrent(taskId, context)) return false;
         InsertMarkupAtCursor(markup);
         return true;
     }
