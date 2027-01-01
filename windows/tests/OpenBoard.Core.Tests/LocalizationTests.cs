@@ -41,7 +41,7 @@ public class LocalizationTests : IDisposable
         var english = L10n.ReadResourceSet(CultureInfo.InvariantCulture);
         Assert.NotEmpty(english);
 
-        foreach (var tag in new[] { "ar", "es", "zh-Hans", "pt-BR", "vi", "uk", "de", "fr", "ja", "ko" })
+        foreach (var tag in new[] { "ar", "es", "zh-Hans", "pt-BR", "pl", "vi", "uk", "de", "fr", "ja", "ko" })
         {
             var localized = L10n.ReadResourceSet(CultureInfo.GetCultureInfo(tag));
             Assert.Equal(Installed(tag), localized.Count > 0);
@@ -176,6 +176,7 @@ public class LocalizationTests : IDisposable
     [InlineData("fr", "fr-FR", "Annuler", "13 déc.")]
     [InlineData("ja", "ja-JP", "キャンセル", "12月13日")]
     [InlineData("ko", "ko-KR", "취소", "12월 13일")]
+    [InlineData("pl", "pl-PL", "Anuluj", "13 gru")]
     [InlineData("vi", "vi-VN", "Hủy", "13 thg 12")]
     [InlineData("uk", "uk-UA", "Скасувати", "13 груд")]
     public void AddedLanguagesFollowWindowsAndShowTheirTexts(string tag, string region, string cancel, string date)
@@ -194,7 +195,7 @@ public class LocalizationTests : IDisposable
     public void TheLanguageSettingListsEachLanguageOnce()
     {
         var tags = L10n.Supported.Select(option => option.Tag).ToList();
-        Assert.Equal(new[] { "system", "en", "ar", "de", "es", "fr", "pt-BR", "vi", "uk", "ko", "ja", "zh-Hans" }, tags);
+        Assert.Equal(new[] { "system", "en", "ar", "de", "es", "fr", "pl", "pt-BR", "vi", "uk", "ko", "ja", "zh-Hans" }, tags);
         Assert.Equal(tags.Count, L10n.Supported.Select(L10n.OptionLabel).Distinct().Count());
     }
 
@@ -215,6 +216,19 @@ public class LocalizationTests : IDisposable
         {
             "0 елементів", "1 елемент", "2 елементи", "5 елементів", "11 елементів", "12 елементів", "21 елемент",
             "24 елементи", "111 елементів",
+        }, shown);
+        Assert.Empty(L10n.MissingKeys);
+    }
+
+    [Fact]
+    public void PolishCountsHaveThreeForms()
+    {
+        L10n.ApplySetting("pl");
+        var shown = new long[] { 0, 1, 2, 5, 11, 12, 21, 24, 112 }.Select(count => L10n.Plural("Count_Item", count));
+        Assert.Equal(new[]
+        {
+            "0 elementów", "1 element", "2 elementy", "5 elementów", "11 elementów", "12 elementów", "21 elementów",
+            "24 elementy", "112 elementów",
         }, shown);
         Assert.Empty(L10n.MissingKeys);
     }
