@@ -102,11 +102,10 @@ pub(crate) fn show(app: &A, parent: Option<&gtk::Window>) {
     }));
     body.append(&foot);
 
-    manager.load();
     // Rows that need a look open on their own.
-    let waiting = manager.shown.borrow().iter().filter(|c| !c.attention.is_empty()).map(|c| c.id.clone()).collect();
-    manager.expanded.replace(waiting);
-    manager.build();
+    let list = app.hub.list().unwrap_or_default();
+    manager.expanded.replace(list.into_iter().filter(|c| !c.attention.is_empty()).map(|c| c.id).collect());
+    manager.load();
     let a = app.clone();
     window.connect_close_request(move |_| {
         // Read by now; an answer that comes later waits for the next window.

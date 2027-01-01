@@ -104,6 +104,8 @@ menubutton.ob-bare.ob-on > button { color: @accent; }
 .ob-dialog-ob menubutton > button {
   background: alpha(currentColor, 0.08); color: inherit; border: 1px solid @border; box-shadow: none;
 }
+/* A connector's card only holds what has the focus. */
+.ob-dialog-ob .ob-inner:focus-visible { outline: none; }
 .ob-dialog-ob .ob-inner menubutton.ob-bare > button { background: none; border: none; }
 .ob-actions > flowboxchild { padding: 0; }
 popover listview, popover listview > row { background: none; color: inherit; }
