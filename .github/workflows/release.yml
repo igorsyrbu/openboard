@@ -8,7 +8,7 @@
 # site's download links point at through releases/latest, so they never change.
 # The Linux app goes beside it the same way: OpenBoard-0.2.0-linux-x86_64.tar.gz and
 # OpenBoard-linux-x86_64.tar.gz. Unpack it and run ./install.sh; the font and icons are inside.
-# The Windows zips (x64 and arm64) attach the same way after the DMG job creates the release.
+# The Windows zips and setup installers (x64 and arm64) attach the same way after the DMG job creates the release.
 #
 # The Mac app is signed with the project's own certificate ("OpenBoard Release Signing", self-signed,
 # from the MACOS_CERT_P12 and MACOS_CERT_PASSWORD secrets), so every release has the same signature
@@ -156,6 +156,24 @@ jobs:
           }
           $guide = & dist/OpenBoard-windows-x64/bin/openboard.exe help 2>&1 | Out-String
           if ($LASTEXITCODE -ne 0 -or $guide -notmatch 'Working with OpenBoard tasks') { Write-Host $guide; exit 1 }
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          $url = 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe'
+          $expected = 'A549929319F9120716677C685535CA4671E4B937B5FDC87E2585F32D8EB30E8C'
+          $setup = Join-Path $env:RUNNER_TEMP 'innosetup-6.7.4.exe'
+          Invoke-WebRequest -Uri $url -OutFile $setup
+          $actual = (Get-FileHash -Path $setup -Algorithm SHA256).Hash
+          if ($actual -ne $expected) { throw "Inno Setup SHA256 mismatch: expected $expected, got $actual" }
+          $p = Start-Process -FilePath $setup -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Inno Setup installer failed with exit code $($p.ExitCode)" }
+      - name: Build the installers
+        shell: pwsh
+        run: |
+          $version = $env:GITHUB_REF_NAME.Substring(1)
+          New-Item -ItemType Directory -Force artifacts | Out-Null
+          ./windows/installer/build.ps1 -Version $version -Arch x64 -Source dist/OpenBoard-windows-x64 -Output artifacts
+          ./windows/installer/build.ps1 -Version $version -Arch arm64 -Source dist/OpenBoard-windows-arm64 -Output artifacts
       - name: Pack
         shell: pwsh
         run: |
@@ -165,11 +183,13 @@ jobs:
           Copy-Item "artifacts/OpenBoard-$version-windows-x64.zip" artifacts/OpenBoard-windows-x64.zip
           Compress-Archive -Path dist/OpenBoard-windows-arm64/* -DestinationPath "artifacts/OpenBoard-$version-windows-arm64.zip"
           Copy-Item "artifacts/OpenBoard-$version-windows-arm64.zip" artifacts/OpenBoard-windows-arm64.zip
+          Copy-Item "artifacts/OpenBoard-$version-windows-x64-setup.exe" artifacts/OpenBoard-windows-x64-setup.exe
+          Copy-Item "artifacts/OpenBoard-$version-windows-arm64-setup.exe" artifacts/OpenBoard-windows-arm64-setup.exe
       - name: Attach to the release
         env:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
-        run: gh release upload "$env:GITHUB_REF_NAME" artifacts/*.zip --clobber
+        run: gh release upload "$env:GITHUB_REF_NAME" artifacts/*.zip artifacts/*.exe --clobber
 
   site:
     needs: dmg

@@ -130,10 +130,16 @@ build output.
 
 ## Windows
 
-Download `OpenBoard-windows-x64.zip` or
-`OpenBoard-windows-arm64.zip` from
-[Releases](https://github.com/igorsyrbu/openboard/releases), unzip it anywhere, and run
-`OpenBoard.exe`. It needs Windows 10 version 2004 or later (Windows 11 for Mica).
+Download `OpenBoard-windows-x64-setup.exe` or `OpenBoard-windows-arm64-setup.exe` from
+[Releases](https://github.com/igorsyrbu/openboard/releases) and run it. It installs for the current
+user without admin rights and offers to add `openboard` to PATH and create a desktop shortcut.
+Uninstall it from Settings › Apps; your data in `%APPDATA%\OpenBoard` stays where it is. The
+installer isn't signed, so SmartScreen may say "Windows protected your PC": click **More info ›
+Run anyway**.
+
+For a portable copy, download `OpenBoard-windows-x64.zip` or `OpenBoard-windows-arm64.zip`, unzip
+it anywhere, and run `OpenBoard.exe`. Either way needs Windows 10 version 2004 or later (Windows 11
+for Mica).
 The archive includes the .NET and Windows App SDK runtimes; no separate redistributable is needed.
 `bin\openboard.exe` is the agent command.
 Settings › General › “Add openboard to PATH” makes it available in every terminal. Data lives in
@@ -172,6 +178,8 @@ dotnet publish src/OpenBoard.App -c Release -r win-x64 -p:Platform=x64 -o ../dis
 Pop-Location
 & .\dist\OpenBoard-windows-x64\OpenBoard.exe
 ```
+
+To build the setup installer (requires Inno Setup 6.3+): `.\windows\installer\build.ps1 -Version 0.3.0 -Arch x64 -Source dist\OpenBoard-windows-x64`.
 
 ## Linux
 
