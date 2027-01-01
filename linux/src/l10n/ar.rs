@@ -1,5 +1,5 @@
 //! Arabic: the English text (`text|context` where it needs two translations) and its translation. A
-//! counted text has its five forms: for 0, for 2, for 3 to 10, for 11 to 99, and for the rest.
+//! counted text has its six forms: for 0, for 1, for 2, for 3 to 10, for 11 to 99, and for the rest.
 
 pub const AR: &[(&str, &str)] = &[
     // Shared words
@@ -156,6 +156,13 @@ pub const AR: &[(&str, &str)] = &[
     ("New module", "وحدة جديدة"),
     ("A module groups work items into a larger piece of work.", "تجمع الوحدة عناصر العمل في جزء أكبر من العمل."),
     ("Show work items", "عرض عناصر العمل"),
+    ("Show more cards", "عرض المزيد من البطاقات"),
+    ("Show more work items", "عرض المزيد من عناصر العمل"),
+    ("Show {0} more item", "عرض {0} عنصر إضافي"),
+    (
+        "Show {0} more items",
+        "لا توجد عناصر إضافية|عرض {0} عنصر إضافي|عرض عنصرين إضافيين|عرض {0} عناصر إضافية|عرض {0} عنصرًا إضافيًا|عرض {0} عنصر إضافي",
+    ),
     ("Description…", "الوصف…"),
     ("Delete the module “{0}”?", "حذف الوحدة «{0}»؟"),
     ("Its work items stay.", "تبقى عناصر العمل فيها."),
@@ -163,7 +170,7 @@ pub const AR: &[(&str, &str)] = &[
     ("Rename label", "تغيير اسم التسمية"),
     ("Labels mark work items across the board.", "تميّز التسميات عناصر العمل في أنحاء اللوحة."),
     ("{0} work item", "{0} عنصر عمل"),
-    ("{0} work items", "لا توجد عناصر عمل|عنصرا عمل|{0} عناصر عمل|{0} عنصر عمل|{0} عنصر عمل"),
+    ("{0} work items", "لا توجد عناصر عمل|{0} عنصر عمل|عنصرا عمل|{0} عناصر عمل|{0} عنصر عمل|{0} عنصر عمل"),
     ("Delete the label “{0}”?", "حذف التسمية «{0}»؟"),
     ("Work items lose it.", "ستُزال من عناصر العمل."),
     ("No archived work items.", "لا توجد عناصر عمل مؤرشفة."),
@@ -283,7 +290,7 @@ pub const AR: &[(&str, &str)] = &[
     ("Couldn't write a backup first, so nothing was replaced.", "تعذّرت كتابة نسخة احتياطية أولًا، لذا لم يُستبدل شيء."),
     ("Imported {0} and {1}.", "تم استيراد: {0}، {1}."),
     ("{0} project", "{0} مشروع"),
-    ("{0} projects", "0 مشروع|مشروعان|{0} مشاريع|{0} مشروعًا|{0} مشروع"),
+    ("{0} projects", "0 مشروع|{0} مشروع|مشروعان|{0} مشاريع|{0} مشروعًا|{0} مشروع"),
     ("Attached files that couldn't be found: {0}.", "ملفات مرفقة لم يُعثر عليها: {0}."),
     ("Some attached files couldn't be brought back: {0}", "تعذّرت استعادة بعض الملفات المرفقة: {0}"),
     // Ctrl K

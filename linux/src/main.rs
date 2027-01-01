@@ -97,6 +97,10 @@ pub struct State {
     pub backlog_column: bool,
     pub swimlanes: usize,
     pub collapsed_rows: Vec<(String, SwimlaneMove)>,
+    /// How many items each list lane or board lane shows before "Show more".
+    pub revealed: HashMap<String, usize>,
+    /// Task indices visible per lane, computed once in `reload`.
+    pub visible: HashMap<String, Vec<usize>>,
     pub dense: bool,
     /// Solid cards instead of the default glass ones, which let the theme show through, as on the Mac.
     pub solid: bool,
@@ -141,6 +145,12 @@ pub struct App {
     pub scroll: RefCell<HashMap<String, gtk::Adjustment>>,
     /// What the task panel last showed; it is rebuilt only when this changes, so typing survives.
     pub panel_key: RefCell<Option<panel::Key>>,
+    /// Task id -> row/card widget in the page and sidebar, for updating selection in place.
+    page_sel: RefCell<Vec<(String, gtk::Widget)>>,
+    sidebar_sel: RefCell<Vec<(String, gtk::Widget)>>,
+    /// "Show more" states alive for the current page; cleared when the page is rebuilt.
+    pub mores: RefCell<Vec<Rc<pages::More>>>,
+    scroll_handlers: RefCell<HashMap<String, Vec<(gtk::Adjustment, glib::SignalHandlerId)>>>,
     /// A project as the theme editor has it now, shown in place of the stored one until it closes.
     /// A project that isn't created yet has no id.
     pub preview: RefCell<Option<Project>>,
@@ -148,6 +158,28 @@ pub struct App {
     last_css: RefCell<String>,
     pending: Cell<bool>,
     system: Option<gio::Settings>,
+}
+
+/// Task indices per lane that pass the filters and the Done window, computed once per reload.
+fn visible_indices(s: &State) -> HashMap<String, Vec<usize>> {
+    let now = glib::real_time() / 1000;
+    let done_cutoff = (s.done_days > 0).then(|| now - s.done_days * 24 * 60 * 60 * 1000);
+    let statuses: HashMap<&str, TaskStatus> = s.lanes.iter().map(|l| (l.id.as_str(), l.status)).collect();
+    let mut visible: HashMap<String, Vec<usize>> = HashMap::new();
+    for (index, task) in s.tasks.iter().enumerate() {
+        let Some(status) = statuses.get(task.lane_id.as_str()) else { continue };
+        if !s.filter.matches(task) {
+            continue;
+        }
+        if *status == TaskStatus::Done
+            && let Some(cutoff) = done_cutoff
+            && task.completed_at.is_some_and(|at| at < cutoff)
+        {
+            continue;
+        }
+        visible.entry(task.lane_id.clone()).or_default().push(index);
+    }
+    visible
 }
 
 pub type A = Rc<App>;
@@ -264,6 +296,73 @@ impl App {
         {
             s.selected = None;
         }
+        s.visible = visible_indices(&s);
+        pages::reveal_selected(&mut s);
+    }
+
+    pub fn clear_page_selectables(&self) {
+        self.page_sel.borrow_mut().clear();
+    }
+
+    pub fn clear_sidebar_selectables(&self) {
+        self.sidebar_sel.borrow_mut().clear();
+    }
+
+    pub fn register_page_selectable(&self, id: &str, widget: &impl IsA<gtk::Widget>) {
+        self.page_sel.borrow_mut().push((id.to_string(), widget.clone().upcast()));
+    }
+
+    pub fn register_sidebar_selectable(&self, id: &str, widget: &impl IsA<gtk::Widget>) {
+        self.sidebar_sel.borrow_mut().push((id.to_string(), widget.clone().upcast()));
+    }
+
+    /// Replaces the auto-load callback on `adjustment` (if any), dropping the previous connections.
+    pub fn set_scroll_load(&self, name: &str, adjustment: &gtk::Adjustment, load: Option<Box<dyn Fn()>>) {
+        let mut map = self.scroll_handlers.borrow_mut();
+        if let Some(old) = map.remove(name) {
+            for (adj, id) in old {
+                adj.disconnect(id);
+            }
+        }
+        let Some(load) = load else { return };
+        let load: Rc<dyn Fn()> = Rc::from(load);
+        let (a, b) = (load.clone(), load);
+        let id1 = adjustment.connect_value_changed(move |_| a());
+        let id2 = adjustment.connect_changed(move |_| b());
+        map.insert(name.to_string(), vec![(adjustment.clone(), id1), (adjustment.clone(), id2)]);
+    }
+
+    /// Selection changed without changing anything else: toggle the row/card classes and rebuild
+    /// only the panel, instead of reloading the project and rebuilding the whole page.
+    fn refresh_selection(self: &Rc<Self>, old: Option<String>, new: Option<String>) {
+        if self.st.borrow().compact {
+            self.refresh();
+            return;
+        }
+        let (on_items, expanded) = {
+            let mut s = self.st.borrow_mut();
+            let expanded = pages::reveal_selected(&mut s);
+            (s.view == View::Items, expanded)
+        };
+        let missing =
+            on_items && new.as_ref().is_some_and(|id| !self.page_sel.borrow().iter().any(|(other, _)| other == id));
+        if expanded || missing {
+            self.refresh();
+            return;
+        }
+        let page = self.page_sel.borrow();
+        let sidebar = self.sidebar_sel.borrow();
+        for (id, widget) in page.iter().chain(sidebar.iter()) {
+            if old.as_deref() == Some(id.as_str()) {
+                widget.remove_css_class("ob-sel");
+            }
+            if new.as_deref() == Some(id.as_str()) {
+                widget.add_css_class("ob-sel");
+            }
+        }
+        drop(page);
+        drop(sidebar);
+        panel::build(self);
     }
 
     fn rebuild(self: &Rc<Self>) {
@@ -340,21 +439,46 @@ impl App {
     }
 
     pub fn select(self: &Rc<Self>, id: Option<String>) {
-        self.st.borrow_mut().selected = id;
-        self.refresh();
+        let old = std::mem::replace(&mut self.st.borrow_mut().selected, id.clone());
+        if old == id {
+            return;
+        }
+        self.refresh_selection(old, id);
+    }
+
+    /// Opens a sidebar pin in the work items tab, keeping the current filter.
+    pub fn select_in_items(self: &Rc<Self>, id: String) {
+        let was_items = {
+            let mut s = self.st.borrow_mut();
+            let was = s.view == View::Items;
+            s.view = View::Items;
+            was
+        };
+        if was_items {
+            self.select(Some(id));
+        } else {
+            self.st.borrow_mut().selected = Some(id);
+            self.refresh();
+        }
     }
 
     /// Shows a work item of any project on its board.
     pub fn open_task(self: &Rc<Self>, task: &TaskItem) {
-        {
+        let (old, changed) = {
             let mut s = self.st.borrow_mut();
+            let changed = s.pid != task.project_id || s.view != View::Items || s.filter != Filter::default();
+            let old = s.selected.replace(task.id.clone());
             s.pid = task.project_id.clone();
             s.view = View::Items;
             s.filter = Filter::default();
-            s.selected = Some(task.id.clone());
+            (old, changed)
+        };
+        if changed {
+            self.save_settings();
+            self.refresh();
+        } else if old != Some(task.id.clone()) {
+            self.refresh_selection(old, Some(task.id.clone()));
         }
-        self.save_settings();
-        self.refresh();
     }
 
     /// Changes the stored task, read now rather than when a widget was built, so two fields edited
@@ -648,6 +772,10 @@ fn build(application: &gtk::Application) {
         st: RefCell::new(state),
         scroll: RefCell::default(),
         panel_key: RefCell::default(),
+        page_sel: RefCell::default(),
+        sidebar_sel: RefCell::default(),
+        mores: RefCell::default(),
+        scroll_handlers: RefCell::default(),
         preview: RefCell::default(),
         css,
         last_css: RefCell::default(),
@@ -790,6 +918,90 @@ fn main() -> glib::ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn visible_indices_are_computed_once_per_lane_and_respect_the_filter() {
+        let store = ProjectStore::open(":memory:".into()).unwrap();
+        let project = store.create_project("Visible index".into()).unwrap();
+        let lanes = store.lanes(project.id.clone()).unwrap();
+        let todo = lanes.iter().find(|l| l.status == TaskStatus::Todo).unwrap().clone();
+        let mut bugs = store.create_task(todo.id.clone(), "Bug".into(), false).unwrap();
+        bugs.kind = TaskKind::Bug;
+        let bugs = store.update_task(bugs).unwrap();
+        store.create_task(todo.id.clone(), "Feature".into(), false).unwrap();
+        let mut state = State { lanes, tasks: store.tasks(project.id).unwrap(), ..Default::default() };
+        state.filter = Filter { kinds: vec![TaskKind::Bug], ..Filter::default() };
+        let visible = visible_indices(&state);
+        let indices = visible.get(&todo.id).unwrap();
+        assert_eq!(indices.len(), 1);
+        assert_eq!(state.tasks[indices[0]].id, bugs.id);
+    }
+
+    #[test]
+    fn visible_indices_hide_done_tasks_older_than_the_done_window() {
+        let store = ProjectStore::open(":memory:".into()).unwrap();
+        let project = store.create_project("Done window".into()).unwrap();
+        let lanes = store.lanes(project.id.clone()).unwrap();
+        let todo = lanes.iter().find(|l| l.status == TaskStatus::Todo).unwrap().clone();
+        let done = lanes.iter().find(|l| l.status == TaskStatus::Done).unwrap().clone();
+        let mut old = store.create_task(todo.id.clone(), "Old".into(), false).unwrap();
+        old.lane_id = done.id.clone();
+        old.status = TaskStatus::Done;
+        old.completed_at = Some(0);
+        let mut recent = old.clone();
+        recent.id = "recent".into();
+        recent.title = "Recent".into();
+        recent.completed_at = Some(glib::real_time() / 1000);
+        let mut undated = old.clone();
+        undated.id = "undated".into();
+        undated.title = "Undated".into();
+        undated.completed_at = None;
+        let mut state = State { lanes, tasks: vec![old, recent, undated], ..Default::default() };
+        state.done_days = 30;
+        let visible = visible_indices(&state);
+        let mut titles: Vec<_> = visible[&done.id].iter().map(|&i| state.tasks[i].title.as_str()).collect();
+        titles.sort_unstable();
+        assert_eq!(titles, vec!["Recent", "Undated"]);
+        state.done_days = 0;
+        let visible = visible_indices(&state);
+        assert_eq!(visible[&done.id].len(), 3);
+    }
+
+    #[test]
+    fn reveal_selected_expands_the_batch_to_show_the_selected_task() {
+        let store = ProjectStore::open(":memory:".into()).unwrap();
+        let project = store.create_project("Reveal selected".into()).unwrap();
+        let lanes = store.lanes(project.id.clone()).unwrap();
+        let todo = lanes.iter().find(|l| l.status == TaskStatus::Todo).unwrap().clone();
+        let mut ids = Vec::new();
+        for i in 0..60 {
+            ids.push(store.create_task(todo.id.clone(), format!("Task {i}"), false).unwrap().id);
+        }
+        let tasks = store.tasks(project.id.clone()).unwrap();
+        let mut state = State { lanes, tasks, list: true, ..Default::default() };
+        state.visible = visible_indices(&state);
+        state.selected = Some(ids[55].clone());
+        assert!(pages::reveal_selected(&mut state));
+        assert_eq!(state.revealed.get(&format!("list:{}", todo.id)), Some(&56));
+
+        state.list = false;
+        state.revealed.clear();
+        state.selected = Some(ids[45].clone());
+        assert!(pages::reveal_selected(&mut state));
+        assert_eq!(state.revealed.get(&format!("board:{}", todo.id)), Some(&46));
+
+        state.swimlanes = 2;
+        state.revealed.clear();
+        assert!(pages::reveal_selected(&mut state));
+        assert_eq!(state.revealed.len(), 1);
+        assert!(
+            state.revealed.iter().all(|(key, limit)| key.starts_with(&format!("board:{}:", todo.id)) && *limit == 46)
+        );
+
+        state.revealed.clear();
+        state.selected = Some(ids[0].clone());
+        assert!(!pages::reveal_selected(&mut state));
+    }
 
     #[test]
     fn keyboard_moves_target_the_top_of_adjacent_lanes_and_stop_at_the_edges() {

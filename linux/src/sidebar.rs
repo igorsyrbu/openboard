@@ -29,6 +29,7 @@ fn row(icon: &impl IsA<gtk::Widget>, text: &str, trailing: &str, selected: bool,
 pub fn build(app: &A) {
     let bar = &app.sidebar;
     ui::clear(bar);
+    app.clear_sidebar_selectables();
     let s = app.st.borrow();
 
     // Window buttons and the app name; dragging here moves the window.
@@ -100,16 +101,15 @@ pub fn build(app: &A) {
                 let key = s.projects.iter().find(|p| p.id == s.pid).map(|p| p.key.clone()).unwrap_or_default();
                 let (a, id) = (app.clone(), task.id.clone());
                 let selected = s.selected.as_ref() == Some(&task.id);
-                row(
+                let pin_row = row(
                     &ui::glyph(Glyph::Kind(task.kind), 16),
                     &task.title,
                     &format!("{key}-{}", task.number),
                     selected,
-                    move || {
-                        a.st.borrow_mut().view = View::Items;
-                        a.select(Some(id.clone()));
-                    },
-                )
+                    move || a.select_in_items(id.clone()),
+                );
+                app.register_sidebar_selectable(&task.id, &pin_row);
+                pin_row
             }
             PinKind::Module => {
                 let Some(module) = s.modules.iter().find(|m| m.id == pin.item_id) else { continue };

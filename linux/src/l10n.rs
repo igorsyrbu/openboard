@@ -164,16 +164,17 @@ pub fn pick(english: &'static str, places: Places) -> &'static str {
 }
 
 /// The form of a counted text for `count`, which isn't 1. A language with several has them in one
-/// entry: French's "for 0|for the rest", Ukrainian's "for 21, 31|for 2 to 4, 22 to 24|for the rest", Arabic's "for 0|for 2|for 3 to 10,
+/// entry: French's "for 0|for the rest", Ukrainian's "for 21, 31|for 2 to 4, 22 to 24|for the rest", Arabic's "for 0|for 1|for 2|for 3 to 10,
 /// 103 to 110|for 11 to 99|for the rest".
 pub fn form(text: &'static str, count: u64) -> &'static str {
     let place = match lang() {
         Lang::Arabic => match (count, count % 100) {
             (0, _) => 0,
-            (2, _) => 1,
-            (_, 3..=10) => 2,
-            (_, 11..=99) => 3,
-            _ => 4,
+            (1, _) => 1,
+            (2, _) => 2,
+            (_, 3..=10) => 3,
+            (_, 11..=99) => 4,
+            _ => 5,
         },
         Lang::French => (count > 1) as usize,
         Lang::Ukrainian => match (count % 10, count % 100) {
@@ -332,6 +333,10 @@ pub mod tests {
                 assert!(shown_in(Lang::Ukrainian, || shown(count)).ends_with(&format!(" {form}")), "{count}");
             }
         }
+        // Arabic's six-form table indexes zero, one, two, few, many, other in order.
+        for (expected, count) in [("zero", 0), ("one", 1), ("two", 2), ("few", 3), ("many", 11), ("other", 100)] {
+            assert_eq!(shown_in(Lang::Arabic, || form("zero|one|two|few|many|other", count)), expected);
+        }
     }
 
     /// `fill` counts on the same placeholders, and menus trim or keep a closing "…" in every language.
@@ -340,7 +345,7 @@ pub mod tests {
         for (lang, ..) in &LANGUAGES[1..] {
             let table = TABLES[*lang as usize - 1];
             let forms = match lang {
-                Lang::Arabic => 5,
+                Lang::Arabic => 6,
                 Lang::French => 2,
                 Lang::Ukrainian => 3,
                 _ => 1,

@@ -1,7 +1,7 @@
 //! The page beside the sidebar: Home, and a project's Overview, Work items (Kanban or List),
 //! Modules, Labels, and archived items.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gtk::prelude::*;
@@ -15,6 +15,8 @@ use crate::{A, Filter, State, View, dialogs};
 
 pub fn build(app: &A) {
     ui::clear(&app.page);
+    app.clear_page_selectables();
+    app.mores.borrow_mut().clear();
     let s = app.st.borrow();
     let page = ui::vbox(0);
     page.add_css_class("ob-page");
@@ -133,15 +135,190 @@ fn percent(done: usize, total: usize) -> String {
 }
 
 /// The lane's work items that pass the filters; a Done lane also leaves out items finished before
-/// the Display menu's window.
+/// the Display menu's window. The indices are computed once per reload.
 fn shown<'a>(s: &'a State, lane: &Lane) -> Vec<&'a TaskItem> {
-    let cutoff = (lane.status == TaskStatus::Done && s.done_days > 0)
-        .then(|| glib::real_time() / 1000 - s.done_days * 24 * 60 * 60 * 1000);
-    s.tasks
+    s.visible
+        .get(&lane.id)
+        .map(|indices| indices.iter().filter_map(|&index| s.tasks.get(index)).collect())
+        .unwrap_or_default()
+}
+
+/// Items rendered at once per lane before a "Show more" button; Lots of eager cards make the page lag.
+const WINDOW_FIRST: usize = 40;
+const WINDOW_MORE: usize = 40;
+
+fn revealed_limit(s: &State, key: &str, total: usize) -> usize {
+    s.revealed.get(key).copied().unwrap_or(WINDOW_FIRST).max(WINDOW_FIRST).min(total)
+}
+
+fn reveal_more(app: &A, key: &str) {
+    let mut s = app.st.borrow_mut();
+    let entry = s.revealed.entry(key.to_string()).or_insert(WINDOW_FIRST);
+    *entry += WINDOW_MORE;
+}
+
+/// The next batch range, or None when everything is already rendered.
+fn next_batch(rendered: usize, total: usize) -> Option<(usize, usize)> {
+    (rendered < total).then(|| (rendered, (rendered + WINDOW_MORE).min(total)))
+}
+
+/// The Show more label for what is still hidden, or None when the button should go.
+fn more_label(shown: usize, total: usize) -> Option<String> {
+    (shown < total).then(|| {
+        let rest = (total - shown).min(WINDOW_MORE);
+        plural!(rest, "Show {0} more item", "Show {0} more items")
+    })
+}
+
+fn reveal_key(prefix: &str, lane_id: &str, row: Option<&SwimlaneMove>) -> String {
+    match row {
+        Some(row) => format!("{prefix}:{lane_id}:{row:?}"),
+        None => format!("{prefix}:{lane_id}"),
+    }
+}
+
+fn visible_position(s: &State, task: &TaskItem, row: Option<&SwimlaneMove>) -> Option<usize> {
+    s.visible
+        .get(&task.lane_id)?
         .iter()
-        .filter(|t| t.lane_id == lane.id && s.filter.matches(t))
-        .filter(|t| cutoff.is_none_or(|cutoff| t.completed_at.is_none_or(|at| at >= cutoff)))
-        .collect()
+        .filter_map(|&index| s.tasks.get(index))
+        .filter(|other| row.is_none_or(|row| in_row(other, row)))
+        .position(|other| other.id == task.id)
+        .map(|at| at + 1)
+}
+
+/// Expands the lane's rendered batch far enough to include the selected work item; true when a
+/// limit changed and the page needs rebuilding.
+pub fn reveal_selected(s: &mut State) -> bool {
+    if s.view != View::Items {
+        return false;
+    }
+    let Some(id) = s.selected.clone() else { return false };
+    let Some(task) = s.tasks.iter().find(|task| task.id == id).cloned() else { return false };
+    let keys: Vec<(String, usize)> = if s.list {
+        visible_position(s, &task, None).map(|n| (reveal_key("list", &task.lane_id, None), n)).into_iter().collect()
+    } else if s.swimlanes == 0 {
+        visible_position(s, &task, None).map(|n| (reveal_key("board", &task.lane_id, None), n)).into_iter().collect()
+    } else {
+        swimlanes(s)
+            .into_iter()
+            .filter_map(|(_, row)| {
+                visible_position(s, &task, Some(&row)).map(|n| (reveal_key("board", &task.lane_id, Some(&row)), n))
+            })
+            .collect()
+    };
+    let mut expanded = false;
+    for (key, required) in keys {
+        let current = s.revealed.get(&key).copied().unwrap_or(WINDOW_FIRST);
+        if required > current {
+            s.revealed.insert(key, required);
+            expanded = true;
+        }
+    }
+    expanded
+}
+
+type AppendBatch = Box<dyn Fn(usize, usize, Option<&gtk::Button>)>;
+
+/// A lane's "Show more" button and the batch behind it: inserts the next rows/cards in place,
+/// without rebuilding the page or resetting its scroll position.
+pub struct More {
+    app: A,
+    key: String,
+    total: usize,
+    rendered: Cell<usize>,
+    button: RefCell<Option<glib::WeakRef<gtk::Button>>>,
+    append: AppendBatch,
+    busy: Cell<bool>,
+}
+
+impl More {
+    fn load_more(&self) -> bool {
+        if self.busy.replace(true) {
+            return false;
+        }
+        let Some((from, to)) = next_batch(self.rendered.get(), self.total) else {
+            self.busy.set(false);
+            return false;
+        };
+        reveal_more(&self.app, &self.key);
+        let button = self.button.borrow().as_ref().and_then(|weak| weak.upgrade());
+        (self.append)(from, to, button.as_ref());
+        self.rendered.set(to);
+        if let Some(button) = button {
+            if let Some(label) = more_label(to, self.total) {
+                button.set_child(Some(&ui::lbl(&label, "small")));
+            } else {
+                // Only hand focus to the last new row when the button itself had it; auto-load
+                // runs while the user may be typing in the panel.
+                if button.has_focus()
+                    && let Some(prev) = button.prev_sibling()
+                {
+                    prev.grab_focus();
+                }
+                button.unparent();
+                self.button.replace(None);
+            }
+        }
+        self.busy.set(false);
+        true
+    }
+}
+
+impl More {
+    fn has_more(&self) -> bool {
+        self.rendered.get() < self.total
+    }
+
+    fn can_load(&self) -> bool {
+        !self.busy.get() && self.has_more()
+    }
+}
+
+/// Loads the next batch when the adjustment's viewport is near the bottom.
+fn near_bottom(adjustment: &gtk::Adjustment) -> bool {
+    near_bottom_values(adjustment.upper(), adjustment.value(), adjustment.page_size())
+}
+
+fn near_bottom_values(upper: f64, value: f64, page_size: f64) -> bool {
+    upper - (value + page_size) <= 240.0
+}
+
+fn make_more(
+    app: &A,
+    key: String,
+    total: usize,
+    limit: usize,
+    container: &gtk::Box,
+    tip: &str,
+    append: impl Fn(usize, usize, Option<&gtk::Button>) + 'static,
+) -> Rc<More> {
+    let more = Rc::new(More {
+        app: app.clone(),
+        key,
+        total,
+        rendered: Cell::new(limit),
+        button: RefCell::new(None),
+        append: Box::new(append),
+        busy: Cell::new(false),
+    });
+    app.mores.borrow_mut().push(more.clone());
+    if let Some(label) = more_label(limit, total) {
+        let button = gtk::Button::new();
+        button.set_child(Some(&ui::lbl(&label, "small")));
+        button.add_css_class("ob-pill");
+        button.set_tooltip_text(Some(tip));
+        button.set_valign(gtk::Align::Center);
+        let weak = Rc::downgrade(&more);
+        button.connect_clicked(move |_| {
+            if let Some(more) = weak.upgrade() {
+                more.load_more();
+            }
+        });
+        more.button.replace(Some(button.downgrade()));
+        container.append(&button);
+    }
+    more
 }
 
 fn is_overdue(task: &TaskItem, today: &str) -> bool {
@@ -286,6 +463,7 @@ fn card(app: &A, s: &State, key: &str, task: &TaskItem, row: Option<&SwimlaneMov
         drag.set_icon(Some(&gtk::WidgetPaintable::new(drag.widget().as_ref())), 20, 20);
     });
     card.add_controller(drag);
+    app.register_page_selectable(&task.id, &card);
     card
 }
 
@@ -354,8 +532,9 @@ fn column(app: &A, s: &State, key: &str, lane: &Lane) -> gtk::Box {
     column.add_css_class("ob-lane");
     column.set_size_request(304, -1);
     let visible = shown(s, lane);
+    let adjustment = app.adjustment(&format!("lane:{}", lane.id));
 
-    let cards = lane_cards(app, s, key, lane, &visible, &column, None);
+    let cards = lane_cards(app, s, key, lane, &visible, &column, None, Some(adjustment.clone()));
 
     // "New task" turns into a field in place; Return adds the item, leaving the field puts the row back.
     let at_top = Rc::new(Cell::new(false));
@@ -395,7 +574,7 @@ fn column(app: &A, s: &State, key: &str, lane: &Lane) -> gtk::Box {
     column.append(&head);
     let scroller = gtk::ScrolledWindow::builder()
         .hscrollbar_policy(gtk::PolicyType::Never)
-        .vadjustment(&app.adjustment(&format!("lane:{}", lane.id)))
+        .vadjustment(&adjustment)
         .vexpand(true)
         .child(&cards)
         .build();
@@ -416,6 +595,19 @@ fn lane_header(app: &A, s: &State, lane: &Lane, count: usize, add: impl Fn() + '
     head
 }
 
+fn drop_index(whole: &[&str], others: &[&str], visible: &[&str], rendered: &[&str], id: &str, above: usize) -> usize {
+    if let Some(next) = others.get(above) {
+        return whole.iter().position(|other| *other == *next).unwrap_or(whole.len());
+    }
+    // Dropping below the rendered cards must land before the first visible card not rendered yet.
+    visible
+        .iter()
+        .filter(|task| **task != id && !rendered.contains(task))
+        .find_map(|task| whole.iter().position(|other| other == task))
+        .unwrap_or(whole.len())
+}
+
+#[allow(clippy::too_many_arguments)]
 fn lane_cards(
     app: &A,
     s: &State,
@@ -424,19 +616,57 @@ fn lane_cards(
     visible: &[&TaskItem],
     column: &gtk::Box,
     row: Option<SwimlaneMove>,
+    adjustment: Option<gtk::Adjustment>,
 ) -> gtk::Box {
     let cards = ui::vbox(8);
-    let widgets: Vec<_> = visible.iter().map(|task| (task.id.clone(), card(app, s, key, task, row.as_ref()))).collect();
-    for (_, widget) in &widgets {
-        cards.append(widget);
+    let window_key = reveal_key("board", &lane.id, row.as_ref());
+    let limit = revealed_limit(s, &window_key, visible.len());
+    let widgets: Rc<RefCell<Vec<(String, gtk::Box)>>> = Rc::new(RefCell::new(Vec::new()));
+    let append = {
+        let (a, cards, pkey, lid, row, widgets) =
+            (app.clone(), cards.clone(), key.to_string(), lane.id.clone(), row.clone(), widgets.clone());
+        move |from: usize, to: usize, before: Option<&gtk::Button>| {
+            let s = a.st.borrow();
+            let Some(lane) = s.lanes.iter().find(|l| l.id == lid) else { return };
+            let visible: Vec<_> =
+                shown(&s, lane).into_iter().filter(|task| row.as_ref().is_none_or(|r| in_row(task, r))).collect();
+            for task in visible.iter().take(to.min(visible.len())).skip(from) {
+                let widget = card(&a, &s, &pkey, task, row.as_ref());
+                widgets.borrow_mut().push((task.id.clone(), widget.clone()));
+                if let Some(button) = before {
+                    let prev = button.prev_sibling();
+                    cards.insert_child_after(&widget, prev.as_ref());
+                } else {
+                    cards.append(&widget);
+                }
+            }
+        }
+    };
+    append(0, limit, None);
+    let more = make_more(app, window_key, visible.len(), limit, &cards, tr!("Show more cards"), append);
+    if let Some(adjustment) = adjustment {
+        let load = more.has_more().then(|| {
+            let weak = Rc::downgrade(&more);
+            let adjustment = adjustment.clone();
+            Box::new(move || {
+                if near_bottom(&adjustment)
+                    && let Some(more) = weak.upgrade()
+                    && more.can_load()
+                {
+                    more.load_more();
+                }
+            }) as Box<dyn Fn()>
+        });
+        app.set_scroll_load(&format!("lane:{}", lane.id), &adjustment, load);
     }
 
     // A card dropped on the lane lands before the first card whose middle is below the pointer.
     let drop = gtk::DropTarget::new(CardDrag::static_type(), gdk::DragAction::MOVE);
-    let (a, lane_id) = (app.clone(), lane.id.clone());
+    let (a, lane_id, widgets, drop_row) = (app.clone(), lane.id.clone(), widgets.clone(), row.clone());
     drop.connect_drop(move |drop, value, _, y| {
         let Some(target) = drop.widget() else { return false };
         let Ok(CardDrag { id, source }) = value.get::<CardDrag>() else { return false };
+        let widgets = widgets.borrow();
         let others: Vec<&(String, gtk::Box)> = widgets.iter().filter(|(other, _)| *other != id).collect();
         let above = others
             .iter()
@@ -447,12 +677,23 @@ fn lane_cards(
         // With a filter on, the cards shown are only some of the lane: count in the whole lane.
         let index = {
             let s = a.st.borrow();
-            let whole: Vec<&String> =
-                s.tasks.iter().filter(|t| t.lane_id == lane_id && t.id != id).map(|t| &t.id).collect();
-            match others.get(above) {
-                Some((next, _)) => whole.iter().position(|other| *other == next).unwrap_or(whole.len()),
-                None => whole.len(),
-            }
+            let whole: Vec<&str> =
+                s.tasks.iter().filter(|t| t.lane_id == lane_id && t.id != id).map(|t| t.id.as_str()).collect();
+            let visible: Vec<&str> = s
+                .visible
+                .get(&lane_id)
+                .map(|indices| {
+                    indices
+                        .iter()
+                        .filter_map(|&index| s.tasks.get(index))
+                        .filter(|task| drop_row.as_ref().is_none_or(|row| in_row(task, row)))
+                        .map(|task| task.id.as_str())
+                        .collect()
+                })
+                .unwrap_or_default();
+            let rendered: Vec<&str> = widgets.iter().map(|(id, _)| id.as_str()).collect();
+            let others: Vec<&str> = others.iter().map(|(id, _)| id.as_str()).collect();
+            drop_index(&whole, &others, &visible, &rendered, &id, above)
         };
         let change = row_change(source, row.clone());
         a.act(a.store.move_task_to_swimlane(id, lane_id.clone(), index as u32, change)).is_some()
@@ -674,6 +915,62 @@ fn dragging_between_labels_replaces_only_the_source_label() {
     );
 }
 
+#[test]
+fn revealed_limit_defaults_caps_and_expands() {
+    let mut state = State::default();
+    assert_eq!(revealed_limit(&state, "list:lane", 100), WINDOW_FIRST);
+    assert_eq!(revealed_limit(&state, "list:lane", 10), 10);
+    state.revealed.insert("list:lane".into(), 20);
+    assert_eq!(revealed_limit(&state, "list:lane", 100), WINDOW_FIRST);
+    state.revealed.insert("list:lane".into(), 80);
+    assert_eq!(revealed_limit(&state, "list:lane", 100), 80);
+    assert_eq!(revealed_limit(&state, "list:lane", 60), 60);
+}
+
+#[test]
+fn next_batch_and_label_reach_the_end() {
+    assert_eq!(next_batch(40, 100), Some((40, 80)));
+    assert_eq!(next_batch(80, 100), Some((80, 100)));
+    assert_eq!(next_batch(100, 100), None);
+    assert_eq!(more_label(0, 100).as_deref(), Some("Show 40 more items"));
+    assert_eq!(more_label(40, 100).as_deref(), Some("Show 40 more items"));
+    assert_eq!(more_label(80, 100).as_deref(), Some("Show 20 more items"));
+    assert_eq!(more_label(99, 100).as_deref(), Some("Show 1 more item"));
+    assert_eq!(more_label(100, 100), None);
+}
+
+#[test]
+fn grouped_board_cells_have_their_own_reveal_keys() {
+    let high = SwimlaneMove::Priority { priority: Priority::High };
+    let low = SwimlaneMove::Priority { priority: Priority::Low };
+    assert_eq!(reveal_key("board", "lane", None), "board:lane");
+    assert_ne!(reveal_key("board", "lane", Some(&high)), reveal_key("board", "lane", Some(&low)));
+}
+
+#[test]
+fn dropping_below_the_rendered_cards_lands_before_hidden_ones() {
+    let all: Vec<String> = (0..100).map(|i| format!("t{i}")).collect();
+    let visible: Vec<&str> = all.iter().map(String::as_str).collect();
+    let rendered = &visible[..40];
+    // Dragged from another lane: the drop after the last rendered card is index 40.
+    assert_eq!(drop_index(&visible, rendered, &visible, rendered, "other", 40), 40);
+    // Dragged from the rendered batch: "t10" is gone, so the same drop is index 39.
+    let whole: Vec<&str> = visible.iter().copied().filter(|id| *id != "t10").collect();
+    let others: Vec<&str> = rendered.iter().copied().filter(|id| *id != "t10").collect();
+    assert_eq!(drop_index(&whole, &others, &visible, rendered, "t10", 39), 39);
+    // Dropped before a rendered card still maps by id; all rendered falls to the lane's end.
+    assert_eq!(drop_index(&whole, &others, &visible, rendered, "t10", 0), 0);
+    let short = ["a", "b", "c"];
+    assert_eq!(drop_index(&short, &short[..2], &short, &short, "other", 2), 3);
+}
+
+#[test]
+fn near_bottom_uses_the_remaining_scroll_distance() {
+    assert!(near_bottom_values(1000.0, 700.0, 300.0));
+    assert!(near_bottom_values(1000.0, 460.0, 300.0));
+    assert!(!near_bottom_values(1000.0, 459.0, 300.0));
+}
+
 fn swimlanes(s: &State) -> Vec<(String, SwimlaneMove)> {
     use SwimlaneMove::*;
     match s.swimlanes {
@@ -738,7 +1035,7 @@ fn grouped_board(app: &A, s: &State, project: &Project) -> gtk::Widget {
             if visible.is_empty() {
                 cell.append(&ui::lbl(tr!("Empty"), "dim small"));
             }
-            cell.append(&lane_cards(app, s, &project.key, lane, &visible, &cell, Some(row.clone())));
+            cell.append(&lane_cards(app, s, &project.key, lane, &visible, &cell, Some(row.clone()), None));
             cells.append(&cell);
         }
         cells.set_margin_top(6);
@@ -816,6 +1113,14 @@ fn line(app: &A, s: &State, key: &str, task: &TaskItem, extra: Option<&gtk::Widg
     }
     let (a, t) = (app.clone(), task.clone());
     ui::on_click(&row, move || a.open_task(&t));
+    app.register_page_selectable(&task.id, &row);
+    row
+}
+
+fn list_row(app: &A, s: &State, key: &str, task: &TaskItem) -> gtk::Box {
+    let row = line(app, s, key, task, None);
+    let (a, t, target) = (app.clone(), task.clone(), row.clone());
+    ui::on_right_click(&row, move |x, y| ui::context_menu(&target, x, y, task_items(&a, &t)));
     row
 }
 
@@ -825,6 +1130,7 @@ fn list(app: &A, s: &State, project: &Project) -> gtk::Widget {
     body.set_margin_end(18);
     for lane in &s.lanes {
         let tasks = shown(s, lane);
+        let section = ui::vbox(0);
         let head = ui::hbox(8);
         head.add_css_class("ob-sep");
         head.set_margin_top(14);
@@ -836,13 +1142,29 @@ fn list(app: &A, s: &State, project: &Project) -> gtk::Widget {
         head.append(&ui::button(&ui::icon("plus"), "bare", tr!("New work item here"), move || {
             dialogs::new_task(&a, Some(lane_id.clone()))
         }));
-        body.append(&head);
-        for task in tasks {
-            let row = line(app, s, &project.key, task, None);
-            let (a, t, target) = (app.clone(), task.clone(), row.clone());
-            ui::on_right_click(&row, move |x, y| ui::context_menu(&target, x, y, task_items(&a, &t)));
-            body.append(&row);
-        }
+        section.append(&head);
+        let window_key = format!("list:{}", lane.id);
+        let limit = revealed_limit(s, &window_key, tasks.len());
+        let append = {
+            let (a, section, pkey, lid) = (app.clone(), section.clone(), project.key.clone(), lane.id.clone());
+            move |from: usize, to: usize, before: Option<&gtk::Button>| {
+                let s = a.st.borrow();
+                let Some(lane) = s.lanes.iter().find(|l| l.id == lid) else { return };
+                let tasks = shown(&s, lane);
+                for task in tasks.iter().take(to.min(tasks.len())).skip(from) {
+                    let row = list_row(&a, &s, &pkey, task);
+                    if let Some(button) = before {
+                        let prev = button.prev_sibling();
+                        section.insert_child_after(&row, prev.as_ref());
+                    } else {
+                        section.append(&row);
+                    }
+                }
+            }
+        };
+        append(0, limit, None);
+        make_more(app, window_key, tasks.len(), limit, &section, tr!("Show more work items"), append);
+        body.append(&section);
     }
     scrolled(app, "list", &body)
 }
