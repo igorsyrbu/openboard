@@ -299,7 +299,6 @@ binary on all three platforms, and the GUIs above simply don't expose them.
   - Linux: connector state, `create_project`, `update_task_from`, `restore_change`,
     `save_project_settings`, `save_project_labels`, `suggest_project_key`, `check_project_key`,
     `rename_project`, `set_module_archived`, repository and commit.
-- **FFI gaps:** the dispatch lacks `resolve_commit` (`set_task_commit` resolves on save).
 
 ## Appendix B — Windows implementation and checks
 

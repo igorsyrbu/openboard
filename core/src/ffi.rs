@@ -214,6 +214,7 @@ fn dispatch(store: &ProjectStore, method: &str, args: &Value) -> Result<Result<V
         "project_repository" => to_json(store.project_repository(a.get("project_id")?).map(Option::unwrap_or_default)),
         "set_project_repository" => to_json(store.set_project_repository(a.get("project_id")?, a.get("path")?)),
         "commit_details" => to_json(store.commit_details(a.get("project_id")?, a.get("id")?)),
+        "resolve_commit" => to_json(store.resolve_commit(a.get("project_id")?, a.get("id")?)),
         "update_task_preserving_commit" => to_json(store.update_task_fields(a.get("task")?, false)),
         "set_task_commit" => {
             let base: TaskItem = a.get("task")?;
@@ -464,6 +465,20 @@ mod tests {
         assert!(details["text"].as_str().is_some_and(|text| !text.is_empty()));
         let cleared = ok(call(&store, "set_task_commit", &json!({"task":saved, "commit_id":null})));
         assert!(cleared["commit_date"].is_null());
+        std::fs::remove_dir_all(path).unwrap();
+    }
+
+    #[test]
+    fn resolve_commit_through_the_bridge() {
+        let store = ProjectStore::open(":memory:".into()).unwrap();
+        let project = store.create_project("Git".into()).unwrap();
+        let (path, id) = crate::git::test_repository();
+        ok(call(&store, "set_project_repository", &json!({"project_id": project.id, "path": path})));
+        let resolved = ok(call(&store, "resolve_commit", &json!({"project_id": project.id, "id": &id[..7]})));
+        assert_eq!(resolved["id"], id);
+        assert!(resolved["timestamp"].as_str().is_some_and(|text| !text.is_empty()));
+        let missing = call(&store, "resolve_commit", &json!({"project_id": project.id, "id": "deadbeef"}));
+        assert!(missing.get("error").is_some(), "expected error for unknown commit: {missing}");
         std::fs::remove_dir_all(path).unwrap();
     }
 
