@@ -13,6 +13,7 @@ mod es;
 mod fr;
 mod ja;
 mod ko;
+mod pl;
 mod pt_br;
 mod uk;
 mod vi;
@@ -28,6 +29,7 @@ pub enum Lang {
     German,
     Japanese,
     Korean,
+    Polish,
     Portuguese,
     Spanish,
     Ukrainian,
@@ -36,8 +38,8 @@ pub enum Lang {
 
 type Table = &'static [(&'static str, &'static str)];
 
-const TABLES: [Table; 10] =
-    [ar::AR, zh_hans::ZH_HANS, fr::FR, de::DE, ja::JA, ko::KO, pt_br::PT_BR, es::ES, uk::UK, vi::VI];
+const TABLES: [Table; 11] =
+    [ar::AR, zh_hans::ZH_HANS, fr::FR, de::DE, ja::JA, ko::KO, pl::PL, pt_br::PT_BR, es::ES, uk::UK, vi::VI];
 
 /// Where a text is in each of `TABLES`.
 pub type Places = [usize; TABLES.len()];
@@ -48,6 +50,7 @@ pub const LANGUAGES: [(Lang, &str, &str); TABLES.len() + 1] = [
     (Lang::German, "de", "Deutsch"),
     (Lang::Spanish, "es", "Español"),
     (Lang::French, "fr", "Français"),
+    (Lang::Polish, "pl", "Polski"),
     (Lang::Portuguese, "pt_BR", "Português (Brasil)"),
     (Lang::Vietnamese, "vi", "Tiếng Việt"),
     (Lang::Ukrainian, "uk", "Українська"),
@@ -102,6 +105,7 @@ fn detect<'a>(names: impl IntoIterator<Item = &'a str>) -> Lang {
         .into_iter()
         .find_map(|name| match name.split(['_', '.', '@']).next() {
             Some("pt") => Some(Lang::Portuguese),
+            Some("pl") => Some(Lang::Polish),
             Some("uk") => Some(Lang::Ukrainian),
             Some("vi") => Some(Lang::Vietnamese),
             Some("ar") => Some(Lang::Arabic),
@@ -164,7 +168,7 @@ pub fn pick(english: &'static str, places: Places) -> &'static str {
 }
 
 /// The form of a counted text for `count`, which isn't 1. A language with several has them in one
-/// entry: French's "for 0|for the rest", Ukrainian's "for 21, 31|for 2 to 4, 22 to 24|for the rest", Arabic's "for 0|for 2|for 3 to 10,
+/// entry: French's "for 0|for the rest", Polish's "for 2 to 4, 22 to 24|for the rest", Ukrainian's "for 21, 31|for 2 to 4, 22 to 24|for the rest", Arabic's "for 0|for 2|for 3 to 10,
 /// 103 to 110|for 11 to 99|for the rest".
 pub fn form(text: &'static str, count: u64) -> &'static str {
     let place = match lang() {
@@ -176,6 +180,7 @@ pub fn form(text: &'static str, count: u64) -> &'static str {
             _ => 4,
         },
         Lang::French => (count > 1) as usize,
+        Lang::Polish => !matches!((count % 10, count % 100), (2..=4, ..=11 | 15..)) as usize,
         Lang::Ukrainian => match (count % 10, count % 100) {
             (_, 11..=14) => 2,
             (1, _) => 0,
@@ -267,6 +272,7 @@ pub mod tests {
         assert_eq!(of(&["vi_VN.UTF-8", "vi_VN", "vi", "C"]), Lang::Vietnamese);
         assert_eq!(of(&["it_IT", "vi_VN", "pt_BR", "C"]), Lang::Vietnamese);
         assert_eq!(of(&["uk_UA.UTF-8", "uk_UA", "uk", "C"]), Lang::Ukrainian);
+        assert_eq!(of(&["pl_PL.UTF-8", "pl_PL", "pl", "C"]), Lang::Polish);
         assert_eq!(of(&["zh_CN.UTF-8", "zh_CN", "zh", "C"]), Lang::Chinese);
         assert_eq!(of(&["zh_TW.UTF-8", "zh_TW", "zh", "C"]), Lang::English);
         assert_eq!(of(&["en_US.UTF-8", "en", "pt_BR", "C"]), Lang::English);
@@ -325,6 +331,16 @@ pub mod tests {
             shown_in(Lang::Vietnamese, || [0, 1, 2].map(shown)),
             ["0 hạng mục công việc", "1 hạng mục công việc", "2 hạng mục công việc"]
         );
+        // Polish has two after the singular, and 21 isn't singular.
+        for (form, counts) in [
+            ("element roboczy", &[1][..]),
+            ("elementy robocze", &[2, 4, 22, 34, 102]),
+            ("elementów roboczych", &[0, 5, 11, 12, 14, 21, 101, 112]),
+        ] {
+            for &count in counts {
+                assert_eq!(shown_in(Lang::Polish, || shown(count)), format!("{count} {form}"));
+            }
+        }
         // Ukrainian has three.
         for (form, counts) in [("елемент", [1, 21, 101]), ("елементи", [2, 34, 102]), ("елементів", [0, 11, 112])]
         {
@@ -341,7 +357,7 @@ pub mod tests {
             let table = TABLES[*lang as usize - 1];
             let forms = match lang {
                 Lang::Arabic => 5,
-                Lang::French => 2,
+                Lang::French | Lang::Polish => 2,
                 Lang::Ukrainian => 3,
                 _ => 1,
             };

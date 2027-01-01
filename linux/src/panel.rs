@@ -74,9 +74,13 @@ fn format_size(bytes: i64) -> String {
         if mb < 10.0 { format!("{mb:.1} MB") } else { format!("{mb:.0} MB") }
     };
     match lang() {
-        Lang::French | Lang::German | Lang::Portuguese | Lang::Spanish | Lang::Ukrainian | Lang::Vietnamese => {
-            text.replace('.', ",")
-        }
+        Lang::French
+        | Lang::German
+        | Lang::Polish
+        | Lang::Portuguese
+        | Lang::Spanish
+        | Lang::Ukrainian
+        | Lang::Vietnamese => text.replace('.', ","),
         _ => text,
     }
 }
@@ -1021,5 +1025,6 @@ mod tests {
         assert_eq!(format_size(1024 * 1024), "1.0 MB");
         assert_eq!(format_size(100 * 1024 * 1024), "100 MB");
         assert_eq!(shown_in(Lang::Portuguese, || [1536, 10 * 1024].map(format_size)), ["1,5 KB", "10 KB"]);
+        assert_eq!(shown_in(Lang::Polish, || [1536, 10 * 1024].map(format_size)), ["1,5 KB", "10 KB"]);
     }
 }
