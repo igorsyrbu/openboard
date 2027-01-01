@@ -52,7 +52,7 @@ pub fn run(mut args: Vec<String>) -> i32 {
             serve_mcp(&store)
         }
         Command::Tool(tool, arguments) => {
-            store.set_actor(cli_actor());
+            apply_cli_actor(&store);
             match agent::call(&store, tool, &arguments) {
                 Ok(value) => {
                     println!("{}", serde_json::to_string_pretty(&value).unwrap_or_default());
@@ -74,11 +74,11 @@ pub fn run(mut args: Vec<String>) -> i32 {
             print_changes(&store, since, follow, &skip_device, &connector)
         }
         Command::Apply => {
-            store.set_actor(cli_actor());
+            apply_cli_actor(&store);
             apply_stdin(&store)
         }
         Command::Batch => {
-            store.set_actor(cli_actor());
+            apply_cli_actor(&store);
             batch_stdin(&store, connector.as_ref())
         }
         Command::Connector(words) => match crate::connector::command::run(&store, &store_path, &words) {
@@ -210,10 +210,18 @@ fn print_changes(
     }
 }
 
-pub(crate) fn cli_actor() -> String {
-    cli_actor_from(std::env::var("OPENBOARD_ACTOR").ok())
+pub(crate) fn apply_cli_actor(store: &ProjectStore) {
+    apply_cli_actor_from(store, std::env::var("OPENBOARD_ACTOR").ok());
 }
 
+pub(crate) fn apply_cli_actor_from(store: &ProjectStore, value: Option<String>) {
+    match value.map(|value| value.trim().to_string()).filter(|value| !value.is_empty()) {
+        Some(actor) => store.set_actor(actor),
+        None => store.set_default_cli_actor(),
+    }
+}
+
+#[cfg(test)]
 pub(crate) fn cli_actor_from(value: Option<String>) -> String {
     value.map(|value| value.trim().to_string()).filter(|value| !value.is_empty()).unwrap_or_else(|| "cli".into())
 }

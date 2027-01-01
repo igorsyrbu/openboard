@@ -21,11 +21,11 @@ const FORMAT: &str = "openboard";
 /// version 9 the agent that holds a task, version 10 commit metadata, version 11 history actor, version 12 work item links,
 /// version 13 History outcomes and outside links, version 14 archived modules,
 /// version 15 attachment metadata (files remain in `attachments/`), version 16 parent items,
-/// version 17 logged time.
+/// version 17 logged time, version 18 time entry actor.
 /// Older files still import:
 /// tasks land in lanes by status and get keys and numbers on the way in, and projects get the
 /// default theme.
-const VERSION: u32 = 17;
+const VERSION: u32 = 18;
 const PARENT_VERSION: u32 = 16;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -491,11 +491,11 @@ pub(crate) fn import(connection: &mut Connection, json: &str, mode: ImportMode) 
          OR lane_id IN (SELECT id FROM lane WHERE status = 'done'))",
         [],
     )?;
-    // So does the timer running here, if the file finished its task.
-    if let Some(running) = db::running_timer(&transaction)? {
+    // So do any timers running here whose task the file finished.
+    for running in db::running_timers(&transaction)? {
         let task = db::task(&transaction, &running.task_id)?;
         if task.archived_at.is_some() || db::lane(&transaction, &task.lane_id)?.status == TaskStatus::Done {
-            db::stop_timer(&transaction, None)?;
+            db::stop_timer_for(&transaction, &running.actor, Some(&running.task_id))?;
         }
     }
     // Time entries come in by id; one whose task is missing is dropped too.
@@ -905,14 +905,48 @@ mod tests {
         target.import_json(file.to_string(), ImportMode::Merge).unwrap();
         assert!(target.time_entries(task.id.clone()).unwrap().iter().all(|entry| entry.ended_at.is_some()));
 
-        // A file that finishes the task stops the timer running on it here.
+        // A file that finishes the task stops every running timer on it across actors,
+        // while leaving timers on other open tasks running.
+        let second_task = target
+            .create_task(lane(&target, &task.project_id, TaskStatus::Todo).id, "Still open".into(), false)
+            .unwrap();
+        target.set_actor("");
         target.start_timer(task.id.clone(), String::new()).unwrap();
+        target.set_actor("claude");
+        target.start_timer(task.id.clone(), "Agent timer".into()).unwrap();
+        target.set_actor("codex");
+        target.start_timer(second_task.id.clone(), "Other task".into()).unwrap();
+
         let done = lane(&target, &task.project_id, TaskStatus::Done);
         let entry = file["tasks"].as_array_mut().unwrap().iter_mut().find(|item| item["id"] == *task.id).unwrap();
         (entry["lane_id"], entry["status"]) = (done.id.into(), "done".into());
         target.import_json(file.to_string(), ImportMode::Merge).unwrap();
-        assert_eq!(target.time_entries(task.id.clone()).unwrap().len(), 3);
+        assert_eq!(target.time_entries(task.id.clone()).unwrap().len(), 4);
         assert!(target.time_entries(task.id).unwrap().iter().all(|entry| entry.ended_at.is_some()));
+        assert!(target.time_entries(second_task.id).unwrap().iter().any(|entry| entry.ended_at.is_none()));
+    }
+
+    #[test]
+    fn version_17_time_entries_without_actor_import_with_empty_actor() {
+        let source = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        let project = source.create_project("Web".into()).unwrap();
+        let todo = lane(&source, &project.id, TaskStatus::Todo);
+        let task = source.create_task(todo.id, "Legacy".into(), false).unwrap();
+        source.set_actor("claude");
+        source.log_time(task.id.clone(), 600, "Before v18".into()).unwrap();
+
+        let mut file: serde_json::Value = serde_json::from_str(&source.export_json().unwrap()).unwrap();
+        file["version"] = serde_json::json!(17);
+        for entry in file["time_entries"].as_array_mut().unwrap() {
+            entry.as_object_mut().unwrap().remove("actor");
+        }
+
+        let target = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        target.import_json(file.to_string(), ImportMode::Replace).unwrap();
+        let imported = target.time_entries(task.id).unwrap();
+        assert_eq!(imported.len(), 1);
+        assert_eq!(imported[0].seconds, 600);
+        assert_eq!(imported[0].actor, "");
     }
 
     #[test]
