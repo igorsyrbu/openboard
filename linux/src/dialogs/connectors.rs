@@ -34,6 +34,8 @@ struct Manager {
     window: glib::WeakRef<gtk::Window>,
     list: gtk::Box,
     shown: RefCell<Vec<ConnectorInfo>>,
+    /// The list couldn't be read, and the window says why.
+    failed: Cell<bool>,
     rows: RefCell<Vec<Row>>,
     expanded: RefCell<HashSet<String>>,
     /// `App::connector_calls` as the rows show it.
@@ -73,6 +75,7 @@ pub(crate) fn show(app: &A, parent: Option<&gtk::Window>) {
         window: window.downgrade(),
         list: list.clone(),
         shown: RefCell::default(),
+        failed: Cell::default(),
         rows: RefCell::default(),
         expanded: RefCell::default(),
         calls: RefCell::default(),
@@ -139,7 +142,7 @@ impl Manager {
 
     /// Leaves the rows alone when nothing changed, so selected text stays selected.
     fn load_if_changed(self: &Rc<Self>) {
-        let same = self.app.hub.list().is_ok_and(|list| *self.shown.borrow() == list);
+        let same = !self.failed.get() && self.app.hub.list().is_ok_and(|list| *self.shown.borrow() == list);
         if !same || *self.calls.borrow() != *self.app.connector_calls.borrow() {
             self.load();
         }
@@ -148,7 +151,9 @@ impl Manager {
     /// Reads the connectors and updates their rows in place, so an open menu or the focus stays. Rows
     /// are built again only when a connector came, went, or was updated.
     fn load(self: &Rc<Self>) {
-        let list = match self.app.hub.list() {
+        let list = self.app.hub.list();
+        self.failed.set(list.is_err());
+        let list = match list {
             Ok(list) => list,
             Err(error) => {
                 ui::clear(&self.list);
