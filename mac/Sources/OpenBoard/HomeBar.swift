@@ -214,8 +214,8 @@ private struct HomeProjectChip: View {
         .buttonStyle(.plain)
         .focusEffectDisabled()
         .onHover { isHovered = $0 }
-        .help(project.map { "Show only \($0.name)" } ?? "Show every project")
-        .accessibilityLabel(project.map { "Show only \($0.name)" } ?? "Show every project")
+        .help(project.map { String(localized: "Show only \($0.name)") } ?? String(localized: "Show every project"))
+        .accessibilityLabel(project.map { String(localized: "Show only \($0.name)") } ?? String(localized: "Show every project"))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .contextMenu {
             if let project {

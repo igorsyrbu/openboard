@@ -55,7 +55,7 @@ struct TaskCommitFields: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(commitDate == nil)
-                .help(commitDate.map { "Open commit — \($0)" } ?? "No commit linked")
+                .help(commitDate.map { String(localized: "Open commit — \($0)") } ?? String(localized: "No commit linked"))
             }
             PropertyRow(String(localized: "Commit ID"), symbol: "", icon: AnyView(CommitGlyph()), isLast: true) {
                 HStack(spacing: 8) {
