@@ -6,7 +6,7 @@ using OpenBoard.Core;
 
 namespace OpenBoard.App;
 
-public sealed class App : Application, IXamlMetadataProvider
+public sealed partial class App : Application, IXamlMetadataProvider
 {
     private readonly XamlControlsXamlMetaDataProvider provider = new();
     private MainWindow? window;

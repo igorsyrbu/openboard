@@ -230,10 +230,15 @@ foreach ($theme in @('light', 'dark')) {
     }
 
     Step 'task panel details and history' {
+        Agent connect WEB-7 github 'example/repo#42' | Out-Null
         Invoke-Ui 'card-WEB-7'
         Wait 'task-panel'
         Ui wait-for 'panel-id' --value 'WEB-7' --timeout 10000 | Out-Null
         Wait 'panel-title'
+        Wait 'outside-link-github'
+        if ((Ui get-property 'outside-link-github' --property Name) -notmatch 'github example/repo#42') {
+            throw 'The task panel should show the linked GitHub issue'
+        }
         Shot 'task-panel'
         Invoke-Ui 'panel-tab-history'
         Wait 'panel-history'
@@ -620,15 +625,19 @@ foreach ($theme in @('light', 'dark')) {
         if (-not (Test-Path $file)) { throw 'export wrote no file' }
         $json = Get-Content $file -Raw | ConvertFrom-Json
         if (-not $json.version) { throw 'export has no version' }
+        # A merge must keep items that were created after the export.
+        $added = Agent add WEB 'Created after export' --status todo
         Invoke-Ui 'menu-file'
         Invoke-Ui 'command-import'
         Wait 'import-question'
         Shot 'import-question' -Screen
-        Invoke-Ui 'Merge' --type Button
+        # Enter activates Merge without retaining a UI Automation reference to a closing button.
+        Keys 'enter'
         Wait 'import-complete'
         Shot 'import-complete' -Screen
-        Invoke-Ui 'OK' --type Button
+        Keys 'enter'
         Gone 'import-complete'
+        if ((Agent show $added.id).title -ne 'Created after export') { throw 'merge lost the new task' }
     }
 
     Step 'new project' {
