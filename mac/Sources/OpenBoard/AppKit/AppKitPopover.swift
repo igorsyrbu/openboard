@@ -133,6 +133,12 @@ private final class PopoverCoordinator: NSObject, NSPopoverDelegate {
         return false
     }
 
+    /// In a sheet it closes at once: a closing animation still running as the sheet closes, say on a click
+    /// on Save, brings the sheet back on screen for a moment.
+    func popoverDidShow(_ notification: Notification) {
+        if anchor?.window?.sheetParent != nil { popover?.animates = false }
+    }
+
     func popoverDidClose(_ notification: Notification) {
         fading?.cancel()
         popover?.contentViewController = nil
