@@ -67,6 +67,7 @@ fn field(title: &str, value: &impl IsA<gtk::Widget>) -> gtk::Box {
         tr!("Data"),
         tr!("Due date"),
         tr!("Key"),
+        tr!("Labels"),
         tr!("Language"),
         tr!("Look"),
         tr!("Module"),
@@ -137,9 +138,10 @@ pub fn prompt(app: &A, title: &str, initial: &str, f: impl Fn(String) + 'static)
 
 /// The New work item form. `lane` picks the lane; without one it is the first To Do lane.
 pub fn new_task(app: &A, lane: Option<String>) {
-    let (lanes, modules) = {
+    let (lanes, modules, labels, seed_module, seed_labels) = {
         let s = app.st.borrow();
-        (s.lanes.clone(), s.modules.clone())
+        let (seed_module, seed_labels) = s.filter.assign_context(&s.modules, &s.labels);
+        (s.lanes.clone(), s.modules.clone(), s.labels.clone(), seed_module, seed_labels)
     };
     if lanes.is_empty() {
         app.error(tr!("Create a project first."));
@@ -176,7 +178,40 @@ pub fn new_task(app: &A, lane: Option<String>) {
     let mut module_names = vec![tr!("None")];
     module_names.extend(modules.iter().map(|m| m.name.as_str()));
     let module_menu = gtk::DropDown::from_strings(&module_names);
+    if let Some(at) = seed_module.as_ref().and_then(|id| modules.iter().position(|m| &m.id == id)) {
+        module_menu.set_selected((at + 1) as u32);
+    }
     body.append(&field(tr!("Module"), &module_menu));
+    let mut label_checks = Vec::new();
+    if !labels.is_empty() {
+        let label_flow = gtk::FlowBox::builder()
+            .selection_mode(gtk::SelectionMode::None)
+            .row_spacing(4)
+            .column_spacing(8)
+            .min_children_per_line(1)
+            .max_children_per_line(labels.len() as u32)
+            .homogeneous(false)
+            .valign(gtk::Align::Start)
+            .build();
+        for label in &labels {
+            let check = gtk::CheckButton::with_label(&label.name);
+            check.set_active(seed_labels.contains(&label.id));
+            label_flow.insert(&check, -1);
+            if let Some(child) = check.parent().and_downcast::<gtk::FlowBoxChild>() {
+                child.set_focusable(false);
+            }
+            label_checks.push((label.id.clone(), check));
+        }
+        let label_scroll = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .vscrollbar_policy(gtk::PolicyType::Automatic)
+            .propagate_natural_width(false)
+            .propagate_natural_height(true)
+            .max_content_height(140)
+            .child(&label_flow)
+            .build();
+        body.append(&field(tr!("Labels"), &label_scroll));
+    }
     let due = gtk::Entry::new();
     due.set_placeholder_text(Some(tr!("YYYY-MM-DD")));
     body.append(&field(tr!("Due date"), &due));
@@ -184,7 +219,8 @@ pub fn new_task(app: &A, lane: Option<String>) {
     let (a, weak, title_field) = (app.clone(), window.downgrade(), title.clone());
     let create = Rc::new(move || {
         let lane = &lanes[(lane_menu.selected() as usize).min(lanes.len() - 1)];
-        let Some(created) = a.act(a.store.create_task(lane.id.clone(), title_field.text().to_string(), false)) else {
+        let Some(mut created) = a.act(a.store.create_task(lane.id.clone(), title_field.text().to_string(), false))
+        else {
             return;
         };
         let buffer = notes.buffer();
@@ -201,10 +237,24 @@ pub fn new_task(app: &A, lane: Option<String>) {
             ..created.clone()
         };
         // The item exists either way; a refused detail (a bad date) is shown and can be fixed in the panel.
-        if edited != created {
-            a.act(a.store.update_task(edited));
+        if edited != created
+            && let Some(updated) = a.act(a.store.update_task(edited))
+        {
+            created = updated;
         }
-        a.open_task(&created);
+        let chosen_labels: Vec<String> =
+            label_checks.iter().filter(|(_, check)| check.is_active()).map(|(id, _)| id.clone()).collect();
+        if !chosen_labels.is_empty()
+            && let Some(labeled) = a.act(a.store.set_task_labels(created.id.clone(), chosen_labels))
+        {
+            created = labeled;
+        }
+        let keep_filter = a.st.borrow().filter.matches(&created);
+        if keep_filter {
+            a.select(Some(created.id));
+        } else {
+            a.open_task(&created);
+        }
         if let Some(window) = weak.upgrade() {
             window.close();
         }
