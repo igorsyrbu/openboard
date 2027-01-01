@@ -94,7 +94,7 @@ def this_device():
     return json.loads(openboard("apply", stdin=""))["device"]
 
 
-# --- S3 (Signature Version 4), with path-style addresses so any provider works ---------------
+# --- S3 (Signature Version 4) ---------------
 
 
 def sign(method, host, path, query, headers, payload_hash, access_key, secret_key, region, amz_date):
@@ -133,12 +133,21 @@ class Bucket:
             raise Stop("The endpoint should look like https://<account>.r2.cloudflarestorage.com.", "endpoint")
         self.scheme, self.host, self.base = endpoint.scheme, endpoint.netloc, endpoint.path
         self.name = settings["bucket"].strip()
+        # Railway signs the bucket as part of the host, including for bucket listings.
+        self.virtual_host = (endpoint.hostname or "").endswith(".storageapi.dev")
+        if self.virtual_host:
+            if not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,61}[a-z0-9]", self.name):
+                raise Stop("Enter the Railway bucket name from the Credentials tab.", "bucket")
+            self.host = self.name + "." + self.host
         self.region = (settings.get("region") or "auto").strip()
         self.access_key = settings["access_key"].strip()
         self.secret_key = settings["secret_key"].strip()
 
     def request(self, method, key="", query=None, body=b""):
-        path = "{}/{}{}".format(self.base, encode(self.name, ""), "/" + encode(key) if key else "")
+        if self.virtual_host:
+            path = self.base + "/" + encode(key)
+        else:
+            path = "{}/{}{}".format(self.base, encode(self.name, ""), "/" + encode(key) if key else "")
         query_text = "&".join("{}={}".format(encode(name, ""), encode(str(value), ""))
                               for name, value in sorted((query or {}).items()))
         amz_date = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")

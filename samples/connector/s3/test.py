@@ -20,6 +20,7 @@ import sys
 import tempfile
 import threading
 import urllib.parse
+from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
@@ -55,6 +56,19 @@ def signing_examples():
                       "20130524T000000Z")
     check(got.endswith("Signature=34b48302e7b5fa45bde8084f4b7868a86f0a534bc59db6670ed5711ef69dc6f7"),
           "signs AWS's ListObjects example\n" + got)
+
+
+def railway_addresses():
+    bucket = s3.Bucket({"endpoint": "https://t3.storageapi.dev/", "bucket": "example-bucket",
+                        "access_key": ACCESS, "secret_key": SECRET})
+    host = "example-bucket.t3.storageapi.dev"
+    with patch("urllib.request.urlopen") as send, patch.object(s3, "sign", wraps=s3.sign) as signed:
+        for key, query, path, suffix in (("", {"list-type": "2"}, "/", "?list-type=2"),
+                                         ("folder/a b", None, "/folder/a%20b", "")):
+            bucket.request("GET", key, query)
+            request = send.call_args.args[0]
+            check(request.full_url == "https://" + host + path + suffix, "Railway URL " + path)
+            check(signed.call_args.args[1:3] == (host, path), "signs the Railway host and path " + path)
 
 
 # --- A small S3 server: path-style buckets, GET/PUT/list, signatures checked -----------------
@@ -215,6 +229,7 @@ class Device:
 
 def main():
     signing_examples()
+    railway_addresses()
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FakeS3)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     endpoint = "http://127.0.0.1:{}".format(server.server_address[1])
