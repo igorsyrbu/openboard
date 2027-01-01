@@ -11,6 +11,7 @@ mod ar;
 mod de;
 mod es;
 mod fr;
+mod it;
 mod ja;
 mod ko;
 mod pt_br;
@@ -26,6 +27,7 @@ pub enum Lang {
     Chinese,
     French,
     German,
+    Italian,
     Japanese,
     Korean,
     Portuguese,
@@ -36,8 +38,8 @@ pub enum Lang {
 
 type Table = &'static [(&'static str, &'static str)];
 
-const TABLES: [Table; 10] =
-    [ar::AR, zh_hans::ZH_HANS, fr::FR, de::DE, ja::JA, ko::KO, pt_br::PT_BR, es::ES, uk::UK, vi::VI];
+const TABLES: [Table; 11] =
+    [ar::AR, zh_hans::ZH_HANS, fr::FR, de::DE, it::IT, ja::JA, ko::KO, pt_br::PT_BR, es::ES, uk::UK, vi::VI];
 
 /// Where a text is in each of `TABLES`.
 pub type Places = [usize; TABLES.len()];
@@ -48,6 +50,7 @@ pub const LANGUAGES: [(Lang, &str, &str); TABLES.len() + 1] = [
     (Lang::German, "de", "Deutsch"),
     (Lang::Spanish, "es", "Español"),
     (Lang::French, "fr", "Français"),
+    (Lang::Italian, "it", "Italiano"),
     (Lang::Portuguese, "pt_BR", "Português (Brasil)"),
     (Lang::Vietnamese, "vi", "Tiếng Việt"),
     (Lang::Ukrainian, "uk", "Українська"),
@@ -113,6 +116,7 @@ fn detect<'a>(names: impl IntoIterator<Item = &'a str>) -> Lang {
             Some("zh") => Some(Lang::Chinese),
             Some("de") => Some(Lang::German),
             Some("fr") => Some(Lang::French),
+            Some("it") => Some(Lang::Italian),
             Some("ja") => Some(Lang::Japanese),
             Some("ko") => Some(Lang::Korean),
             Some("en" | "C") => Some(Lang::English),
@@ -263,9 +267,10 @@ pub mod tests {
         let of = |names: &[&str]| detect(names.iter().copied());
         assert_eq!(of(&["pt_BR.UTF-8", "pt_BR", "pt", "C"]), Lang::Portuguese);
         assert_eq!(of(&["pt_PT@euro", "C"]), Lang::Portuguese);
-        assert_eq!(of(&["it_IT", "it", "pt_BR", "en", "C"]), Lang::Portuguese);
+        assert_eq!(of(&["it_IT.UTF-8", "it", "en"]), Lang::Italian);
+        assert_eq!(of(&["nl_NL", "nl", "pt_BR", "en", "C"]), Lang::Portuguese);
         assert_eq!(of(&["vi_VN.UTF-8", "vi_VN", "vi", "C"]), Lang::Vietnamese);
-        assert_eq!(of(&["it_IT", "vi_VN", "pt_BR", "C"]), Lang::Vietnamese);
+        assert_eq!(of(&["nl_NL", "vi_VN", "pt_BR", "C"]), Lang::Vietnamese);
         assert_eq!(of(&["uk_UA.UTF-8", "uk_UA", "uk", "C"]), Lang::Ukrainian);
         assert_eq!(of(&["zh_CN.UTF-8", "zh_CN", "zh", "C"]), Lang::Chinese);
         assert_eq!(of(&["zh_TW.UTF-8", "zh_TW", "zh", "C"]), Lang::English);
@@ -295,6 +300,7 @@ pub mod tests {
     fn text_follows_the_language_and_its_context() {
         assert_eq!(tr!("Cancel"), "Cancel");
         assert_eq!(tr!("Reset" as "status"), "Reset");
+        assert_eq!(shown_in(Lang::Italian, || tr!("Cancel")), "Annulla");
         assert_eq!(shown_in(Lang::Portuguese, || tr!("Cancel")), "Cancelar");
         assert_eq!(
             shown_in(Lang::Portuguese, || (tr!("Reset"), tr!("Reset" as "status"))),
@@ -319,6 +325,10 @@ pub mod tests {
         assert_eq!(
             shown_in(Lang::Portuguese, || [0, 1, 2].map(shown)),
             ["0 itens de trabalho", "1 item de trabalho", "2 itens de trabalho"]
+        );
+        assert_eq!(
+            shown_in(Lang::Italian, || [0, 1, 2].map(shown)),
+            ["0 elementi di lavoro", "1 elemento di lavoro", "2 elementi di lavoro"]
         );
         // Vietnamese has one form for every count.
         assert_eq!(
