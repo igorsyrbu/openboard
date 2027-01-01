@@ -4,12 +4,11 @@ import SwiftUI
 
 /// Project name, key, look, and labels, as a sheet over the main window.
 struct ProjectSettingsView: View {
-    let model: AppModel
+    @Bindable var model: AppModel
     @ViewState private var draft: Project
     @ViewState private var repositoryPath = ""
     @ViewState private var newLabelName = ""
     @ViewState private var newLabelColor = "blue"
-    @ViewState private var isPickingIcon = false
     /// Label names as typed, by label id. Save writes the ones that changed.
     @ViewState private var labelNames: [String: String] = [:]
     @Environment(\.dismiss) private var dismiss
@@ -117,7 +116,7 @@ struct ProjectSettingsView: View {
     /// draft: Save writes it, Cancel drops it.
     private var iconButton: some View {
         Button {
-            isPickingIcon.toggle()
+            model.isPickingSettingsIcon.toggle()
         } label: {
             ProjectTile(icon: draft.icon, size: 40)
                 .contentShape(Rectangle())
@@ -129,7 +128,7 @@ struct ProjectSettingsView: View {
         .accessibilityLabel("Change Icon…")
         // Fades, since the system's closing zoom, still running as Save closes the sheet, brings the sheet
         // back for a moment.
-        .appKitPopover(isPresented: $isPickingIcon, arrowEdge: .bottom, fades: true) {
+        .appKitPopover(isPresented: $model.isPickingSettingsIcon, arrowEdge: .bottom, fades: true) {
             IconPicker(icon: $draft.icon)
         }
     }
