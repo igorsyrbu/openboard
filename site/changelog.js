@@ -112,9 +112,13 @@ log.addEventListener("click", (event) => {
   button.textContent = all ? "Show less" : `Show all ${button.parentElement.querySelectorAll("li").length}`;
 });
 
-// A link to a release arrives before the release is drawn; a folded one opens.
-const linked = location.hash && document.getElementById(location.hash.slice(1));
-if (linked) {
-  fold(linked, false);
-  linked.scrollIntoView({ behavior: "instant" });
+// Open a linked release after rendering or when the fragment changes.
+function openLinkedRelease(onLoad) {
+  const target = document.getElementById(location.hash.slice(1));
+  const release = target?.closest(".release");
+  if (!release || (!onLoad && !release.classList.contains("is-folded"))) return;
+  fold(release, false);
+  target.scrollIntoView({ behavior: "instant" });
 }
+openLinkedRelease(true);
+addEventListener("hashchange", () => openLinkedRelease(false));
