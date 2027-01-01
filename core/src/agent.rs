@@ -782,7 +782,7 @@ fn project_json(store: &ProjectStore, project: Project) -> Result<Value, CoreErr
 
 /// Runs `write` as one transaction (or inside the batch's), so an edit of several fields saves all
 /// of them or none.
-fn together<T>(store: &ProjectStore, write: impl FnOnce() -> Result<T, CoreError>) -> Result<T, CoreError> {
+pub(crate) fn together<T>(store: &ProjectStore, write: impl FnOnce() -> Result<T, CoreError>) -> Result<T, CoreError> {
     let top = store.connection().is_autocommit();
     if top {
         store.connection().execute_batch("BEGIN IMMEDIATE")?;

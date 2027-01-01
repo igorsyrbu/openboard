@@ -31,6 +31,11 @@ pub fn import_external(store: &ProjectStore, project_id: &str, content: &str) ->
         return Err(CoreError::invalid("No work items found in import file."));
     }
 
+    // One transaction: half an import would be imported twice by running it again.
+    crate::agent::together(store, || create_items(store, project_id, items))
+}
+
+fn create_items(store: &ProjectStore, project_id: &str, items: Vec<ImportedItem>) -> Result<i64, CoreError> {
     let lanes = store.lanes(project_id.to_string())?;
     let mut existing_labels: HashMap<String, String> =
         store.labels(project_id.to_string())?.into_iter().map(|label| (label.name.to_lowercase(), label.id)).collect();
@@ -248,6 +253,26 @@ fn parse_csv(input: &str) -> Vec<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_import_that_fails_midway_saves_nothing() {
+        let store = ProjectStore::open(":memory:".into()).unwrap();
+        let project = store.create_project("Jira".into()).unwrap();
+        // Stands in for a write that fails partway through: a full disk, or a busy data file.
+        store
+            .connection()
+            .execute_batch(
+                "CREATE TRIGGER refuse BEFORE INSERT ON task WHEN NEW.title = 'Second'
+                 BEGIN SELECT RAISE(ABORT, 'refused'); END",
+            )
+            .unwrap();
+
+        let csv = "Summary,Labels\nFirst,ui\nSecond,api\n";
+        assert!(import_external(&store, &project.id, csv).is_err());
+
+        assert!(store.tasks(project.id.clone()).unwrap().is_empty());
+        assert!(store.labels(project.id).unwrap().is_empty());
+    }
 
     #[test]
     fn imports_jira_csv_with_quoted_fields_and_multiple_label_columns() {
