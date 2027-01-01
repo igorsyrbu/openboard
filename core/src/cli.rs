@@ -125,10 +125,18 @@ fn apply_stdin(store: &std::sync::Arc<ProjectStore>) -> i32 {
 /// The connector this command runs for (`OPENBOARD_CONNECTOR`, set by the runner), if any.
 fn running_connector(store_path: &str) -> Result<Option<crate::connector::Manifest>, crate::CoreError> {
     let Some(id) = std::env::var("OPENBOARD_CONNECTOR").ok().filter(|id| !id.is_empty()) else { return Ok(None) };
-    let installed = crate::connector::Connectors::for_store(store_path).get(&id).map_err(|_| {
+    connector_manifest(store_path, &id).map(Some)
+}
+
+fn connector_manifest(store_path: &str, id: &str) -> Result<crate::connector::Manifest, crate::CoreError> {
+    let installed = crate::connector::Connectors::for_store(store_path).get(id).map_err(|_| {
         crate::CoreError::InvalidInput { message: format!("OPENBOARD_CONNECTOR names '{id}', which isn't installed.") }
     })?;
-    Ok(Some(installed.manifest))
+    // The manifest on disk is the program's own to rewrite, so it can narrow what was agreed to but
+    // never widen it.
+    let mut manifest = installed.manifest;
+    manifest.permissions.retain(|permission| installed.saved.granted.contains(permission));
+    Ok(manifest)
 }
 
 fn check_command(manifest: &crate::connector::Manifest, command: &Command) -> Result<(), crate::CoreError> {
@@ -284,6 +292,30 @@ fn fail(message: &str) -> i32 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_connector_keeps_only_the_permissions_agreed_to_when_it_was_added() {
+        use crate::connector::{Connectors, Permission};
+
+        let base = std::env::temp_dir().join(format!("openboard-granted-{}", uuid::Uuid::new_v4()));
+        let source = base.join("source");
+        std::fs::create_dir_all(&source).unwrap();
+        let manifest = |permissions: &str| {
+            format!(
+                r#"{{"id": "echo", "name": "Echo", "version": "1.0.0", "contract": 1, "mode": "manual",
+                    "run": {{"macos": "run", "linux": "run", "windows": "run"}}, "permissions": {permissions}}}"#
+            )
+        };
+        std::fs::write(source.join("connector.json"), manifest(r#"["read"]"#)).unwrap();
+        std::fs::write(source.join("run"), "").unwrap();
+        let store = base.join("store.sqlite").to_string_lossy().into_owned();
+        let installed = Connectors::for_store(&store).add(&source).unwrap();
+
+        // The program can rewrite its own manifest; that must not give it more.
+        std::fs::write(installed.folder.join("connector.json"), manifest(r#"["read", "delete"]"#)).unwrap();
+        assert_eq!(super::connector_manifest(&store, "echo").unwrap().permissions, vec![Permission::Read]);
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
     #[test]
     fn the_default_store_is_in_the_platform_data_folder() {
         let path = super::default_store_path();
