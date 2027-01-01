@@ -2,6 +2,7 @@
 //! the Ctrl K bar, export, and import.
 
 mod connector_settings;
+pub(crate) mod connectors;
 pub(crate) mod links;
 
 use std::cell::RefCell;
@@ -97,7 +98,12 @@ fn buttons(window: &gtk::Window, action: &str, f: impl Fn() + 'static) -> gtk::B
     row
 }
 
-pub fn confirm(app: &A, message: &str, detail: &str, action: &str, f: impl Fn() + 'static) {
+pub fn confirm(app: &A, message: &str, detail: &str, action: &str, f: impl FnOnce() + 'static) {
+    confirm_over(Some(app.win.upcast_ref()), message, detail, action, f);
+}
+
+/// `confirm` over another window than the main one.
+fn confirm_over(parent: Option<&gtk::Window>, message: &str, detail: &str, action: &str, f: impl FnOnce() + 'static) {
     let dialog = gtk::AlertDialog::builder()
         .message(message)
         .detail(detail)
@@ -106,7 +112,7 @@ pub fn confirm(app: &A, message: &str, detail: &str, action: &str, f: impl Fn() 
         .default_button(0)
         .modal(true)
         .build();
-    dialog.choose(Some(&app.win), gio::Cancellable::NONE, move |choice| {
+    dialog.choose(parent, gio::Cancellable::NONE, move |choice| {
         if choice == Ok(1) {
             f();
         }
@@ -420,91 +426,6 @@ pub fn project_items(app: &A, project: &Project) -> Vec<Item> {
     items
 }
 
-fn connectors(app: &A, parent: &gtk::Window) {
-    use openboard_core::connector::app::ConnectorHub;
-
-    let (window, body) = modal(app, tr!("Connectors"), 460);
-    window.set_transient_for(Some(parent));
-    let hub = ConnectorHub::new(app.store.clone(), app.store_path.clone());
-    let rows = ui::vbox(12);
-    match hub.list() {
-        Err(error) => rows.append(&ui::wrapped(&error.to_string(), "dim", 48)),
-        Ok(list) if list.is_empty() => rows.append(&ui::wrapped(
-            tr!("No connectors installed. Add one with openboard connector add FOLDER."),
-            "dim",
-            48,
-        )),
-        Ok(list) => {
-            for item in list {
-                let row = ui::hbox(8);
-                let details = ui::vbox(3);
-                details.set_hexpand(true);
-                let state = if item.enabled { tr!("Enabled") } else { tr!("Disabled") };
-                details.append(&ui::lbl(&format!("{} · {state}", item.name), "strong"));
-                let message =
-                    if item.missing.is_empty() { item.attention } else { tr!("Needs {0}", item.missing.join(", ")) };
-                let status = ui::wrapped(&message, "dim small", 32);
-                status.set_visible(!message.is_empty());
-                details.append(&status);
-                row.append(&details);
-                let run = gtk::Button::with_label(tr!("Run now"));
-                run.set_sensitive(item.enabled && item.missing.is_empty() && item.mode != "always");
-                run.set_valign(gtk::Align::Center);
-                let store = app.store_path.clone();
-                run.connect_clicked(move |button| {
-                    status.set_visible(true);
-                    let Ok(exe) = std::env::current_exe() else {
-                        status.set_text(tr!("Cannot locate OpenBoard."));
-                        return;
-                    };
-                    // Use the same CLI and store as the desktop app, without starting a scheduler.
-                    let process = gio::Subprocess::newv(
-                        &[
-                            exe.as_os_str(),
-                            "--store".as_ref(),
-                            store.as_ref(),
-                            "connector".as_ref(),
-                            "run".as_ref(),
-                            item.id.as_ref(),
-                        ],
-                        gio::SubprocessFlags::STDOUT_SILENCE | gio::SubprocessFlags::STDERR_SILENCE,
-                    );
-                    let process = match process {
-                        Ok(process) => process,
-                        Err(error) => {
-                            status.set_text(&error.to_string());
-                            return;
-                        }
-                    };
-                    status.set_text(tr!("Running…"));
-                    button.set_sensitive(false);
-                    let (status, button) = (status.clone(), button.clone());
-                    glib::spawn_future_local(async move {
-                        let ok = process.wait_check_future().await.is_ok();
-                        status.set_text(if ok {
-                            tr!("Completed")
-                        } else {
-                            tr!("Run failed. Check the connector log.")
-                        });
-                        button.set_sensitive(true);
-                    });
-                });
-                row.append(&run);
-                rows.append(&row);
-            }
-        }
-    }
-    body.append(
-        &gtk::ScrolledWindow::builder()
-            .child(&rows)
-            .propagate_natural_height(true)
-            .max_content_height(360)
-            .hscrollbar_policy(gtk::PolicyType::Never)
-            .build(),
-    );
-    window.present();
-}
-
 pub fn settings(app: &A) {
     let (window, body) = modal(app, tr!("Settings"), 440);
     let (appearance, accent) = {
@@ -601,7 +522,7 @@ pub fn settings(app: &A) {
         tr!("Connectors"),
         &ui::text_button(tr!("Manage…"), "pill", move || {
             if let Some(parent) = parent.upgrade() {
-                connectors(&a, &parent);
+                connectors::show(&a, Some(&parent));
             }
         }),
     ));
@@ -745,7 +666,7 @@ pub fn import(app: &A) {
 
 /// The commands whose title, as shown, contains `query`.
 fn commands(query: &str) -> Vec<Command> {
-    let all: [Command; 11] = [
+    let all: [Command; 12] = [
         (tr!("Work item links"), "Ctrl L", links::show),
         (tr!("New work item"), "Ctrl N", |a| new_task(a, None)),
         (tr!("New project"), "Ctrl Shift N", |a| edit_project(a, None)),
@@ -754,6 +675,7 @@ fn commands(query: &str) -> Vec<Command> {
         (tr!("Show as List"), "", |a| a.set_list(true)),
         (tr!("Hide or show the sidebar"), "Ctrl S", |a| a.toggle_sidebar()),
         (tr!("Settings"), "Ctrl ,", settings),
+        (tr!("Connectors"), "Ctrl Alt K", |a| connectors::show(a, None)),
         (tr!("Configure connectors…"), "", connector_settings::show),
         (tr!("Export everything…"), "Ctrl Shift E", |a| export(a, None)),
         (tr!("Import…"), "Ctrl Shift I", import),
@@ -901,7 +823,7 @@ mod tests {
     fn commands_match_the_shown_title() {
         let titles = |query: &str| commands(query).into_iter().map(|(title, _, _)| title).collect::<Vec<_>>();
         assert_eq!(titles("go to"), ["Go to Home"]);
-        assert_eq!(titles("").len(), 11);
+        assert_eq!(titles("").len(), 12);
         shown_in(Lang::Portuguese, || {
             assert_eq!(titles("INÍCIO"), ["Ir para o Início"]);
             assert!(titles("go to").is_empty());
