@@ -1219,7 +1219,13 @@ fn create_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     execute_prepared_task(store, &context, prepared)
 }
 
+/// The fields, labels, session, and lane are separate writes, so they share one transaction: a
+/// refused call, such as a wrong claim key, leaves the item as it was.
 fn update_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
+    together(store, || edit_task(store, args))
+}
+
+fn edit_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     let (context, saved) = find_task(store, &args.required("id")?)?;
     let mut task = saved.clone();
     if let Some(title) = args.text("title") {
@@ -2330,6 +2336,31 @@ mod tests {
 
     fn run(store: &Arc<ProjectStore>, tool: &str, args: Value) -> Result<Value, CoreError> {
         call(store, tool, &args)
+    }
+
+    #[test]
+    fn a_refused_update_saves_nothing() {
+        let store = store();
+        run(&store, "create_task", json!({ "project": "WEB", "title": "Keep me", "notes": "Before" })).unwrap();
+        run(&store, "claim_task", json!({ "id": "WEB-1", "agent": "claude" })).unwrap();
+
+        let error = run(
+            &store,
+            "update_task",
+            json!({
+                "id": "WEB-1", "title": "Changed", "append_notes": "More", "add_labels": ["Bug"],
+                "agent_session": "blocked", "agent": "claude", "claim": "not-my-key"
+            }),
+        );
+        assert!(error.is_err());
+
+        let task = run(&store, "get_task", json!({ "id": "WEB-1" })).unwrap();
+        assert_eq!(
+            (&task["title"], &task["notes"], &task["labels"]),
+            (&json!("Keep me"), &json!("Before"), &json!([]))
+        );
+        // The store takes writes again.
+        run(&store, "update_task", json!({ "id": "WEB-1", "append_notes": "After" })).unwrap();
     }
 
     #[test]
