@@ -68,6 +68,15 @@ final class LocalizationTests: XCTestCase {
         XCTAssertEqual(shown, ["1 елемент", "21 елемент", "3 елементи", "24 елементи", "5 елементів", "12 елементів", "100 елементів"])
     }
 
+    func testPolishCountsHaveThreeForms() throws {
+        let folder = Self.mac.appending(path: "Resources/pl.lproj")
+        let bundle = try XCTUnwrap(Bundle(url: folder))
+        let shown = [1, 21, 3, 24, 5, 12, 100].map { count in
+            String(format: bundle.localizedString(forKey: "%lld items", value: nil, table: nil), locale: Locale(identifier: "pl"), count)
+        }
+        XCTAssertEqual(shown, ["1 element", "21 elementów", "3 elementy", "24 elementy", "5 elementów", "12 elementów", "100 elementów"])
+    }
+
     func testArabicCountsHaveSixForms() throws {
         let folder = Self.mac.appending(path: "Resources/ar.lproj")
         let bundle = try XCTUnwrap(Bundle(url: folder))
