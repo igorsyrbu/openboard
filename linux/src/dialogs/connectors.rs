@@ -12,7 +12,7 @@ use gtk::{gio, glib};
 use gtk4 as gtk;
 use openboard_core::CoreError;
 use openboard_core::connector::app::{
-    ConnectorActionInfo, ConnectorAnswer, ConnectorHub, ConnectorInfo, ConnectorProposal,
+    ConnectorActionInfo, ConnectorAnswer, ConnectorHub, ConnectorInfo, ConnectorProposal, ConnectorQuestion,
 };
 
 use super::{buttons, confirm_over, connector_settings, modal};
@@ -49,6 +49,8 @@ struct Row {
     switch: gtk::Switch,
     switched: glib::SignalHandlerId,
     question: gtk::Box,
+    /// The question `question` shows.
+    asked: RefCell<Option<ConnectorQuestion>>,
     answer: gtk::Label,
     /// Validate and the actions: one at a time, and not during a run.
     calls: Vec<gtk::Button>,
@@ -272,6 +274,7 @@ impl Manager {
             details.append(&ui::wrapped(tr!("Use the CLI for per-project settings."), "dim small", 60));
         }
         let question = ui::vbox(4);
+        question.set_visible(false);
         details.append(&question);
         let answer = ui::wrapped("", "", 60);
         answer.set_selectable(true);
@@ -343,7 +346,21 @@ impl Manager {
         details.append(&foot);
         card.append(&details);
         self.list.append(&card);
-        Row { dot, spinner, progress, summary, switch, switched, question, answer, calls, run, stop, more }
+        Row {
+            dot,
+            spinner,
+            progress,
+            summary,
+            switch,
+            switched,
+            question,
+            asked: RefCell::default(),
+            answer,
+            calls,
+            run,
+            stop,
+            more,
+        }
     }
 
     /// Runs `work` off the main thread; the connector's buttons wait for it, also in a window opened
@@ -609,21 +626,11 @@ impl Row {
         self.switch.set_active(info.enabled);
         self.switch.unblock_signal(&self.switched);
 
-        ui::clear(&self.question);
+        // Built again only for another question, so selecting its command to copy it isn't undone.
         let asked = info.question.as_ref().filter(|_| !info.running && !busy);
-        self.question.set_visible(asked.is_some());
-        if let Some(asked) = asked {
-            self.question.append(&ui::wrapped(&asked.title, "strong", 60));
-            if !asked.message.is_empty() {
-                self.question.append(&ui::wrapped(&asked.message, "dim", 60));
-            }
-            self.question.append(&ui::wrapped(tr!("Answer with one of these commands:"), "dim small", 60));
-            for choice in &asked.choices {
-                let command = answer_command(&app.store_path, &info.id, &choice.action);
-                let line = ui::wrapped(&format!("{}: {command}", choice.label), "small", 70);
-                line.set_selectable(true);
-                self.question.append(&line);
-            }
+        if self.asked.borrow().as_ref() != asked {
+            self.ask(app, info, asked);
+            self.asked.replace(asked.cloned());
         }
 
         self.answer.set_visible(answer.is_some_and(|answer| !answer.message.is_empty()));
@@ -646,6 +653,23 @@ impl Row {
         self.run.set_sensitive(app.runs_connectors && !busy && info.missing.is_empty());
         self.switch.set_sensitive(!busy);
         self.more.set_sensitive(!busy);
+    }
+
+    fn ask(&self, app: &App, info: &ConnectorInfo, asked: Option<&ConnectorQuestion>) {
+        ui::clear(&self.question);
+        self.question.set_visible(asked.is_some());
+        let Some(asked) = asked else { return };
+        self.question.append(&ui::wrapped(&asked.title, "strong", 60));
+        if !asked.message.is_empty() {
+            self.question.append(&ui::wrapped(&asked.message, "dim", 60));
+        }
+        self.question.append(&ui::wrapped(tr!("Answer with one of these commands:"), "dim small", 60));
+        for choice in &asked.choices {
+            let command = answer_command(&app.store_path, &info.id, &choice.action);
+            let line = ui::wrapped(&format!("{}: {command}", choice.label), "small", 70);
+            line.set_selectable(true);
+            self.question.append(&line);
+        }
     }
 }
 
