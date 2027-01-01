@@ -444,7 +444,7 @@ struct OverviewDetails: View {
         VStack(alignment: .leading, spacing: 2) {
             heading(String(localized: "Labels"))
             if model.labels.isEmpty {
-                empty(String(localized: "Mark work that belongs together, like Design."), String(localized: "Add Labels…")) { model.projectBeingEdited = project }
+                empty(String(localized: "Mark work that belongs together, like Design."), String(localized: "Add Labels…")) { model.manageLabels(of: project) }
             }
             ForEach(model.labels, id: \.id) { label in
                 let count = report.tasks.filter { $0.labelIds.contains(label.id) && $0.status != .done }.count

@@ -247,6 +247,12 @@ extension AppModel {
         reloadTasks()
     }
 
+    /// Opens Project Settings at the labels, where the buttons about labels lead.
+    func manageLabels(of project: Project) {
+        projectSettingsShowLabels = true
+        projectBeingEdited = project
+    }
+
     func updateLabel(_ label: TaskLabel) {
         attempt { try store.updateLabel(label: label) }
         reloadTasks()

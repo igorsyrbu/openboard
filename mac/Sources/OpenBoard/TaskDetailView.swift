@@ -393,7 +393,9 @@ struct TaskDetailView: View {
                     ))
                 }
                 if !labels.isEmpty { Divider() }
-                Button("Manage Labels…") { model.projectBeingEdited = model.project(of: task) }
+                Button("Manage Labels…") {
+                    if let project = model.project(of: task) { model.manageLabels(of: project) }
+                }
             } label: {
                 Image(systemName: "plus").font(.system(size: 10, weight: .semibold))
             }

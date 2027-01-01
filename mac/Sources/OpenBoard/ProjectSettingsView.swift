@@ -11,6 +11,7 @@ struct ProjectSettingsView: View {
     @ViewState private var newLabelColor = "blue"
     /// Label names as typed, by label id. Save writes the ones that changed.
     @ViewState private var labelNames: [String: String] = [:]
+    @FocusState private var isNewLabelFocused: Bool
     @Environment(\.dismiss) private var dismiss
 
     init(model: AppModel, project: Project) {
@@ -19,11 +20,26 @@ struct ProjectSettingsView: View {
         _repositoryPath = State(initialValue: (try? model.store.projectRepository(projectId: project.id)) ?? "")
     }
 
+    private static let newLabelRow = "newLabel"
+
     private var labels: [TaskLabel] {
         model.labels(forProject: draft.id)
     }
 
     var body: some View {
+        ScrollViewReader { proxy in
+            content.task {
+                guard model.projectSettingsShowLabels else { return }
+                // Let the form lay out first.
+                try? await Task.sleep(for: .milliseconds(80))
+                proxy.scrollTo(Self.newLabelRow, anchor: .bottom)
+                // Otherwise the project's name has the focus, and typing a label renames the project.
+                isNewLabelFocused = true
+            }
+        }
+    }
+
+    private var content: some View {
         VStack(spacing: 0) {
             Form {
                 Section {
@@ -93,10 +109,12 @@ struct ProjectSettingsView: View {
                         TextField("New label", text: $newLabelName, prompt: Text("New label"))
                             .labelsHidden()
                             .textFieldStyle(.plain)
+                            .focused($isNewLabelFocused)
                             .onSubmit(addLabel)
                         Button("Add", action: addLabel)
                             .disabled(newLabelName.trimmingCharacters(in: .whitespaces).isEmpty)
                     }
+                    .id(Self.newLabelRow)
                 }
             }
             .formStyle(.grouped)
