@@ -202,9 +202,11 @@ impl ProjectStore {
     /// Replaces the task's labels. Every label must belong to the task's project.
     pub fn set_task_labels(&self, task_id: String, label_ids: Vec<String>) -> Result<TaskItem, CoreError> {
         let mut connection = self.connection();
+        let changes_before = connection.total_changes();
         let transaction = db::write(&mut connection)?;
         let updated = set_task_labels_in_tx(&transaction, &task_id, &label_ids, &self.current_actor())?;
         transaction.commit()?;
+        self.search_index.lock().unwrap_or_else(|e| e.into_inner()).patch_task(&connection, changes_before, &updated);
         Ok(updated)
     }
 
@@ -403,6 +405,7 @@ impl ProjectStore {
     ) -> Result<TaskItem, CoreError> {
         let title = required_text(&title, "Task title")?;
         let mut connection = self.connection();
+        let changes_before = connection.total_changes();
         let transaction = db::write(&mut connection)?;
         let lane = db::lane(&transaction, &lane_id)?;
         let mut order = db::task_ids_in_lane(&transaction, &lane.id)?;
@@ -445,6 +448,7 @@ impl ProjectStore {
         record(&transaction, &task.id, "created", "", &lane.name, &self.current_actor())?;
         let created = db::task(&transaction, &task.id)?;
         transaction.commit()?;
+        self.search_index.lock().unwrap_or_else(|e| e.into_inner()).patch_task(&connection, changes_before, &created);
         Ok(created)
     }
 
@@ -459,6 +463,7 @@ impl ProjectStore {
     /// the board, the command) to a field this editor didn't touch stays.
     pub fn update_task_from(&self, base: TaskItem, edited: TaskItem) -> Result<TaskItem, CoreError> {
         let mut handle = self.connection();
+        let changes_before = handle.total_changes();
         let transaction = db::write(&mut handle)?;
         let saved = db::task(&transaction, &edited.id)?;
         // A commit id and its timestamp travel together: the editor linked another commit or it didn't.
@@ -483,6 +488,7 @@ impl ProjectStore {
         };
         let written = write_task_edit(&transaction, &saved, patch, true, &self.current_actor())?;
         transaction.commit()?;
+        self.search_index.lock().unwrap_or_else(|e| e.into_inner()).patch_task(&handle, changes_before, &written);
         Ok(written)
     }
 
@@ -607,9 +613,11 @@ impl ProjectStore {
     /// Puts the task at `index` in `lane_id` (counted without the task itself); its status follows the lane.
     pub fn move_task(&self, id: String, lane_id: String, index: u32) -> Result<TaskItem, CoreError> {
         let mut connection = self.connection();
+        let changes_before = connection.total_changes();
         let transaction = db::write(&mut connection)?;
         let moved = move_task(&transaction, &id, &lane_id, index, &self.current_actor())?;
         transaction.commit()?;
+        self.search_index.lock().unwrap_or_else(|e| e.into_inner()).patch_task(&connection, changes_before, &moved);
         Ok(moved)
     }
 
@@ -622,6 +630,7 @@ impl ProjectStore {
         swimlane: Option<SwimlaneMove>,
     ) -> Result<TaskItem, CoreError> {
         let mut connection = self.connection();
+        let changes_before = connection.total_changes();
         let transaction = db::write(&mut connection)?;
         let actor = self.current_actor();
         let mut current = move_task(&transaction, &id, &lane_id, index, &actor)?;
@@ -662,12 +671,14 @@ impl ProjectStore {
             }
         }
         transaction.commit()?;
+        self.search_index.lock().unwrap_or_else(|e| e.into_inner()).patch_task(&connection, changes_before, &current);
         Ok(current)
     }
 
     /// Moves the task to the top of the first lane with `status` in its project.
     pub fn set_task_status(&self, id: String, status: TaskStatus) -> Result<TaskItem, CoreError> {
         let mut connection = self.connection();
+        let changes_before = connection.total_changes();
         let transaction = db::write(&mut connection)?;
         let task = db::task(&transaction, &id)?;
         let actor = self.current_actor();
@@ -675,12 +686,19 @@ impl ProjectStore {
             // Already there; a claim left on a finished task still ends.
             let ended = end_claim_if_finished(&transaction, &task, &actor)?;
             transaction.commit()?;
-            return if ended { db::task(&self.connection(), &id) } else { Ok(task) };
+            let result = if ended { db::task(&connection, &id)? } else { task };
+            self.search_index.lock().unwrap_or_else(|e| e.into_inner()).patch_task(
+                &connection,
+                changes_before,
+                &result,
+            );
+            return Ok(result);
         }
         let lane = db::first_lane_with_status(&transaction, &task.project_id, status)?
             .ok_or_else(|| CoreError::invalid(format!("This project has no {} lane.", status.label())))?;
         let moved = move_task(&transaction, &id, &lane.id, 0, &actor)?;
         transaction.commit()?;
+        self.search_index.lock().unwrap_or_else(|e| e.into_inner()).patch_task(&connection, changes_before, &moved);
         Ok(moved)
     }
 
@@ -688,9 +706,12 @@ impl ProjectStore {
         let actor = self.current_actor();
         let keys = {
             let mut connection = self.connection();
+            let changes_before = connection.total_changes();
             let transaction = db::write(&mut connection)?;
             // Its children stay, without a parent; written as an edit so other devices and History hear of it.
-            for child in db::children_of(&transaction, &id)? {
+            let children = db::children_of(&transaction, &id)?;
+            let had_children = !children.is_empty();
+            for child in children {
                 let cleared = TaskItem { parent_id: None, ..child.clone() };
                 db::upsert_task(&transaction, &cleared)?;
                 record_edits(&transaction, &child, &cleared, &actor)?;
@@ -701,6 +722,13 @@ impl ProjectStore {
                 return Err(CoreError::not_found(&id));
             }
             transaction.commit()?;
+            if !had_children {
+                self.search_index.lock().unwrap_or_else(|e| e.into_inner()).remove_task(
+                    &connection,
+                    changes_before,
+                    &id,
+                );
+            }
             keys
         };
         attachments::remove_files_best_effort(self.attachments_dir.as_deref(), &keys);
@@ -755,6 +783,7 @@ impl ProjectStore {
     /// stays and notes the archive.
     pub fn archive_task(&self, id: String) -> Result<TaskItem, CoreError> {
         let mut connection = self.connection();
+        let changes_before = connection.total_changes();
         let transaction = db::write(&mut connection)?;
         let task = db::task(&transaction, &id)?;
         if task.archived_at.is_some() {
@@ -768,12 +797,14 @@ impl ProjectStore {
         db::delete_pin_for_item(&transaction, PinKind::Task, &id)?;
         record(&transaction, &id, "archived", "", "", &actor)?;
         transaction.commit()?;
+        self.search_index.lock().unwrap_or_else(|e| e.into_inner()).patch_task(&connection, changes_before, &archived);
         Ok(archived)
     }
 
     /// Puts an archived task back on the board, in the lane it left.
     pub fn restore_task(&self, id: String) -> Result<TaskItem, CoreError> {
         let mut connection = self.connection();
+        let changes_before = connection.total_changes();
         let transaction = db::write(&mut connection)?;
         let task = db::task(&transaction, &id)?;
         if task.archived_at.is_none() {
@@ -783,6 +814,7 @@ impl ProjectStore {
         db::upsert_task(&transaction, &restored)?;
         record(&transaction, &id, "restored", "", "", &self.current_actor())?;
         transaction.commit()?;
+        self.search_index.lock().unwrap_or_else(|e| e.into_inner()).patch_task(&connection, changes_before, &restored);
         Ok(restored)
     }
 
@@ -1048,6 +1080,7 @@ impl ProjectStore {
         let size_bytes = attachments::copy_into_store(&dir, &source_path, &storage_key)?;
         let write_result = (|| -> Result<Attachment, CoreError> {
             let mut connection = self.connection();
+            let changes_before = connection.total_changes();
             let transaction = db::write(&mut connection)?;
             db::task(&transaction, &task_id)?;
             let attachment = Attachment {
@@ -1062,6 +1095,11 @@ impl ProjectStore {
             db::write_attachment(&transaction, &attachment)?;
             record(&transaction, &task_id, "attachments", "", &attachment.filename, &self.current_actor())?;
             transaction.commit()?;
+            self.search_index.lock().unwrap_or_else(|e| e.into_inner()).patch_attachments(
+                &connection,
+                changes_before,
+                &task_id,
+            );
             Ok(attachment)
         })();
         if write_result.is_err() {
@@ -1074,11 +1112,17 @@ impl ProjectStore {
     pub fn remove_attachment(&self, id: String) -> Result<(), CoreError> {
         let storage_key = {
             let mut connection = self.connection();
+            let changes_before = connection.total_changes();
             let transaction = db::write(&mut connection)?;
             let attachment = db::attachment(&transaction, &id)?;
             db::delete_attachment(&transaction, &id)?;
             record(&transaction, &attachment.task_id, "attachments", &attachment.filename, "", &self.current_actor())?;
             transaction.commit()?;
+            self.search_index.lock().unwrap_or_else(|e| e.into_inner()).patch_attachments(
+                &connection,
+                changes_before,
+                &attachment.task_id,
+            );
             attachment.storage_key
         };
         attachments::remove_file_best_effort(self.attachments_dir.as_deref(), &storage_key);
@@ -1551,10 +1595,12 @@ impl ProjectStore {
 
     pub(crate) fn update_task_fields(&self, task: TaskItem, update_commit: bool) -> Result<TaskItem, CoreError> {
         let mut handle = self.connection();
+        let changes_before = handle.total_changes();
         let transaction = db::write(&mut handle)?;
         let saved = db::task(&transaction, &task.id)?;
         let edited = write_task_edit(&transaction, &saved, task, update_commit, &self.current_actor())?;
         transaction.commit()?;
+        self.search_index.lock().unwrap_or_else(|e| e.into_inner()).patch_task(&handle, changes_before, &edited);
         Ok(edited)
     }
 
