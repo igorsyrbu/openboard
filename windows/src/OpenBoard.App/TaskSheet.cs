@@ -9,7 +9,40 @@ namespace OpenBoard.App;
 
 public static class TaskSheet
 {
-    public static ContentDialog Build(MainWindow shell, TaskDraft source, TaskDraft? baseline = null)
+    public static ContentDialog Build(MainWindow shell, TaskDraft source, TaskDraft? baseline = null, Action? expand = null)
+    {
+        var isEditing = source.EditingTaskId is not null;
+        var dialog = new ContentDialog
+        {
+            PrimaryButtonText = L10n.Get(isEditing ? "Common_Save" : "Common_Create"),
+            CloseButtonText = L10n.Get("Common_Cancel"),
+            DefaultButton = ContentDialogButton.Primary,
+        }.Id("task-sheet");
+        dialog.Resources["ContentDialogMaxWidth"] = 900.0;
+        dialog.Resources["ContentDialogMinWidth"] = 820.0;
+        dialog.Resources["ContentDialogMaxHeight"] = 1000.0;
+        dialog.Content = BuildEditor(shell, source, baseline, dialog, dialog.Hide, leave: null, expand: expand, collapse: null);
+        return dialog;
+    }
+
+    public static FrameworkElement BuildPage(
+        MainWindow shell,
+        TaskDraft source,
+        TaskDraft? baseline,
+        Action close,
+        Action<SheetSession> leave,
+        Action collapse) =>
+        BuildEditor(shell, source, baseline, dialog: null, close, leave, expand: null, collapse: collapse);
+
+    private static FrameworkElement BuildEditor(
+        MainWindow shell,
+        TaskDraft source,
+        TaskDraft? baseline,
+        ContentDialog? dialog,
+        Action close,
+        Action<SheetSession>? leave,
+        Action? expand,
+        Action? collapse)
     {
         var model = shell.Model;
         var draft = source with { LabelIds = new HashSet<string>(source.LabelIds) };
@@ -23,53 +56,22 @@ public static class TaskSheet
             ? L10n.Ltr(model.Identifier(editing))
             : L10n.Get("Sheet_NewWorkItem");
 
-        var dialog = new ContentDialog
-        {
-            PrimaryButtonText = L10n.Get(isEditing ? "Common_Save" : "Common_Create"),
-            CloseButtonText = L10n.Get("Common_Cancel"),
-            DefaultButton = ContentDialogButton.Primary,
-        }.Id("task-sheet");
-        dialog.Resources["ContentDialogMaxWidth"] = 900.0;
-        dialog.Resources["ContentDialogMinWidth"] = 820.0;
-        dialog.Resources["ContentDialogMaxHeight"] = 1000.0;
-
         var title = new TextBox
         {
             PlaceholderText = L10n.Get("Panel_TitlePlaceholder"),
             Text = draft.Title,
-            FontSize = 20,
+            FontSize = dialog is null ? 24 : 20,
             FontWeight = FontWeights.SemiBold,
             TextWrapping = TextWrapping.Wrap,
             MaxHeight = 110,
-        }.Id("sheet-title");
-        var notes = new MarkdownEditor(shell, () => draft.EditingTaskId) { Placeholder = L10n.Get("Sheet_DescriptionPlaceholder"), MinEditorHeight = 180 };
+        }.Id("sheet-title", L10n.Get("Panel_TitlePlaceholder"));
+        var notes = new MarkdownEditor(shell, () => draft.EditingTaskId)
+        {
+            Placeholder = L10n.Get("Sheet_DescriptionPlaceholder"),
+            MinEditorHeight = dialog is null ? 360 : 180,
+        };
         notes.Text = draft.Notes;
-        notes.Element.Id("sheet-notes");
-        var notesScroll = new ScrollViewer
-        {
-            Content = notes.Element,
-            MaxHeight = 360,
-            HorizontalScrollMode = ScrollMode.Disabled,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            VerticalScrollMode = ScrollMode.Auto,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-        };
-        var notesBlock = new Grid();
-        notesBlock.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        notesBlock.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        var notesToolbar = notes.DetachToolbar();
-        notesBlock.Children.Add(notesToolbar);
-        Grid.SetRow(notesScroll, 1);
-        notesBlock.Children.Add(notesScroll);
-        var notesFrame = new Border
-        {
-            Child = notesBlock,
-            MaxHeight = 400,
-            CornerRadius = new CornerRadius(6),
-            Clip = new Microsoft.UI.Xaml.Media.RectangleGeometry { Rect = new Windows.Foundation.Rect(0, 0, 772, 400) },
-        };
-        notesFrame.SizeChanged += (_, e) =>
-            notesFrame.Clip = new Microsoft.UI.Xaml.Media.RectangleGeometry { Rect = new Windows.Foundation.Rect(0, 0, e.NewSize.Width, e.NewSize.Height) };
+        notes.Element.Id("sheet-notes", L10n.Get("Sheet_DescriptionPlaceholder"));
         var properties = new FlowPanel { Spacing = 6 };
         var createsMore = new ToggleSwitch { OnContent = L10n.Get("Sheet_CreateMore"), OffContent = L10n.Get("Sheet_CreateMore"), IsOn = false }.Id("sheet-create-more");
 
@@ -156,16 +158,34 @@ public static class TaskSheet
             return false;
         }
 
+        Button? saveButton = dialog is null
+            ? Ui.Button(L10n.Get("Common_Save"), () => { if (Finish()) close(); }, accent: true).Id("task-save")
+            : null;
+        void SyncCanFinish()
+        {
+            var can = CanFinish();
+            if (dialog is not null) dialog.IsPrimaryButtonEnabled = can;
+            if (saveButton is not null) saveButton.IsEnabled = can;
+        }
+        void FocusTitle()
+        {
+            title.Focus(FocusState.Programmatic);
+            title.DispatcherQueue.TryEnqueue(() =>
+            {
+                if (title.IsLoaded) title.Focus(FocusState.Programmatic);
+            });
+        }
+
         var isTitleComposing = Ui.TrackComposition(title, () =>
         {
             draft.Title = title.Text;
-            dialog.IsPrimaryButtonEnabled = CanFinish();
+            SyncCanFinish();
         });
         title.TextChanged += (_, _) =>
         {
             if (isTitleComposing()) return;
             draft.Title = title.Text;
-            dialog.IsPrimaryButtonEnabled = CanFinish();
+            SyncCanFinish();
         };
         title.KeyDown += (_, e) =>
         {
@@ -173,26 +193,14 @@ public static class TaskSheet
             // Unhandled, Enter would press the dialog's default button with the title from before composing.
             e.Handled = true;
             if (isTitleComposing()) return;
-            if (Finish()) dialog.Hide();
+            if (Finish()) close();
         };
-        dialog.Opened += (_, _) =>
-        {
-            title.Focus(FocusState.Programmatic);
-            dialog.DispatcherQueue.TryEnqueue(() =>
-            {
-                if (title.IsLoaded) title.Focus(FocusState.Programmatic);
-            });
-        };
-        dialog.IsPrimaryButtonEnabled = CanFinish();
-        dialog.PrimaryButtonClick += (_, e) =>
-        {
-            if (!Finish()) e.Cancel = true;
-        };
+        SyncCanFinish();
         var save = new KeyboardAccelerator { Key = VirtualKey.Enter, Modifiers = VirtualKeyModifiers.Control };
         save.Invoked += (_, e) =>
         {
             e.Handled = true;
-            if (Finish()) dialog.Hide();
+            if (Finish()) close();
         };
 
         var header = Ui.Row(6,
@@ -201,15 +209,6 @@ public static class TaskSheet
             project is null ? null : Ui.Icon(L10n.Chevron(), 9, Ui.TextTertiary),
             Ui.Text(heading, 14, FontWeights.SemiBold));
         RenderProperties();
-        var content = Ui.Column(14,
-            header,
-            title,
-            notesFrame,
-            properties,
-            new Border { Height = 1, Background = Ui.Divider },
-            isEditing ? null : createsMore);
-        content.Width = 772;
-        content.KeyboardAccelerators.Add(save);
         void Capture()
         {
             draft.Title = title.Text;
@@ -227,7 +226,7 @@ public static class TaskSheet
             draft.ModuleId == saved.ModuleId &&
             draft.LabelIds.SetEquals(saved.LabelIds);
 
-        dialog.Tag = new SheetSession
+        var session = new SheetSession
         {
             IsClean = Clean,
             NotesEditing = () => notes.IsEditing,
@@ -237,8 +236,109 @@ public static class TaskSheet
             Capture = Capture,
             Save = Finish,
         };
-        dialog.Content = content;
-        return dialog;
+
+        if (dialog is null)
+        {
+            var page = new Grid { Background = Ui.SolidLayer, Padding = new Thickness(32, 16, 32, 24) }
+                .Id("task-page", L10n.Format("Sheet_EditAccessibleName", heading));
+            page.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            page.RowDefinitions.Add(new RowDefinition());
+            var bar = new Grid { Margin = new Thickness(0, 0, 0, 20) };
+            bar.ColumnDefinitions.Add(new ColumnDefinition());
+            bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            header.VerticalAlignment = VerticalAlignment.Center;
+            bar.Children.Add(header);
+            var collapseButton = collapse is null
+                ? null
+                : Ui.IconButton("", L10n.Get("Sheet_CollapseWindowTip"), collapse, 12)
+                    .Id("task-collapse-window", L10n.Get("Sheet_CollapseWindowTip"));
+            var cancelButton = Ui.Button(L10n.Get("Common_Cancel"), () =>
+            {
+                if (leave is not null) leave(session);
+                else close();
+            }).Id("task-cancel");
+            var actions = Ui.Row(8, collapseButton, cancelButton, saveButton);
+            Grid.SetColumn(actions, 1);
+            bar.Children.Add(actions);
+            page.Children.Add(bar);
+
+            var fields = Ui.Column(20, title, properties, new Border { Height = 1, Background = Ui.Divider }, notes.Element);
+            fields.MaxWidth = 960;
+            var scroll = new ScrollViewer { Content = fields, HorizontalContentAlignment = HorizontalAlignment.Stretch };
+            Grid.SetRow(scroll, 1);
+            page.Children.Add(scroll);
+            page.KeyboardAccelerators.Add(save);
+            page.Loaded += (_, _) => FocusTitle();
+            page.PreviewKeyDown += (_, e) =>
+            {
+                if (e.Key != VirtualKey.Escape || Microsoft.UI.Xaml.Media.VisualTreeHelper.GetOpenPopupsForXamlRoot(page.XamlRoot).Count > 0) return;
+                e.Handled = true;
+                if (session.NotesLinkOpen()) session.CancelNotesLink();
+                else if (session.NotesEditing()) session.EndNotes();
+                else if (leave is not null) leave(session);
+                else close();
+            };
+            page.Tag = session;
+            return page;
+        }
+
+        var notesScroll = new ScrollViewer
+        {
+            Content = notes.Element,
+            MaxHeight = 360,
+            HorizontalScrollMode = ScrollMode.Disabled,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollMode = ScrollMode.Auto,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+        };
+        var notesBlock = new Grid();
+        notesBlock.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        notesBlock.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        var notesToolbar = notes.DetachToolbar();
+        notesBlock.Children.Add(notesToolbar);
+        Grid.SetRow(notesScroll, 1);
+        notesBlock.Children.Add(notesScroll);
+        var notesFrame = new Border
+        {
+            Child = notesBlock,
+            MaxHeight = 400,
+            CornerRadius = new CornerRadius(6),
+            Clip = new Microsoft.UI.Xaml.Media.RectangleGeometry { Rect = new Windows.Foundation.Rect(0, 0, 772, 400) },
+        };
+        notesFrame.SizeChanged += (_, e) =>
+            notesFrame.Clip = new Microsoft.UI.Xaml.Media.RectangleGeometry { Rect = new Windows.Foundation.Rect(0, 0, e.NewSize.Width, e.NewSize.Height) };
+        dialog.Opened += (_, _) => FocusTitle();
+        dialog.PrimaryButtonClick += (_, e) =>
+        {
+            if (!Finish()) e.Cancel = true;
+        };
+
+        FrameworkElement headerRow = header;
+        if (isEditing && expand is not null)
+        {
+            var bar = new Grid();
+            bar.ColumnDefinitions.Add(new ColumnDefinition());
+            bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            header.VerticalAlignment = VerticalAlignment.Center;
+            bar.Children.Add(header);
+            var expandButton = Ui.IconButton("", L10n.Get("Sheet_ExpandPageTip"), () => { Capture(); expand(); }, 12)
+                .Id("sheet-expand-page", L10n.Get("Sheet_ExpandPageTip"));
+            Grid.SetColumn(expandButton, 1);
+            bar.Children.Add(expandButton);
+            headerRow = bar;
+        }
+
+        var content = Ui.Column(14,
+            headerRow,
+            title,
+            notesFrame,
+            properties,
+            new Border { Height = 1, Background = Ui.Divider },
+            isEditing ? null : createsMore);
+        content.Width = 772;
+        content.KeyboardAccelerators.Add(save);
+        dialog.Tag = session;
+        return content;
     }
 
     public sealed class SheetSession

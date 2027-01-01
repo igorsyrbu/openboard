@@ -16,10 +16,14 @@ public sealed class Presenter
     private string? shownKey;
     private bool isPlainDialogOpen;
     private bool promptUnsaved;
+    private bool switchingTaskMode;
+    private bool isTaskPageOpen;
+    private bool preferTaskPage;
+    private string? taskPageKey;
     private TaskSheet.SheetSession? sheetSession;
     private TaskDraft? sheetBaseline;
     private readonly ConditionalWeakTable<ContentDialog, object> preparedDialogs = new();
-    public bool IsOpen => current is not null || isPlainDialogOpen;
+    public bool IsOpen => current is not null || isPlainDialogOpen || isTaskPageOpen;
     private readonly InfoBar errorBar = new() { Severity = InfoBarSeverity.Error, IsClosable = true, MaxWidth = 560 };
 
     public Presenter(MainWindow shell)
@@ -61,15 +65,34 @@ public sealed class Presenter
     {
         if (shell.Root.XamlRoot is null || isPlainDialogOpen) return;
         var wanted = WantedKey();
+        if (isTaskPageOpen)
+        {
+            if (wanted == taskPageKey && preferTaskPage) return;
+            CloseTaskPage(clearModel: false, resetMode: wanted != taskPageKey, clearBaseline: wanted != taskPageKey);
+        }
         if (wanted == shownKey) return;
         if (current is not null)
         {
             current.Hide();
             return;
         }
-        if (wanted is null) return;
-        if (Model.OpenPresentation == Presentation.NewTask && Model.TaskDraft is { } draft && sheetBaseline is null)
-            sheetBaseline = draft with { LabelIds = new HashSet<string>(draft.LabelIds) };
+        if (wanted is null)
+        {
+            preferTaskPage = false;
+            sheetBaseline = null;
+            return;
+        }
+        if (Model.OpenPresentation == Presentation.NewTask && Model.TaskDraft is { } draft)
+        {
+            if (sheetBaseline is null)
+                sheetBaseline = draft with { LabelIds = new HashSet<string>(draft.LabelIds) };
+            if (preferTaskPage && draft.EditingTaskId is not null)
+            {
+                ShowTaskPage(draft, wanted);
+                return;
+            }
+            preferTaskPage = false;
+        }
         var dialog = Build();
         if (dialog is null) return;
         Show(dialog, wanted);
@@ -77,7 +100,11 @@ public sealed class Presenter
 
     private ContentDialog? Build() => Model.OpenPresentation switch
     {
-        Presentation.NewTask when Model.TaskDraft is { } draft => TaskSheet.Build(shell, draft, sheetBaseline),
+        Presentation.NewTask when Model.TaskDraft is { } draft => TaskSheet.Build(
+            shell,
+            draft,
+            sheetBaseline,
+            expand: draft.EditingTaskId is not null ? ExpandCurrentSheetToPage : null),
         Presentation.ManageProjects => Dialogs.ManageProjects(shell),
         Presentation.Archive when Model.ArchiveProjectId is { } id => Dialogs.Archive(shell, id),
         Presentation.ProjectSettings when Model.ProjectBeingEdited is { } project => ProjectSettingsDialog.Build(shell, project),
@@ -110,7 +137,12 @@ public sealed class Presenter
         {
         }
         current = null;
-        if (promptUnsaved && sheetSession is { } session)
+        if (switchingTaskMode)
+        {
+            switchingTaskMode = false;
+            promptUnsaved = false;
+        }
+        else if (promptUnsaved && sheetSession is { } session)
         {
             promptUnsaved = false;
             session.Capture();
@@ -125,9 +157,81 @@ public sealed class Presenter
             }
         }
         else if (WantedKey() == key) ClearModel(key);
-        else if (key.StartsWith("task:", StringComparison.Ordinal)) sheetBaseline = null;
+        else if (key.StartsWith("task:", StringComparison.Ordinal))
+        {
+            preferTaskPage = false;
+            sheetBaseline = null;
+        }
         sheetSession = null;
         shownKey = null;
+        shell.Invalidate();
+    }
+
+    private void ExpandCurrentSheetToPage()
+    {
+        preferTaskPage = true;
+        switchingTaskMode = true;
+        current?.Hide();
+    }
+
+    private void ShowTaskPage(TaskDraft draft, string key)
+    {
+        isTaskPageOpen = true;
+        taskPageKey = key;
+        var page = TaskSheet.BuildPage(
+            shell,
+            draft,
+            sheetBaseline,
+            close: () => CloseTaskPage(clearModel: true, resetMode: true),
+            leave: LeaveTaskPage,
+            collapse: CollapseTaskPageToSheet);
+        sheetSession = page.Tag as TaskSheet.SheetSession;
+        shell.SetTaskPage(page);
+    }
+
+    private void CollapseTaskPageToSheet()
+    {
+        if (!isTaskPageOpen) return;
+        var session = sheetSession;
+        session?.Capture();
+        CloseTaskPage(clearModel: false, resetMode: true);
+    }
+
+    private void LeaveTaskPage(TaskSheet.SheetSession session)
+    {
+        if (session.IsClean())
+        {
+            CloseTaskPage(clearModel: true, resetMode: true);
+            return;
+        }
+        _ = AskThenCloseTaskPage(session);
+    }
+
+    private async Task AskThenCloseTaskPage(TaskSheet.SheetSession session)
+    {
+        if (isPlainDialogOpen) return;
+        var choice = await ShowDialog(UnsavedDialog());
+        if (!isTaskPageOpen) return;
+        if (choice == ContentDialogResult.Primary)
+        {
+            if (session.Save()) CloseTaskPage(clearModel: true, resetMode: true);
+        }
+        else if (choice == ContentDialogResult.Secondary)
+        {
+            CloseTaskPage(clearModel: true, resetMode: true);
+        }
+    }
+
+    private void CloseTaskPage(bool clearModel, bool resetMode, bool clearBaseline = false)
+    {
+        if (!isTaskPageOpen) return;
+        isTaskPageOpen = false;
+        taskPageKey = null;
+        sheetSession = null;
+        if (resetMode) preferTaskPage = false;
+        shell.SetTaskPage(null);
+        if (clearModel) Model.TaskDraft = null;
+        if (clearModel || clearBaseline) sheetBaseline = null;
         shell.Invalidate();
     }
 
@@ -137,6 +241,7 @@ public sealed class Presenter
         {
             case "task":
                 Model.TaskDraft = null;
+                preferTaskPage = false;
                 sheetBaseline = null;
                 break;
             case "manage": Model.IsManagingProjects = false; break;

@@ -66,8 +66,10 @@ public sealed class MainWindow : Window
     private readonly SpringAnimation sidebarMotion = new();
     private readonly TranslateTransform sidebarPosition = new();
     private readonly Border pageCard = new();
+    private readonly Border taskPageHost = new() { Visibility = Visibility.Collapsed };
     private readonly Grid pageGrid = new();
     private readonly ContentControl pageHost = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch };
+    public bool IsEditingTask => taskPageHost.Visibility == Visibility.Visible;
     private readonly ColumnDefinition inspectorColumn = new() { Width = new GridLength(0) };
     private readonly Canvas inspectorHost = new() { Visibility = Visibility.Collapsed };
     private readonly RectangleGeometry inspectorClip = new();
@@ -424,6 +426,8 @@ public sealed class MainWindow : Window
         Grid.SetRow(welcome.Element, 1);
         welcome.Element.Visibility = Visibility.Collapsed;
         Root.Children.Add(welcome.Element);
+        Grid.SetRow(taskPageHost, 1);
+        Root.Children.Add(taskPageHost);
         Grid.SetRowSpan(Overlay, 2);
         Root.Children.Add(Overlay);
         SyncShortcuts();
@@ -535,6 +539,31 @@ public sealed class MainWindow : Window
         titleBarEndInset.Width = new GridLength(rtl ? left : right);
     }
 
+    internal void SetTaskPage(FrameworkElement? content)
+    {
+        taskPageHost.Child = content;
+        var visible = content is not null;
+        taskPageHost.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        var chrome = visible ? Visibility.Collapsed : Visibility.Visible;
+        sidebarToggleButton.Visibility = chrome;
+        menuBar.Visibility = chrome;
+        palette.TitleBarButton().Visibility = chrome;
+        if (visible)
+        {
+            body.Visibility = Visibility.Collapsed;
+            welcome.Element.Visibility = Visibility.Collapsed;
+            UpdateProjectScrollSurface(false);
+            UpdateTitleBarRegions();
+        }
+        else
+        {
+            body.Visibility = Model.IsShowingWelcome ? Visibility.Collapsed : Visibility.Visible;
+            welcome.Element.Visibility = Model.IsShowingWelcome ? Visibility.Visible : Visibility.Collapsed;
+            // Defer region calculation until the restored title-bar controls finish layout.
+            DispatcherQueue.TryEnqueue(UpdateTitleBarRegions);
+        }
+    }
+
     private void UpdateTitleBarRegions()
     {
         UpdateTitleBarInsets();
@@ -546,7 +575,8 @@ public sealed class MainWindow : Window
             return new RectInt32((int)(bounds.X * scale), (int)(bounds.Y * scale), (int)(bounds.Width * scale), (int)(bounds.Height * scale));
         }
         var source = InputNonClientPointerSource.GetForWindowId(AppWindow.Id);
-        source.SetRegionRects(NonClientRegionKind.Passthrough, new[] { Rect(sidebarToggleButton), Rect(menuBar), Rect(palette.TitleBarButton()) });
+        source.SetRegionRects(NonClientRegionKind.Passthrough,
+            IsEditingTask ? Array.Empty<RectInt32>() : new[] { Rect(sidebarToggleButton), Rect(menuBar), Rect(palette.TitleBarButton()) });
     }
 
     public void UpdateChromeTheme()
@@ -637,6 +667,15 @@ public sealed class MainWindow : Window
         pageCard.BorderThickness = new Thickness(showsFrame ? 1 : 0);
 
         Backdrop.Render();
+        if (IsEditingTask)
+        {
+            welcome.Element.Visibility = Visibility.Collapsed;
+            body.Visibility = Visibility.Collapsed;
+            if (Model.OpenPresentation is not null || presenter is not null) EnsurePresenter().Sync();
+            palette.Sync();
+            UpdateProjectScrollSurface(false);
+            return;
+        }
         if (Model.IsShowingWelcome)
         {
             body.Visibility = Visibility.Collapsed;
