@@ -262,11 +262,25 @@ fn dispatch(store: &ProjectStore, method: &str, args: &Value) -> Result<Result<V
         "delete_lane" => to_json(store.delete_lane(a.get("id")?, a.get("move_tasks_to")?)),
 
         "tasks" => to_json(store.tasks(a.get("project_id")?)),
+        "task" => to_json(store.task(a.get("id")?)),
+        "task_details" => to_json(store.task_details(&a.get::<String>("task_id")?)),
         "create_task" => to_json(store.create_task_with_parent(
             a.get("lane_id")?,
             a.get("title")?,
             a.get("at_top")?,
             a.optional("parent_id")?,
+        )),
+        "create_task_with_details" => to_json(store.create_task_with_details(
+            a.get("lane_id")?,
+            a.get("title")?,
+            a.optional("notes")?.unwrap_or_default(),
+            a.optional("kind")?.unwrap_or(crate::model::TaskKind::Task),
+            a.optional("priority")?.unwrap_or(crate::model::Priority::NoPriority),
+            a.optional("due_date")?,
+            a.optional("module_id")?,
+            a.optional("label_ids")?.unwrap_or_default(),
+            a.optional("parent_id")?,
+            a.optional("at_top")?.unwrap_or(false),
         )),
         "update_task" => {
             // Older clients (including the Windows UI) do not serialize commit fields.
@@ -857,5 +871,41 @@ mod tests {
         drop(dst);
         drop(store);
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn exposes_task_create_with_details_and_task_details_over_ffi() {
+        let store = store();
+        let project = ok(call(&store, "create_project", &json!({ "name": "Perf" })));
+        let lanes = ok(call(&store, "lanes", &json!({ "project_id": project["id"] })));
+        let label =
+            ok(call(&store, "create_label", &json!({ "project_id": project["id"], "name": "Fast", "color": "teal" })));
+
+        assert!(ok(call(&store, "task", &json!({ "id": "missing" }))).is_null());
+        assert!(ok(call(&store, "task_details", &json!({ "task_id": "missing" }))).is_null());
+
+        let created = ok(call(
+            &store,
+            "create_task_with_details",
+            &json!({
+                "lane_id": lanes[1]["id"],
+                "title": "Single tx",
+                "notes": "Body",
+                "kind": "feature",
+                "priority": "high",
+                "label_ids": [label["id"]],
+                "at_top": true
+            }),
+        ));
+        let fetched = ok(call(&store, "task", &json!({ "id": created["id"] })));
+        assert_eq!(fetched["title"], "Single tx");
+        assert_eq!(fetched["notes"], "Body");
+        assert_eq!(fetched["label_ids"], json!([label["id"]]));
+
+        let details = ok(call(&store, "task_details", &json!({ "task_id": created["id"] })));
+        assert_eq!(details["links"], json!([]));
+        assert_eq!(details["outside_links"], json!([]));
+        assert_eq!(details["attachments"], json!([]));
+        assert_eq!(details["history"].as_array().unwrap().len(), 1);
     }
 }
