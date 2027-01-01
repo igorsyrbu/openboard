@@ -147,7 +147,8 @@ pub struct App {
     pub preview: RefCell<Option<Project>>,
     /// Runs the connectors while the app is open, unless `openboard connector serve` does.
     pub hub: Arc<ConnectorHub>,
-    pub runs_connectors: bool,
+    /// False while `serve` does. The connectors window tries again.
+    pub runs_connectors: Cell<bool>,
     pub connector_calls: RefCell<dialogs::connectors::Calls>,
     css: gtk::CssProvider,
     last_css: RefCell<String>,
@@ -666,7 +667,7 @@ fn build(application: &gtk::Application) {
     load_settings(&mut state, &win);
     assets::ensure_icon(&state.icon);
     let hub = ConnectorHub::new(store.clone(), store_path.clone());
-    let runs_connectors = hub.start();
+    let runs_connectors = Cell::new(hub.start());
     let app = Rc::new(App {
         store,
         store_path,

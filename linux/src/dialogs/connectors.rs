@@ -31,6 +31,8 @@ pub struct Calls {
 
 struct Manager {
     app: A,
+    /// Says that `openboard connector serve` runs the connectors, while it does.
+    served: gtk::Label,
     window: glib::WeakRef<gtk::Window>,
     list: gtk::Box,
     shown: RefCell<Vec<ConnectorInfo>>,
@@ -72,6 +74,7 @@ pub(crate) fn show(app: &A, parent: Option<&gtk::Window>) {
     let list = ui::vbox(10);
     let manager = Rc::new(Manager {
         app: app.clone(),
+        served: ui::wrapped(tr!("`openboard connector serve` runs them now."), "dim small", 70),
         window: window.downgrade(),
         list: list.clone(),
         shown: RefCell::default(),
@@ -83,9 +86,8 @@ pub(crate) fn show(app: &A, parent: Option<&gtk::Window>) {
     body.append(
         &gtk::ScrolledWindow::builder().child(&list).vexpand(true).hscrollbar_policy(gtk::PolicyType::Never).build(),
     );
-    if !app.runs_connectors {
-        body.append(&ui::wrapped(tr!("`openboard connector serve` runs them now."), "dim small", 70));
-    }
+    body.append(&manager.served);
+    manager.take_over();
     body.append(&ui::wrapped(
         tr!(
             "A connector is a program in a folder, with a connector.json that says what it asks for. It runs as you, with only the permissions you agreed to."
@@ -122,6 +124,9 @@ pub(crate) fn show(app: &A, parent: Option<&gtk::Window>) {
         if manager.open_window().is_none() {
             return glib::ControlFlow::Break;
         }
+        if manager.take_over() {
+            manager.load();
+        }
         manager.load_if_changed();
         glib::ControlFlow::Continue
     });
@@ -138,6 +143,15 @@ impl Manager {
             Some(window) => gtk::AlertDialog::builder().message(message).modal(true).build().show(Some(&window)),
             None => self.app.error(message),
         }
+    }
+
+    /// Runs the connectors from here on if `openboard connector serve` did and has stopped.
+    fn take_over(&self) -> bool {
+        let runs = &self.app.runs_connectors;
+        let taken = !runs.get() && self.app.hub.start();
+        runs.set(runs.get() || taken);
+        self.served.set_visible(!runs.get());
+        taken
     }
 
     /// Leaves the rows alone when nothing changed, so selected text stays selected.
@@ -654,7 +668,7 @@ impl Row {
         let stoppable = info.running && !busy;
         self.stop.set_visible(stoppable);
         self.run.set_visible(!stoppable);
-        self.run.set_sensitive(app.runs_connectors && !busy && info.missing.is_empty());
+        self.run.set_sensitive(app.runs_connectors.get() && !busy && info.missing.is_empty());
         self.switch.set_sensitive(!busy);
         self.more.set_sensitive(!busy);
     }
