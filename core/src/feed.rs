@@ -287,6 +287,7 @@ struct SyncedTaskRef<'a> {
     status: crate::model::TaskStatus,
     priority: crate::model::Priority,
     due_date: &'a Option<String>,
+    repeat_rule: &'a str,
     sort_order: i64,
     created_at: i64,
     completed_at: Option<i64>,
@@ -317,6 +318,7 @@ pub(crate) fn record_task_create(
         status: task.status,
         priority: task.priority,
         due_date: &task.due_date,
+        repeat_rule: &task.repeat_rule,
         sort_order: task.sort_order,
         created_at: task.created_at,
         completed_at: task.completed_at,
@@ -360,6 +362,7 @@ pub(crate) fn record_task_diff(
     diff!("status", &before.status, &after.status);
     diff!("priority", &before.priority, &after.priority);
     diff!("due_date", &before.due_date, &after.due_date);
+    diff!("repeat_rule", &before.repeat_rule, &after.repeat_rule);
     diff!("created_at", &before.created_at, &after.created_at);
     diff!("completed_at", &before.completed_at, &after.completed_at);
     diff!("commit_id", &before.commit_id, &after.commit_id);
@@ -547,6 +550,7 @@ mod tests {
             status: TaskStatus::Todo,
             priority: Priority::Low,
             due_date: None,
+            repeat_rule: String::new(),
             sort_order: 1,
             created_at: 1_700_000_000_000,
             completed_at: None,
@@ -566,6 +570,7 @@ mod tests {
         updated.title = "Updated".into();
         updated.priority = Priority::Urgent;
         updated.due_date = Some("2026-12-31".into());
+        updated.repeat_rule = "weekly".into();
         updated.parent_id = Some("t-0".into());
         updated.sort_order = 9; // apart
         updated.label_ids = vec!["lbl-2".into()]; // apart

@@ -40,6 +40,7 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
     add_attachments,
     add_task_parent,
     add_task_time_entries,
+    add_task_repeat,
 ];
 
 pub(crate) const DEFAULT_LANES: [(&str, TaskStatus); 4] = [
@@ -57,7 +58,7 @@ const LANE_COLUMNS: &str = "id, project_id, name, status, sort_order";
 const TASK_COLUMNS: &str = "t.id, t.project_id, t.lane_id, t.title, t.notes, t.status, t.priority, t.due_date, \
      t.sort_order, t.created_at, t.completed_at, t.number, \
      (SELECT group_concat(tl.label_id, ',') FROM task_label tl WHERE tl.task_id = t.id), \
-     t.kind, t.cycle_id, t.module_id, t.archived_at, t.agent, t.agent_session, t.agent_claim, t.commit_id, t.commit_date, t.parent_id";
+     t.kind, t.cycle_id, t.module_id, t.archived_at, t.agent, t.agent_session, t.agent_claim, t.commit_id, t.commit_date, t.parent_id, t.repeat_rule";
 
 pub(crate) fn prepare(conn: &Connection) -> Result<(), CoreError> {
     // Ensure migrations never emit change_feed rows even if a connection address is reused.
@@ -436,6 +437,11 @@ fn add_attachments(conn: &Connection) -> Result<(), CoreError> {
         ",
     )?;
     Ok(())
+}
+
+/// How a task repeats, in words (see `repeat`); empty when it doesn't.
+fn add_task_repeat(conn: &Connection) -> Result<(), CoreError> {
+    add_column(conn, "task", "repeat_rule", "TEXT NOT NULL DEFAULT ''")
 }
 
 const ATTACHMENT_COLUMNS: &str = "id, task_id, filename, storage_key, mime_type, size_bytes, created_at";
@@ -1210,6 +1216,11 @@ pub(crate) fn now_millis() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or_default()
 }
 
+/// Today's date on this computer, as `YYYY-MM-DD`.
+pub(crate) fn today(conn: &Connection) -> Result<String, CoreError> {
+    Ok(conn.query_row("SELECT date('now', 'localtime')", [], |row| row.get(0))?)
+}
+
 pub(crate) fn new_id() -> String {
     uuid::Uuid::new_v4().to_string()
 }
@@ -1288,6 +1299,7 @@ fn task_from_row(row: &Row) -> rusqlite::Result<TaskItem> {
         commit_id: row.get(20)?,
         commit_date: row.get(21)?,
         parent_id: row.get(22)?,
+        repeat_rule: row.get(23)?,
     })
 }
 
@@ -1670,8 +1682,8 @@ pub(crate) fn write_task(conn: &Connection, task: &TaskItem) -> Result<(), CoreE
     conn.prepare_cached(
         "INSERT INTO task (id, project_id, lane_id, title, notes, status, priority, due_date, sort_order,
                            created_at, completed_at, number, kind, cycle_id, module_id, archived_at,
-                           agent, agent_session, commit_id, commit_date, parent_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)
+                           agent, agent_session, commit_id, commit_date, parent_id, repeat_rule)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)
          ON CONFLICT (id) DO UPDATE SET
              project_id = excluded.project_id, lane_id = excluded.lane_id, title = excluded.title,
              notes = excluded.notes, status = excluded.status, priority = excluded.priority,
@@ -1679,7 +1691,8 @@ pub(crate) fn write_task(conn: &Connection, task: &TaskItem) -> Result<(), CoreE
              created_at = excluded.created_at, completed_at = excluded.completed_at,
              number = excluded.number, kind = excluded.kind, cycle_id = excluded.cycle_id,
              module_id = excluded.module_id, archived_at = excluded.archived_at,
-             commit_id = excluded.commit_id, commit_date = excluded.commit_date, parent_id = excluded.parent_id",
+             commit_id = excluded.commit_id, commit_date = excluded.commit_date, parent_id = excluded.parent_id,
+             repeat_rule = excluded.repeat_rule",
     )?
     .execute(params![
         task.id,
@@ -1702,7 +1715,8 @@ pub(crate) fn write_task(conn: &Connection, task: &TaskItem) -> Result<(), CoreE
         task.agent_session,
         task.commit_id,
         task.commit_date,
-        task.parent_id
+        task.parent_id,
+        task.repeat_rule
     ])?;
     Ok(())
 }

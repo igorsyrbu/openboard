@@ -49,6 +49,29 @@ final class BoardMoveWriterTests: XCTestCase {
         XCTAssertEqual(try store.tasks(projectId: project.id), before)
     }
 
+    /// Finishing an item that repeats makes the next one in the store: the board shows it right after the drop.
+    @MainActor func testFinishingARepeatingItemShowsTheNextOne() async throws {
+        let store = try ProjectStore.open(path: ":memory:")
+        let project = try store.createProject(name: "Regression")
+        let lanes = try store.lanes(projectId: project.id)
+        let source = try XCTUnwrap(lanes.first { $0.status == .todo })
+        let target = try XCTUnwrap(lanes.first { $0.status == .done })
+        var task = try store.createTask(laneId: source.id, title: "Review", atTop: false)
+        task.repeatRule = "weekly"
+        task.dueDate = "2099-01-05"
+        task = try store.updateTask(task: task)
+        let suite = "OpenBoard-tests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = AppModel(store: store, storePath: ":memory:", defaults: defaults)
+        model.destination = .project(project.id)
+        let revision = model.taskRevision
+        let saved = try await model.boardMoveWriter.move(task.id, to: target.id, at: 0).get()
+        model.acceptBoardMove(saved, ifUnchangedSince: revision)
+        XCTAssertEqual(model.tasks(in: target).map(\.id), [task.id])
+        XCTAssertEqual(model.tasks(in: source).map(\.dueDate), ["2099-01-12"])
+    }
+
     @MainActor func testPublishingMovePreservesOtherEdits() async throws {
         let store = try ProjectStore.open(path: ":memory:")
         let project = try store.createProject(name: "Regression")

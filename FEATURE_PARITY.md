@@ -22,14 +22,14 @@ in any app; every ❌ below is an absent feature, not a broken one.
 
 ## Summary
 
-Counts generated mechanically from the tables below (150 feature rows; a cell's first
+Counts generated mechanically from the tables below (151 feature rows; a cell's first
 symbol decides it, so "❌ GUI · ✅ CLI" counts as ❌).
 
 | Platform | ✅ Full | ◐ Partial | ❌ Missing in GUI | Rows |
 |---|---|---|---|---|
-| macOS | 113 | 17 | 20 | 150 |
-| Windows | 112 | 22 | 16 | 150 |
-| Linux | 39 | 57 | 54 | 150 |
+| macOS | 113 | 17 | 21 | 151 |
+| Windows | 112 | 22 | 17 | 151 |
+| Linux | 39 | 57 | 55 | 151 |
 
 Headline gaps:
 
@@ -120,6 +120,7 @@ Headline gaps:
 | Status/Type/Priority/Module editing in panel | ✅ status moves task to top of lane | ✅ status moves task to top of lane | ◐ status moves task to end of lane, not the top |
 | Labels editor in panel | ✅ chips + "+" toggle menu | ✅ chips + toggle menu | ✅ checkboxes, saved when popover closes |
 | Due date editing | ✅ calendar picker with Today / No Due Date in panel; quick presets in sheet | ✅ calendar, Today and clear in panel; presets in sheet | ◐ calendar with Today, Clear and keyboard entry in the panel, no sheet presets |
+| Repeat an item (daily, weekdays, weekly, every N weeks, monthly) | ❌ CLI (`--repeat`); finishing one shows the next | ❌ CLI (`--repeat`); finishing one shows the next | ❌ CLI (`--repeat`); finishing one shows the next |
 | Created/Completed timestamps in panel | ◐ Completed and Committed rows; Created only in History | ✅ Created, Updated, Completed | ◐ Created only |
 | New/Edit work-item sheet | ✅ 820pt; due date presets only (no calendar) | ◐ 820–900pt; due date presets only; no commit field | ◐ 520px create-only dialog (no edit mode); no labels or commit fields; free-text due; create-then-update in two steps, always at the lane end |
 | Ask before discarding unsaved edits in the sheet | ❌ Cancel and Esc discard at once | ✅ Save / Discard / Cancel on Cancel, Esc, or an outside click | ❌ Cancel and Esc close the create dialog at once |
@@ -274,6 +275,8 @@ binary on all three platforms, and the GUIs above simply don't expose them.
 - **Time tracking:** logged time and one running timer per device (`log_time`, `start_timer`,
   `stop_timer`, `list_time` in the CLI, MCP, and C ABI). Deleting an entry (`time-delete`) is on the
   command and the C ABI, not in MCP. Entries sync, export, and can be restored; no GUI shows or starts them.
+- **Repeating items:** `repeat_rule` is set with `--repeat` or MCP `repeat` only. Finishing an item in
+  any app makes the next one.
 - **Batch:** `openboard batch` (one transaction, `$N.field` references) — CLI/connector only.
 - **Queries for agents:** `next` (the top open To Do item) and `tasks --parent`; no GUI has them.
 - **Folder exports:** `export_bundle`, `export_project_bundle`, and `import_bundle` (the data with its
