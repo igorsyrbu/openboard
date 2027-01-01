@@ -3332,6 +3332,34 @@ mod tests {
     }
 
     #[test]
+    fn next_task_skips_cross_project_blockers_and_unblocks_on_archive() {
+        let store = ProjectStore::open(":memory:".into()).unwrap();
+        let demo = store.create_project("Demo".into()).unwrap();
+        store.update_project(Project { key: "DEMO".into(), ..demo }).unwrap();
+        let ops = store.create_project("Ops".into()).unwrap();
+        store.update_project(Project { key: "OPS".into(), ..ops }).unwrap();
+
+        call(
+            &store,
+            "create_task",
+            &json!({ "project": "DEMO", "title": "Blocked high", "status": "todo", "priority": "high" }),
+        )
+        .unwrap();
+        call(&store, "create_task", &json!({ "project": "OPS", "title": "External blocker", "status": "doing" }))
+            .unwrap();
+        call(&store, "link_task", &json!({ "id": "OPS-1", "kind": "blocks", "target": "DEMO-1" })).unwrap();
+
+        // Cross-project blocker keeps DEMO-1 out of next_task for both scoped and global queries.
+        assert_eq!(call(&store, "next_task", &json!({ "project": "DEMO" })).unwrap(), Value::Null);
+        assert_eq!(call(&store, "next_task", &json!({})).unwrap(), Value::Null);
+
+        // Archiving the external blocker unblocks DEMO-1.
+        call(&store, "archive_task", &json!({ "id": "OPS-1" })).unwrap();
+        assert_eq!(call(&store, "next_task", &json!({ "project": "DEMO" })).unwrap()["id"], "DEMO-1");
+        assert_eq!(call(&store, "next_task", &json!({})).unwrap()["id"], "DEMO-1");
+    }
+
+    #[test]
     fn agents_attach_list_detach_and_show_attachments() {
         let root = std::env::temp_dir().join(format!("openboard-agent-attach-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
