@@ -1728,10 +1728,14 @@ pub(crate) fn task_ids_in_lane(conn: &Connection, lane_id: &str) -> Result<Vec<S
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
-pub(crate) fn task_ids_and_orders_in_lane(conn: &Connection, lane_id: &str) -> Result<Vec<(String, i64)>, CoreError> {
-    let mut statement =
-        conn.prepare_cached("SELECT id, sort_order FROM task WHERE lane_id = ?1 ORDER BY sort_order")?;
-    let rows = statement.query_map([lane_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+pub(crate) fn task_ids_and_orders_in_lane(
+    conn: &Connection,
+    lane_id: &str,
+) -> Result<Vec<(String, i64, bool)>, CoreError> {
+    let mut statement = conn.prepare_cached(
+        "SELECT id, sort_order, archived_at IS NOT NULL FROM task WHERE lane_id = ?1 ORDER BY sort_order",
+    )?;
+    let rows = statement.query_map([lane_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
@@ -1745,19 +1749,21 @@ pub(crate) fn next_task_sort_order(conn: &Connection, lane_id: &str, at_top: boo
     Ok(conn.prepare_cached(sql)?.query_row([lane_id], |row| row.get(0))?)
 }
 
-/// Places `task_id` at `index` inside `lane_id` in O(1) SQL UPDATEs whenever a gap or edge slot
-/// exists, falling back to selective renumbering only when inserting between adjacent sort_orders.
+/// Places `task_id` at visible `index` inside `lane_id` in O(1) SQL UPDATEs whenever a gap or edge
+/// slot exists, falling back to selective renumbering only when inserting between adjacent
+/// `sort_order`s. Archived rows stay in their relative positions without offsetting visible indices.
 pub(crate) fn place_task_in_lane_order(
     conn: &Connection,
     task_id: &str,
     lane_id: &str,
     project_id: &str,
     index: usize,
-    existing_in_lane: Vec<(String, i64)>,
+    existing_in_lane: Vec<(String, i64, bool)>,
 ) -> Result<i64, CoreError> {
-    let before_ids: Vec<String> = existing_in_lane.iter().map(|(id, _)| id.clone()).collect();
-    let others: Vec<(String, i64)> = existing_in_lane.into_iter().filter(|(id, _)| id != task_id).collect();
-    let pos = index.min(others.len());
+    let before_ids: Vec<String> = existing_in_lane.iter().map(|(id, _, _)| id.clone()).collect();
+    let others: Vec<(String, i64, bool)> = existing_in_lane.into_iter().filter(|(id, _, _)| id != task_id).collect();
+    let pos =
+        others.iter().enumerate().filter(|(_, (_, _, archived))| !archived).nth(index).map_or(others.len(), |(i, _)| i);
 
     let new_order = if others.is_empty() {
         Some(1i64)
@@ -1766,17 +1772,18 @@ pub(crate) fn place_task_in_lane_order(
     } else if pos == others.len() {
         others[others.len() - 1].1.checked_add(1)
     } else {
-        let prev = others[pos - 1].1;
-        let next = others[pos].1;
-        if next > prev + 1 { Some(prev + (next - prev) / 2) } else { None }
+        let prev = i128::from(others[pos - 1].1);
+        let next = i128::from(others[pos].1);
+        let diff = next - prev;
+        if diff > 1 { i64::try_from(prev + diff / 2).ok() } else { None }
     };
 
     let mut after_ids = Vec::with_capacity(others.len() + 1);
-    for (id, _) in &others[..pos] {
+    for (id, _, _) in &others[..pos] {
         after_ids.push(id.clone());
     }
     after_ids.push(task_id.to_string());
-    for (id, _) in &others[pos..] {
+    for (id, _, _) in &others[pos..] {
         after_ids.push(id.clone());
     }
 

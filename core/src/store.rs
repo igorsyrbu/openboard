@@ -4238,6 +4238,66 @@ mod tests {
     }
 
     #[test]
+    fn move_task_accounts_for_interleaved_archived_tasks() {
+        let primary = store();
+        let web = primary.create_project("Website".into()).unwrap();
+        let todo = lane(&primary, &web, TaskStatus::Todo);
+
+        let a = primary.create_task(todo.id.clone(), "A".into(), false).unwrap();
+        let b = primary.create_task(todo.id.clone(), "B".into(), false).unwrap();
+        let c = primary.create_task(todo.id.clone(), "C".into(), false).unwrap();
+        primary.archive_task(b.id.clone()).unwrap();
+        assert_eq!(titles_in(&primary, &todo), vec!["A", "C"]);
+
+        // Moving A to visible index 1 must place it after C, not before C because of archived B.
+        primary.move_task(a.id.clone(), todo.id.clone(), 1).unwrap();
+        assert_eq!(titles_in(&primary, &todo), vec!["C", "A"]);
+
+        // Moving C to visible index 1 swaps them back while keeping archived B ahead of A.
+        primary.move_task(c.id.clone(), todo.id.clone(), 1).unwrap();
+        assert_eq!(titles_in(&primary, &todo), vec!["A", "C"]);
+
+        primary.restore_task(b.id).unwrap();
+        assert_eq!(titles_in(&primary, &todo), vec!["B", "A", "C"]);
+    }
+
+    #[test]
+    fn move_task_handles_extreme_sort_order_bounds_without_overflow() {
+        let primary = store();
+        let web = primary.create_project("Website".into()).unwrap();
+        let todo = lane(&primary, &web, TaskStatus::Todo);
+
+        let low = primary.create_task(todo.id.clone(), "Low".into(), false).unwrap();
+        let high = primary.create_task(todo.id.clone(), "High".into(), false).unwrap();
+        let mid = primary.create_task(todo.id.clone(), "Mid".into(), false).unwrap();
+        {
+            let conn = primary.tests_connection();
+            conn.execute("UPDATE task SET sort_order = ?2 WHERE id = ?1", rusqlite::params![&low.id, i64::MIN])
+                .unwrap();
+            conn.execute("UPDATE task SET sort_order = ?2 WHERE id = ?1", rusqlite::params![&high.id, i64::MAX])
+                .unwrap();
+            conn.execute("UPDATE task SET sort_order = ?2 WHERE id = ?1", rusqlite::params![&mid.id, i64::MAX])
+                .unwrap();
+        }
+
+        // Midpoint between i64::MIN and i64::MAX must not overflow.
+        let moved = primary.move_task(mid.id.clone(), todo.id.clone(), 1).unwrap();
+        assert!(moved.sort_order > i64::MIN && moved.sort_order < i64::MAX);
+        assert_eq!(titles_in(&primary, &todo), vec!["Low", "Mid", "High"]);
+
+        // Adjacent extreme values near i64::MAX must fall back cleanly to renumbering.
+        {
+            let conn = primary.tests_connection();
+            conn.execute("UPDATE task SET sort_order = ?2 WHERE id = ?1", rusqlite::params![&low.id, i64::MAX - 1])
+                .unwrap();
+            conn.execute("UPDATE task SET sort_order = ?2 WHERE id = ?1", rusqlite::params![&high.id, i64::MAX])
+                .unwrap();
+        }
+        primary.move_task(mid.id, todo.id.clone(), 1).unwrap();
+        assert_eq!(titles_in(&primary, &todo), vec!["Low", "Mid", "High"]);
+    }
+
+    #[test]
     fn task_details_loads_links_attachments_and_history_in_one_call() {
         let root = std::env::temp_dir().join(format!("openboard-details-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
