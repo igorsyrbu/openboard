@@ -393,7 +393,12 @@ pub(crate) fn record_order(
     if before == after && !always {
         return Ok(());
     }
-    insert(conn, target, "order", field, &json!(before), &json!(after))
+    if actor(conn).is_none() {
+        return Ok(());
+    }
+    let old_json = serde_json::to_string(before).map_err(|error| CoreError::invalid(error.to_string()))?;
+    let new_json = serde_json::to_string(after).map_err(|error| CoreError::invalid(error.to_string()))?;
+    insert_json(conn, target, "order", field, &old_json, &new_json)
 }
 
 /// A task's labels, as one set of ids.

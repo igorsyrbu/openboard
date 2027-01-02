@@ -19,6 +19,14 @@ use crate::transfer::{self, BundleSummary, ImportMode, ImportSummary};
 
 pub const IN_MEMORY: &str = ":memory:";
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct TaskDetails {
+    pub links: Vec<ItemLink>,
+    pub outside_links: Vec<OutsideLink>,
+    pub attachments: Vec<Attachment>,
+    pub history: Vec<TaskChange>,
+}
+
 #[cfg_attr(feature = "uniffi", derive(uniffi::Object))]
 pub struct ProjectStore {
     connection: Mutex<Connection>,
@@ -49,6 +57,7 @@ impl ProjectStore {
         // Agents run as their own processes on the same file. Every write transaction takes the
         // write lock when it begins, so what it reads can't change under it before it commits.
         connection.set_transaction_behavior(TransactionBehavior::Immediate);
+        connection.set_prepared_statement_cache_capacity(128);
         db::prepare(&connection)?;
         Ok(Arc::new(Self {
             connection: Mutex::new(connection),
@@ -405,7 +414,7 @@ impl ProjectStore {
         let mut connection = self.connection();
         let transaction = db::write(&mut connection)?;
         let lane = db::lane(&transaction, &lane_id)?;
-        let mut order = db::task_ids_in_lane(&transaction, &lane.id)?;
+        let sort_order = db::next_task_sort_order(&transaction, &lane.id, at_top)?;
         let task = TaskItem {
             id: db::new_id(),
             number: db::take_task_number(&transaction, &lane.project_id)?,
@@ -416,7 +425,7 @@ impl ProjectStore {
             status: TaskStatus::Todo,
             priority: Priority::NoPriority,
             due_date: None,
-            sort_order: 0,
+            sort_order,
             created_at: db::now_millis(),
             completed_at: None,
             commit_id: None,
@@ -435,17 +444,10 @@ impl ProjectStore {
         if let Some(parent) = &task.parent_id {
             validate_parent(&transaction, &task.id, &task.project_id, parent)?;
         }
-        if at_top {
-            order.insert(0, task.id.clone());
-        } else {
-            order.push(task.id.clone());
-        }
         db::insert_task(&transaction, &task)?;
-        db::set_task_order(&transaction, &order)?;
         record(&transaction, &task.id, "created", "", &lane.name, &self.current_actor())?;
-        let created = db::task(&transaction, &task.id)?;
         transaction.commit()?;
-        Ok(created)
+        Ok(task)
     }
 
     /// Saves title, notes, type, priority, due date, commit metadata, cycle, module, and parent. Lanes change through `move_task`,
@@ -675,7 +677,7 @@ impl ProjectStore {
             // Already there; a claim left on a finished task still ends.
             let ended = end_claim_if_finished(&transaction, &task, &actor)?;
             transaction.commit()?;
-            return if ended { db::task(&self.connection(), &id) } else { Ok(task) };
+            return if ended { db::task(&connection, &id) } else { Ok(task) };
         }
         let lane = db::first_lane_with_status(&transaction, &task.project_id, status)?
             .ok_or_else(|| CoreError::invalid(format!("This project has no {} lane.", status.label())))?;
@@ -692,7 +694,7 @@ impl ProjectStore {
             // Its children stay, without a parent; written as an edit so other devices and History hear of it.
             for child in db::children_of(&transaction, &id)? {
                 let cleared = TaskItem { parent_id: None, ..child.clone() };
-                db::upsert_task(&transaction, &cleared)?;
+                db::update_task_known(&transaction, &child, &cleared)?;
                 record_edits(&transaction, &child, &cleared, &actor)?;
             }
             let keys = db::attachment_keys_for_task(&transaction, &id)?;
@@ -760,11 +762,11 @@ impl ProjectStore {
         if task.archived_at.is_some() {
             return Ok(task);
         }
-        let archived = TaskItem { archived_at: Some(db::now_millis()), ..task };
-        db::upsert_task(&transaction, &archived)?;
+        let archived = TaskItem { archived_at: Some(db::now_millis()), ..task.clone() };
+        db::update_task_known(&transaction, &task, &archived)?;
         let actor = self.current_actor();
-        end_claim_if_finished(&transaction, &archived, &actor)?;
-        let archived = db::task(&transaction, &id)?;
+        let ended = end_claim_if_finished(&transaction, &archived, &actor)?;
+        let archived = if ended { db::task(&transaction, &id)? } else { archived };
         db::delete_pin_for_item(&transaction, PinKind::Task, &id)?;
         record(&transaction, &id, "archived", "", "", &actor)?;
         transaction.commit()?;
@@ -779,8 +781,8 @@ impl ProjectStore {
         if task.archived_at.is_none() {
             return Ok(task);
         }
-        let restored = TaskItem { archived_at: None, ..task };
-        db::upsert_task(&transaction, &restored)?;
+        let restored = TaskItem { archived_at: None, ..task.clone() };
+        db::update_task_known(&transaction, &task, &restored)?;
         record(&transaction, &id, "restored", "", "", &self.current_actor())?;
         transaction.commit()?;
         Ok(restored)
@@ -1558,6 +1560,103 @@ impl ProjectStore {
         Ok(edited)
     }
 
+    /// Creates a task with optional fields and labels in a single atomic write transaction.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn create_task_with_details(
+        &self,
+        lane_id: String,
+        title: String,
+        notes: String,
+        kind: TaskKind,
+        priority: Priority,
+        due_date: Option<String>,
+        module_id: Option<String>,
+        label_ids: Vec<String>,
+        parent_id: Option<String>,
+        at_top: bool,
+    ) -> Result<TaskItem, CoreError> {
+        let title = required_text(&title, "Task title")?;
+        if let Some(due) = &due_date {
+            validate_date(due)?;
+        }
+        let mut connection = self.connection();
+        let transaction = db::write(&mut connection)?;
+        let lane = db::lane(&transaction, &lane_id)?;
+        if let Some(mod_id) = &module_id
+            && db::module(&transaction, mod_id)?.project_id != lane.project_id
+        {
+            return Err(CoreError::invalid("A task can only join a module of its own project."));
+        }
+        let mut sorted_labels: Vec<String> = Vec::with_capacity(label_ids.len());
+        for label_id in &label_ids {
+            if db::label(&transaction, label_id)?.project_id != lane.project_id {
+                return Err(CoreError::invalid("A task can only use labels from its own project."));
+            }
+            if !sorted_labels.contains(label_id) {
+                sorted_labels.push(label_id.clone());
+            }
+        }
+        sorted_labels.sort();
+
+        let sort_order = db::next_task_sort_order(&transaction, &lane.id, at_top)?;
+        let id = db::new_id();
+        if let Some(parent) = &parent_id {
+            validate_parent(&transaction, &id, &lane.project_id, parent)?;
+        }
+        let mut task = TaskItem {
+            id,
+            number: db::take_task_number(&transaction, &lane.project_id)?,
+            project_id: lane.project_id,
+            lane_id: lane.id,
+            title,
+            notes,
+            status: TaskStatus::Todo,
+            priority,
+            due_date,
+            sort_order,
+            created_at: db::now_millis(),
+            completed_at: None,
+            commit_id: None,
+            commit_date: None,
+            label_ids: Vec::new(),
+            kind,
+            cycle_id: None,
+            module_id,
+            archived_at: None,
+            agent: String::new(),
+            agent_session: AgentSession::None,
+            agent_claim: String::new(),
+            parent_id,
+        }
+        .with_status(lane.status);
+        db::insert_task(&transaction, &task)?;
+        let actor = self.current_actor();
+        record(&transaction, &task.id, "created", "", &lane.name, &actor)?;
+        if !sorted_labels.is_empty() {
+            db::set_task_labels(&transaction, &task.id, &sorted_labels)?;
+            task.label_ids = sorted_labels;
+        }
+        transaction.commit()?;
+        Ok(task)
+    }
+
+    /// Loads a task's item links, outside links, attachments, and history in one deferred read
+    /// transaction. Returns `None` if the task does not exist.
+    pub(crate) fn task_details(&self, task_id: &str) -> Result<Option<TaskDetails>, CoreError> {
+        let mut conn = self.connection();
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Deferred)?;
+        if !db::task_exists(&tx, task_id)? {
+            tx.commit()?;
+            return Ok(None);
+        }
+        let links = db::item_links(&tx, Some(task_id))?;
+        let outside_links = db::outside_links(&tx, Some(task_id), None)?;
+        let attachments = db::attachments(&tx, Some(task_id))?;
+        let history = db::task_changes(&tx, Some(task_id))?;
+        tx.commit()?;
+        Ok(Some(TaskDetails { links, outside_links, attachments, history }))
+    }
+
     pub fn set_actor(&self, actor: impl Into<String>) {
         let actor = actor.into().trim().to_string();
         // The change feed reads it from the connection; a failure here only leaves the feed's actor blank.
@@ -2013,19 +2112,18 @@ fn move_task(connection: &Connection, id: &str, lane_id: &str, index: u32, actor
     if lane.project_id != task.project_id {
         return Err(CoreError::invalid("A task can only move to a lane in its own project."));
     }
-    let mut order: Vec<String> =
-        db::task_ids_in_lane(connection, &lane.id)?.into_iter().filter(|other| other != id).collect();
-    order.insert((index as usize).min(order.len()), id.to_string());
+    let existing = db::task_ids_and_orders_in_lane(connection, &lane.id)?;
     let from = task.lane_id.clone();
-    let moved = TaskItem { lane_id: lane.id.clone(), ..task }.with_status(lane.status);
-    db::upsert_task(connection, &moved)?;
-    db::set_task_order(connection, &order)?;
+    let mut moved = TaskItem { lane_id: lane.id.clone(), ..task.clone() }.with_status(lane.status);
+    db::update_task_known(connection, &task, &moved)?;
+    moved.sort_order =
+        db::place_task_in_lane_order(connection, id, &lane.id, &task.project_id, index as usize, existing)?;
     if from != lane.id {
         let old = db::lane(connection, &from).map(|lane| lane.name).unwrap_or_default();
         record_raw(connection, id, "status", (&old, json!(from)), (&lane.name, json!(lane.id)), actor)?;
     }
-    end_claim_if_finished(connection, &moved, actor)?;
-    db::task(connection, id)
+    let ended = end_claim_if_finished(connection, &moved, actor)?;
+    if ended { db::task(connection, id) } else { Ok(moved) }
 }
 
 /// Saves name, notes, key, icon, color, and theme (`ProjectStore::update_project`).
@@ -4002,5 +4100,279 @@ mod tests {
             history.iter().any(|h| h.field == "parent" && !h.old_value.is_empty() && h.new_value.is_empty()),
             "expected parent-clear history entry, got: {history:?}"
         );
+    }
+
+    #[test]
+    fn create_task_with_details_is_atomic_and_syncs_fields_and_labels() {
+        let primary = store();
+        let web = primary.create_project("Website".into()).unwrap();
+        let other = primary.create_project("Other".into()).unwrap();
+        let todo = lane(&primary, &web, TaskStatus::Todo);
+        let module = primary.create_module(web.id.clone(), "Checkout".into(), "".into()).unwrap();
+        let foreign_module = primary.create_module(other.id.clone(), "Foreign".into(), "".into()).unwrap();
+        let bug = primary.create_label(web.id.clone(), "Bug".into(), "red".into()).unwrap();
+        let ux = primary.create_label(web.id.clone(), "UX".into(), "blue".into()).unwrap();
+        let foreign_label = primary.create_label(other.id.clone(), "Foreign".into(), "gray".into()).unwrap();
+
+        let first = primary.create_task(todo.id.clone(), "First".into(), false).unwrap();
+
+        // Validation failures must leave zero partial rows behind.
+        assert!(
+            primary
+                .create_task_with_details(
+                    todo.id.clone(),
+                    "Bad date".into(),
+                    "notes".into(),
+                    TaskKind::Bug,
+                    Priority::High,
+                    Some("2026-99-99".into()),
+                    None,
+                    vec![],
+                    None,
+                    false,
+                )
+                .is_err()
+        );
+        assert!(
+            primary
+                .create_task_with_details(
+                    todo.id.clone(),
+                    "Foreign mod".into(),
+                    "".into(),
+                    TaskKind::Task,
+                    Priority::NoPriority,
+                    None,
+                    Some(foreign_module.id),
+                    vec![],
+                    None,
+                    false,
+                )
+                .is_err()
+        );
+        assert!(
+            primary
+                .create_task_with_details(
+                    todo.id.clone(),
+                    "Foreign label".into(),
+                    "".into(),
+                    TaskKind::Task,
+                    Priority::NoPriority,
+                    None,
+                    None,
+                    vec![foreign_label.id],
+                    None,
+                    false,
+                )
+                .is_err()
+        );
+        assert_eq!(primary.tasks(web.id.clone()).unwrap().len(), 1);
+
+        // Creating at top with all fields & duplicate label ids succeeds atomically.
+        let created = primary
+            .create_task_with_details(
+                todo.id.clone(),
+                "Fix checkout".into(),
+                "Detailed notes".into(),
+                TaskKind::Bug,
+                Priority::Urgent,
+                Some("2026-12-15".into()),
+                Some(module.id.clone()),
+                vec![ux.id.clone(), bug.id.clone(), ux.id.clone()],
+                Some(first.id.clone()),
+                true,
+            )
+            .unwrap();
+        assert_eq!(created.notes, "Detailed notes");
+        assert_eq!(created.kind, TaskKind::Bug);
+        assert_eq!(created.priority, Priority::Urgent);
+        assert_eq!(created.due_date.as_deref(), Some("2026-12-15"));
+        assert_eq!(created.module_id.as_deref(), Some(module.id.as_str()));
+        assert_eq!(created.parent_id.as_deref(), Some(first.id.as_str()));
+        assert_eq!(created.label_ids.len(), 2);
+        assert_eq!(titles_in(&primary, &todo), vec!["Fix checkout", "First"]);
+
+        // Syncing changes to another device reproduces the exact task, order, and labels.
+        let peer = store();
+        let changes = primary.changes_since(0, 1000).unwrap();
+        let summary = peer.apply_changes(&changes).unwrap();
+        assert_eq!(summary.refused, 0);
+        let peer_tasks = peer.tasks(web.id).unwrap();
+        assert_eq!(peer_tasks.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), vec!["Fix checkout", "First"]);
+        assert_eq!(peer_tasks[0].notes, "Detailed notes");
+        assert_eq!(peer_tasks[0].priority, Priority::Urgent);
+        assert_eq!(peer_tasks[0].label_ids, created.label_ids);
+    }
+
+    #[test]
+    fn move_task_preserves_order_across_edges_midpoints_and_renumbering() {
+        let primary = store();
+        let web = primary.create_project("Website".into()).unwrap();
+        let todo = lane(&primary, &web, TaskStatus::Todo);
+        let doing = lane(&primary, &web, TaskStatus::Doing);
+
+        let a = primary.create_task(todo.id.clone(), "A".into(), false).unwrap();
+        let b = primary.create_task(todo.id.clone(), "B".into(), false).unwrap();
+        let c = primary.create_task(todo.id.clone(), "C".into(), false).unwrap();
+        let d = primary.create_task(todo.id.clone(), "D".into(), false).unwrap();
+        assert_eq!(titles_in(&primary, &todo), vec!["A", "B", "C", "D"]);
+
+        // Edge moves (top and bottom) and adjacent midpoint fallback (renumbering).
+        primary.move_task(d.id.clone(), todo.id.clone(), 0).unwrap();
+        assert_eq!(titles_in(&primary, &todo), vec!["D", "A", "B", "C"]);
+        primary.move_task(c.id.clone(), todo.id.clone(), 2).unwrap();
+        assert_eq!(titles_in(&primary, &todo), vec!["D", "A", "C", "B"]);
+        primary.move_task(a.id.clone(), todo.id.clone(), 3).unwrap();
+        assert_eq!(titles_in(&primary, &todo), vec!["D", "C", "B", "A"]);
+
+        // Cross-lane move into empty lane and back.
+        primary.move_task(b.id.clone(), doing.id.clone(), 0).unwrap();
+        assert_eq!(titles_in(&primary, &todo), vec!["D", "C", "A"]);
+        assert_eq!(titles_in(&primary, &doing), vec!["B"]);
+
+        // Synced peer reproduces identical lane orders.
+        let peer = store();
+        let changes = primary.changes_since(0, 1000).unwrap();
+        assert_eq!(peer.apply_changes(&changes).unwrap().refused, 0);
+        assert_eq!(titles_in(&peer, &todo), vec!["D", "C", "A"]);
+        assert_eq!(titles_in(&peer, &doing), vec!["B"]);
+    }
+
+    #[test]
+    fn move_task_accounts_for_interleaved_archived_tasks() {
+        let primary = store();
+        let web = primary.create_project("Website".into()).unwrap();
+        let todo = lane(&primary, &web, TaskStatus::Todo);
+
+        let a = primary.create_task(todo.id.clone(), "A".into(), false).unwrap();
+        let b = primary.create_task(todo.id.clone(), "B".into(), false).unwrap();
+        let c = primary.create_task(todo.id.clone(), "C".into(), false).unwrap();
+        primary.archive_task(b.id.clone()).unwrap();
+        assert_eq!(titles_in(&primary, &todo), vec!["A", "C"]);
+
+        // Moving A to visible index 1 must place it after C, not before C because of archived B.
+        primary.move_task(a.id.clone(), todo.id.clone(), 1).unwrap();
+        assert_eq!(titles_in(&primary, &todo), vec!["C", "A"]);
+
+        // Moving C to visible index 1 swaps them back while keeping archived B ahead of A.
+        primary.move_task(c.id.clone(), todo.id.clone(), 1).unwrap();
+        assert_eq!(titles_in(&primary, &todo), vec!["A", "C"]);
+
+        primary.restore_task(b.id).unwrap();
+        assert_eq!(titles_in(&primary, &todo), vec!["B", "A", "C"]);
+    }
+
+    #[test]
+    fn move_task_handles_extreme_sort_order_bounds_without_overflow() {
+        let primary = store();
+        let web = primary.create_project("Website".into()).unwrap();
+        let todo = lane(&primary, &web, TaskStatus::Todo);
+
+        let low = primary.create_task(todo.id.clone(), "Low".into(), false).unwrap();
+        let high = primary.create_task(todo.id.clone(), "High".into(), false).unwrap();
+        let mid = primary.create_task(todo.id.clone(), "Mid".into(), false).unwrap();
+        {
+            let conn = primary.tests_connection();
+            conn.execute("UPDATE task SET sort_order = ?2 WHERE id = ?1", rusqlite::params![&low.id, i64::MIN])
+                .unwrap();
+            conn.execute("UPDATE task SET sort_order = ?2 WHERE id = ?1", rusqlite::params![&high.id, i64::MAX])
+                .unwrap();
+            conn.execute("UPDATE task SET sort_order = ?2 WHERE id = ?1", rusqlite::params![&mid.id, i64::MAX])
+                .unwrap();
+        }
+
+        // Midpoint between i64::MIN and i64::MAX must not overflow.
+        let moved = primary.move_task(mid.id.clone(), todo.id.clone(), 1).unwrap();
+        assert!(moved.sort_order > i64::MIN && moved.sort_order < i64::MAX);
+        assert_eq!(titles_in(&primary, &todo), vec!["Low", "Mid", "High"]);
+
+        // Adjacent extreme values near i64::MAX must fall back cleanly to renumbering.
+        {
+            let conn = primary.tests_connection();
+            conn.execute("UPDATE task SET sort_order = ?2 WHERE id = ?1", rusqlite::params![&low.id, i64::MAX - 1])
+                .unwrap();
+            conn.execute("UPDATE task SET sort_order = ?2 WHERE id = ?1", rusqlite::params![&high.id, i64::MAX])
+                .unwrap();
+        }
+        primary.move_task(mid.id, todo.id.clone(), 1).unwrap();
+        assert_eq!(titles_in(&primary, &todo), vec!["Low", "Mid", "High"]);
+    }
+
+    #[test]
+    fn create_task_handles_extreme_sort_order_bounds_without_overflow() {
+        let primary = store();
+        let web = primary.create_project("Website".into()).unwrap();
+        let todo = lane(&primary, &web, TaskStatus::Todo);
+
+        let existing = primary.create_task(todo.id.clone(), "Existing".into(), false).unwrap();
+        {
+            let conn = primary.tests_connection();
+            conn.execute("UPDATE task SET sort_order = ?2 WHERE id = ?1", rusqlite::params![&existing.id, i64::MIN])
+                .unwrap();
+        }
+        primary.create_task(todo.id.clone(), "Top".into(), true).unwrap();
+        assert_eq!(titles_in(&primary, &todo), vec!["Top", "Existing"]);
+
+        {
+            let conn = primary.tests_connection();
+            conn.execute("UPDATE task SET sort_order = ?2 WHERE id = ?1", rusqlite::params![&existing.id, i64::MAX])
+                .unwrap();
+        }
+        primary.create_task(todo.id.clone(), "Bottom".into(), false).unwrap();
+        assert_eq!(titles_in(&primary, &todo), vec!["Top", "Existing", "Bottom"]);
+    }
+
+    #[test]
+    fn task_details_loads_links_attachments_and_history_in_one_call() {
+        let root = std::env::temp_dir().join(format!("openboard-details-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let src = root.join("spec.txt");
+        std::fs::write(&src, b"spec").unwrap();
+
+        let store = ProjectStore::open(root.join("OpenBoard.sqlite").to_string_lossy().into_owned()).unwrap();
+        let web = store.create_project("Website".into()).unwrap();
+        let todo = lane(&store, &web, TaskStatus::Todo);
+        let a = store.create_task(todo.id.clone(), "Alpha".into(), false).unwrap();
+        let b = store.create_task(todo.id, "Beta".into(), false).unwrap();
+        store.create_item_link(a.id.clone(), LinkKind::Blocks, Some(b.id.clone()), None).unwrap();
+        store.connect_task(a.id.clone(), "github".into(), "o/r#7".into(), "https://example.com/7".into()).unwrap();
+        store.add_attachment(a.id.clone(), src.to_string_lossy().into_owned(), None).unwrap();
+
+        assert!(store.task_details("missing-id").unwrap().is_none());
+        let details = store.task_details(&a.id).unwrap().unwrap();
+        assert_eq!(details.links.len(), 1);
+        assert_eq!(details.outside_links.len(), 1);
+        assert_eq!(details.attachments.len(), 1);
+        assert!(details.history.iter().any(|h| h.field == "created"));
+        assert!(details.history.iter().any(|h| h.field == "attachments"));
+
+        drop(store);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn prepare_ensures_project_lookup_indexes_without_bumping_schema_or_data_version() {
+        let root = std::env::temp_dir().join(format!("openboard-idx-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("OpenBoard.sqlite").to_string_lossy().into_owned();
+
+        let store = ProjectStore::open(path.clone()).unwrap();
+        {
+            let conn = store.tests_connection();
+            let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
+            assert_eq!(version, db::MIGRATIONS.len() as i64);
+            let mut stmt =
+                conn.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'task'").unwrap();
+            let names: Vec<String> = stmt.query_map([], |row| row.get(0)).unwrap().map(Result::unwrap).collect();
+            assert!(names.iter().any(|n| n == "task_by_project"), "missing task_by_project: {names:?}");
+            assert!(names.iter().any(|n| n == "task_by_project_number"), "missing task_by_project_number: {names:?}");
+        }
+
+        // Opening a second connection must not bump data_version on the first.
+        let before = store.data_version().unwrap();
+        let second = ProjectStore::open(path).unwrap();
+        assert_eq!(store.data_version().unwrap(), before);
+        drop(second);
+        drop(store);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

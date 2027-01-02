@@ -58,15 +58,19 @@ const TASK_COLUMNS: &str = "t.id, t.project_id, t.lane_id, t.title, t.notes, t.s
      t.sort_order, t.created_at, t.completed_at, t.number, \
      (SELECT group_concat(tl.label_id, ',') FROM task_label tl WHERE tl.task_id = t.id), \
      t.kind, t.cycle_id, t.module_id, t.archived_at, t.agent, t.agent_session, t.agent_claim, t.commit_id, t.commit_date, t.parent_id";
+const TASK_COLUMNS_BULK: &str = "t.id, t.project_id, t.lane_id, t.title, t.notes, t.status, t.priority, t.due_date, \
+     t.sort_order, t.created_at, t.completed_at, t.number, \
+     t.kind, t.cycle_id, t.module_id, t.archived_at, t.agent, t.agent_session, t.agent_claim, t.commit_id, t.commit_date, t.parent_id";
 
 pub(crate) fn prepare(conn: &Connection) -> Result<(), CoreError> {
     // Ensure migrations never emit change_feed rows even if a connection address is reused.
     feed::clear_session(conn);
     // The app and the `openboard` command can write at once; wait for the other instead of failing.
     // A 512 KB page cache instead of SQLite's 2 MB: a store is small, and the system's file cache
-    // holds the rest.
+    // holds the rest. Memory-mapped reads and in-memory temp sorting keep large boards fast without
+    // changing durability or idle page-cache size.
     conn.execute_batch(
-        "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA cache_size = -512;",
+        "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA cache_size = -512; PRAGMA mmap_size = 67108864; PRAGMA temp_store = MEMORY;",
     )?;
     // One migration per transaction, each reading the version inside it: the store opens its
     // connection with BEGIN IMMEDIATE, so a second process opening the file at the same moment waits
@@ -81,6 +85,13 @@ pub(crate) fn prepare(conn: &Connection) -> Result<(), CoreError> {
             });
         }
         let Some(migrate) = MIGRATIONS.get(applied) else {
+            // Ensure covering lookup indexes exist without bumping user_version so stores remain
+            // forward/backward compatible with older builds (`task_by_project` was lost when earlier
+            // migrations rebuilt the `task` table).
+            transaction.execute_batch(
+                "CREATE INDEX IF NOT EXISTS task_by_project ON task (project_id, sort_order);
+                 CREATE INDEX IF NOT EXISTS task_by_project_number ON task (project_id, number);",
+            )?;
             transaction.commit()?;
             return feed::prepare_session(conn);
         };
@@ -968,7 +979,7 @@ pub(crate) fn record_change_raw(
 /// History of a project and its lanes, labels, cycles, modules, and pins, newest first, as agents
 /// see it (`change` is the id `restore_change` takes).
 pub(crate) fn item_changes(conn: &Connection, project_id: &str) -> Result<Vec<serde_json::Value>, CoreError> {
-    let mut statement = conn.prepare(
+    let mut statement = conn.prepare_cached(
         "SELECT seq, entity, entity_id, at, field, old_value, new_value, actor, outcome, reason FROM entity_change
          WHERE project_id = ?1 ORDER BY seq DESC",
     )?;
@@ -1291,6 +1302,84 @@ fn task_from_row(row: &Row) -> rusqlite::Result<TaskItem> {
     })
 }
 
+fn task_from_row_bulk(row: &Row) -> rusqlite::Result<TaskItem> {
+    Ok(TaskItem {
+        id: row.get(0)?,
+        project_id: row.get(1)?,
+        lane_id: row.get(2)?,
+        title: row.get(3)?,
+        notes: row.get(4)?,
+        status: row.get(5)?,
+        priority: row.get(6)?,
+        due_date: row.get(7)?,
+        sort_order: row.get(8)?,
+        created_at: row.get(9)?,
+        completed_at: row.get(10)?,
+        number: row.get(11)?,
+        label_ids: Vec::new(),
+        kind: row.get(12)?,
+        cycle_id: row.get(13)?,
+        module_id: row.get(14)?,
+        archived_at: row.get(15)?,
+        agent: row.get(16)?,
+        agent_session: row.get(17)?,
+        agent_claim: row.get(18)?,
+        commit_id: row.get(19)?,
+        commit_date: row.get(20)?,
+        parent_id: row.get(21)?,
+    })
+}
+
+fn attach_labels_for_project(
+    conn: &Connection,
+    tasks: &mut [TaskItem],
+    project_id: &str,
+    archived: bool,
+) -> Result<(), CoreError> {
+    if tasks.is_empty() {
+        return Ok(());
+    }
+    let sql = if archived {
+        "SELECT tl.task_id, tl.label_id FROM task_label tl \
+         JOIN task t ON t.id = tl.task_id \
+         WHERE t.project_id = ?1 AND t.archived_at IS NOT NULL \
+         ORDER BY tl.task_id, tl.label_id"
+    } else {
+        "SELECT tl.task_id, tl.label_id FROM task_label tl \
+         JOIN task t ON t.id = tl.task_id \
+         WHERE t.project_id = ?1 AND t.archived_at IS NULL \
+         ORDER BY tl.task_id, tl.label_id"
+    };
+    let mut statement = conn.prepare_cached(sql)?;
+    let mut rows = statement.query([project_id])?;
+    let mut by_id: Option<HashMap<String, usize>> = None;
+    while let Some(row) = rows.next()? {
+        let index = by_id.get_or_insert_with(|| tasks.iter().enumerate().map(|(i, t)| (t.id.clone(), i)).collect());
+        let task_id: String = row.get(0)?;
+        if let Some(&idx) = index.get(task_id.as_str()) {
+            tasks[idx].label_ids.push(row.get(1)?);
+        }
+    }
+    Ok(())
+}
+
+fn attach_labels_all(conn: &Connection, tasks: &mut [TaskItem]) -> Result<(), CoreError> {
+    if tasks.is_empty() {
+        return Ok(());
+    }
+    let mut statement = conn.prepare_cached("SELECT task_id, label_id FROM task_label ORDER BY task_id, label_id")?;
+    let mut rows = statement.query([])?;
+    let mut by_id: Option<HashMap<String, usize>> = None;
+    while let Some(row) = rows.next()? {
+        let index = by_id.get_or_insert_with(|| tasks.iter().enumerate().map(|(i, t)| (t.id.clone(), i)).collect());
+        let task_id: String = row.get(0)?;
+        if let Some(&idx) = index.get(task_id.as_str()) {
+            tasks[idx].label_ids.push(row.get(1)?);
+        }
+    }
+    Ok(())
+}
+
 fn cycle_from_row(row: &Row) -> rusqlite::Result<Cycle> {
     Ok(Cycle {
         id: row.get(0)?,
@@ -1356,7 +1445,7 @@ pub(crate) fn modules(conn: &Connection, project_id: Option<&str>) -> Result<Vec
 
 pub(crate) fn module(conn: &Connection, id: &str) -> Result<Module, CoreError> {
     let sql = format!("SELECT {MODULE_COLUMNS} FROM module WHERE id = ?1");
-    conn.query_row(&sql, [id], module_from_row).optional()?.ok_or_else(|| CoreError::not_found(id))
+    conn.prepare_cached(&sql)?.query_row([id], module_from_row).optional()?.ok_or_else(|| CoreError::not_found(id))
 }
 
 pub(crate) fn write_module(conn: &Connection, module: &Module) -> Result<(), CoreError> {
@@ -1391,7 +1480,7 @@ pub(crate) fn projects(conn: &Connection, include_archived: bool) -> Result<Vec<
 
 pub(crate) fn project(conn: &Connection, id: &str) -> Result<Project, CoreError> {
     let sql = format!("SELECT {PROJECT_COLUMNS} FROM project WHERE id = ?1");
-    conn.query_row(&sql, [id], project_from_row).optional()?.ok_or_else(|| CoreError::not_found(id))
+    conn.prepare_cached(&sql)?.query_row([id], project_from_row).optional()?.ok_or_else(|| CoreError::not_found(id))
 }
 
 pub(crate) fn project_exists(conn: &Connection, id: &str) -> Result<bool, CoreError> {
@@ -1493,7 +1582,7 @@ pub(crate) fn all_labels(conn: &Connection) -> Result<Vec<TaskLabel>, CoreError>
 
 pub(crate) fn label(conn: &Connection, id: &str) -> Result<TaskLabel, CoreError> {
     let sql = format!("SELECT {LABEL_COLUMNS} FROM label WHERE id = ?1");
-    conn.query_row(&sql, [id], label_from_row).optional()?.ok_or_else(|| CoreError::not_found(id))
+    conn.prepare_cached(&sql)?.query_row([id], label_from_row).optional()?.ok_or_else(|| CoreError::not_found(id))
 }
 
 pub(crate) fn write_label(conn: &Connection, label: &TaskLabel) -> Result<(), CoreError> {
@@ -1556,7 +1645,7 @@ pub(crate) fn all_lanes(conn: &Connection) -> Result<Vec<Lane>, CoreError> {
 
 pub(crate) fn lane(conn: &Connection, id: &str) -> Result<Lane, CoreError> {
     let sql = format!("SELECT {LANE_COLUMNS} FROM lane WHERE id = ?1");
-    conn.query_row(&sql, [id], lane_from_row).optional()?.ok_or_else(|| CoreError::not_found(id))
+    conn.prepare_cached(&sql)?.query_row([id], lane_from_row).optional()?.ok_or_else(|| CoreError::not_found(id))
 }
 
 pub(crate) fn first_lane_with_status(
@@ -1598,21 +1687,23 @@ pub(crate) fn write_lane_order(conn: &Connection, ordered_ids: &[String]) -> Res
 
 pub(crate) fn tasks_in_project(conn: &Connection, project_id: &str) -> Result<Vec<TaskItem>, CoreError> {
     let sql = format!(
-        "SELECT {TASK_COLUMNS} FROM task t WHERE t.project_id = ?1 AND t.archived_at IS NULL ORDER BY t.sort_order"
+        "SELECT {TASK_COLUMNS_BULK} FROM task t WHERE t.project_id = ?1 AND t.archived_at IS NULL ORDER BY t.sort_order"
     );
     let mut statement = conn.prepare_cached(&sql)?;
-    let rows = statement.query_map([project_id], task_from_row)?;
-    Ok(rows.collect::<Result<_, _>>()?)
+    let mut tasks: Vec<TaskItem> = statement.query_map([project_id], task_from_row_bulk)?.collect::<Result<_, _>>()?;
+    attach_labels_for_project(conn, &mut tasks, project_id, false)?;
+    Ok(tasks)
 }
 
 /// The project's archived tasks, most recently archived first.
 pub(crate) fn archived_tasks_in_project(conn: &Connection, project_id: &str) -> Result<Vec<TaskItem>, CoreError> {
     let sql = format!(
-        "SELECT {TASK_COLUMNS} FROM task t WHERE t.project_id = ?1 AND t.archived_at IS NOT NULL ORDER BY t.archived_at DESC"
+        "SELECT {TASK_COLUMNS_BULK} FROM task t WHERE t.project_id = ?1 AND t.archived_at IS NOT NULL ORDER BY t.archived_at DESC"
     );
     let mut statement = conn.prepare_cached(&sql)?;
-    let rows = statement.query_map([project_id], task_from_row)?;
-    Ok(rows.collect::<Result<_, _>>()?)
+    let mut tasks: Vec<TaskItem> = statement.query_map([project_id], task_from_row_bulk)?.collect::<Result<_, _>>()?;
+    attach_labels_for_project(conn, &mut tasks, project_id, true)?;
+    Ok(tasks)
 }
 
 /// Every direct child of a task, archived ones too.
@@ -1637,6 +1728,104 @@ pub(crate) fn task_ids_in_lane(conn: &Connection, lane_id: &str) -> Result<Vec<S
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
+pub(crate) fn task_ids_and_orders_in_lane(
+    conn: &Connection,
+    lane_id: &str,
+) -> Result<Vec<(String, i64, bool)>, CoreError> {
+    let mut statement = conn.prepare_cached(
+        "SELECT id, sort_order, archived_at IS NOT NULL FROM task WHERE lane_id = ?1 ORDER BY sort_order",
+    )?;
+    let rows = statement.query_map([lane_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// O(1) sort_order computation via `task_by_lane (lane_id, sort_order)` index.
+/// Falls back to renumbering the lane when the boundary is already at `i64::MIN` or `i64::MAX`.
+pub(crate) fn next_task_sort_order(conn: &Connection, lane_id: &str, at_top: bool) -> Result<i64, CoreError> {
+    let sql = if at_top {
+        "SELECT MIN(sort_order) FROM task WHERE lane_id = ?1"
+    } else {
+        "SELECT MAX(sort_order) FROM task WHERE lane_id = ?1"
+    };
+    let edge: Option<i64> = conn.prepare_cached(sql)?.query_row([lane_id], |row| row.get(0))?;
+    let next = match edge {
+        None => 1,
+        Some(value) => {
+            let candidate = if at_top { value.checked_sub(1) } else { value.checked_add(1) };
+            if let Some(order) = candidate {
+                order
+            } else {
+                let ids = task_ids_in_lane(conn, lane_id)?;
+                if at_top {
+                    let mut stmt = conn.prepare_cached("UPDATE task SET sort_order = ?2 WHERE id = ?1")?;
+                    for (i, id) in ids.iter().enumerate() {
+                        stmt.execute(params![id, i as i64 + 2])?;
+                    }
+                    1
+                } else {
+                    write_task_order(conn, &ids)?;
+                    ids.len() as i64 + 1
+                }
+            }
+        }
+    };
+    Ok(next)
+}
+
+/// Places `task_id` at visible `index` inside `lane_id` in O(1) SQL UPDATEs whenever a gap or edge
+/// slot exists, falling back to selective renumbering only when inserting between adjacent
+/// `sort_order`s. Archived rows stay in their relative positions without offsetting visible indices.
+pub(crate) fn place_task_in_lane_order(
+    conn: &Connection,
+    task_id: &str,
+    lane_id: &str,
+    project_id: &str,
+    index: usize,
+    existing_in_lane: Vec<(String, i64, bool)>,
+) -> Result<i64, CoreError> {
+    let before_ids: Vec<String> = existing_in_lane.iter().map(|(id, _, _)| id.clone()).collect();
+    let others: Vec<(String, i64, bool)> = existing_in_lane.into_iter().filter(|(id, _, _)| id != task_id).collect();
+    let pos =
+        others.iter().enumerate().filter(|(_, (_, _, archived))| !archived).nth(index).map_or(others.len(), |(i, _)| i);
+
+    let new_order = if others.is_empty() {
+        Some(1i64)
+    } else if pos == 0 {
+        others[0].1.checked_sub(1)
+    } else if pos == others.len() {
+        others[others.len() - 1].1.checked_add(1)
+    } else {
+        let prev = i128::from(others[pos - 1].1);
+        let next = i128::from(others[pos].1);
+        let diff = next - prev;
+        if diff > 1 { i64::try_from(prev + diff / 2).ok() } else { None }
+    };
+
+    let mut after_ids = Vec::with_capacity(others.len() + 1);
+    for (id, _, _) in &others[..pos] {
+        after_ids.push(id.clone());
+    }
+    after_ids.push(task_id.to_string());
+    for (id, _, _) in &others[pos..] {
+        after_ids.push(id.clone());
+    }
+
+    let final_order = if let Some(order) = new_order {
+        conn.prepare_cached("UPDATE task SET sort_order = ?2 WHERE id = ?1")?.execute(params![task_id, order])?;
+        order
+    } else {
+        let mut stmt = conn.prepare_cached("UPDATE task SET sort_order = ?2 WHERE id = ?1 AND sort_order != ?2")?;
+        for (i, id) in after_ids.iter().enumerate() {
+            stmt.execute(params![id, i as i64 + 1])?;
+        }
+        pos as i64 + 1
+    };
+
+    let target = Target { entity: "lane", id: lane_id, project_id };
+    feed::record_order(conn, &target, "tasks", &before_ids, &after_ids, true)?;
+    Ok(final_order)
+}
+
 pub(crate) fn write_task_order(conn: &Connection, ordered_ids: &[String]) -> Result<(), CoreError> {
     let mut statement = conn.prepare_cached("UPDATE task SET sort_order = ?2 WHERE id = ?1")?;
     for (order, id) in ordered_ids.iter().enumerate() {
@@ -1646,15 +1835,20 @@ pub(crate) fn write_task_order(conn: &Connection, ordered_ids: &[String]) -> Res
 }
 
 pub(crate) fn all_tasks(conn: &Connection) -> Result<Vec<TaskItem>, CoreError> {
-    let sql = format!("SELECT {TASK_COLUMNS} FROM task t ORDER BY t.project_id, t.lane_id, t.sort_order");
+    let sql = format!("SELECT {TASK_COLUMNS_BULK} FROM task t ORDER BY t.project_id, t.lane_id, t.sort_order");
     let mut statement = conn.prepare_cached(&sql)?;
-    let rows = statement.query_map([], task_from_row)?;
-    Ok(rows.collect::<Result<_, _>>()?)
+    let mut tasks: Vec<TaskItem> = statement.query_map([], task_from_row_bulk)?.collect::<Result<_, _>>()?;
+    attach_labels_all(conn, &mut tasks)?;
+    Ok(tasks)
 }
 
 pub(crate) fn task(conn: &Connection, id: &str) -> Result<TaskItem, CoreError> {
     let sql = format!("SELECT {TASK_COLUMNS} FROM task t WHERE t.id = ?1");
-    conn.query_row(&sql, [id], task_from_row).optional()?.ok_or_else(|| CoreError::not_found(id))
+    conn.prepare_cached(&sql)?.query_row([id], task_from_row).optional()?.ok_or_else(|| CoreError::not_found(id))
+}
+
+pub(crate) fn task_exists(conn: &Connection, id: &str) -> Result<bool, CoreError> {
+    Ok(conn.prepare_cached("SELECT 1 FROM task WHERE id = ?1")?.query_row([id], |_| Ok(())).optional()?.is_some())
 }
 
 /// If an import repeated a number, look through active tasks in sort order, then newest archived first.
