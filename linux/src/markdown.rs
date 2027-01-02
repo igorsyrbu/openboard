@@ -113,9 +113,11 @@ fn inline(line: &[char], from: usize, spans: &mut Vec<Span>) {
                 .filter(|j| *j > i + 2)
                 .map(|j| wrap(spans, i, j, 2, if c == '*' { "bold" } else { "strike" })),
             '_' if doubled && !word_before && line.get(i + 2).is_some_and(|c| !matches!(c, ' ' | '_')) => {
+                let word_after = |j: usize| line.get(j + 2).is_some_and(|c| c.is_alphanumeric());
                 let mut ends = i + 3..n.saturating_sub(1);
-                ends.find(|j| line[*j..*j + 2] == ['_', '_'] && line[*j - 1] != ' ')
-                    .map(|j| wrap(spans, i, j, 2, "bold"))
+                let end = ends.find(|j| line[*j..*j + 2] == ['_', '_'] && line[*j - 1] != ' ' && !word_after(*j));
+                // Without an end both are plain text, so the second one doesn't start italics.
+                Some(end.map_or(i + 2, |j| wrap(spans, i, j, 2, "bold")))
             }
             // An underscore inside a word (snake_case) is not emphasis.
             '*' | '_' if line.get(i + 1).is_some_and(|c| *c != ' ') && !(c == '_' && word_before) => {
@@ -438,8 +440,9 @@ mod tests {
     fn double_underscores_are_bold() {
         assert_eq!(spans("a __b__ c"), vec![(2, 4, "hide"), (4, 5, "bold"), (5, 7, "hide")]);
         assert_eq!(spans("__a snake_case b__"), vec![(0, 2, "hide"), (2, 16, "bold"), (16, 18, "hide")]);
+        assert_eq!(spans("__snake__case__"), vec![(0, 2, "hide"), (2, 13, "bold"), (13, 15, "hide")]);
         assert_eq!(spans("_b_"), vec![(0, 1, "hide"), (1, 2, "italic"), (2, 3, "hide")]);
-        for line in ["snake__case__name", "a __ b __ c", "an open __mark", "Name: ________", "__", "___"] {
+        for line in ["snake__case__name", "__foo__bar", "a __ b __ c", "an open __mark", "Name: ________", "___"] {
             assert!(spans(line).is_empty(), "{line}");
         }
     }
