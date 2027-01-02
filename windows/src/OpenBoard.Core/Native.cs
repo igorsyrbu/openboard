@@ -20,6 +20,20 @@ internal static partial class Native
     [LibraryImport(Library, EntryPoint = "ob_store_call", StringMarshalling = StringMarshalling.Utf8)]
     private static partial IntPtr ob_store_call(StoreHandle handle, string method, string? arguments);
 
+    [LibraryImport(Library, EntryPoint = "ob_store_data_version")]
+    private static partial long ob_store_data_version(StoreHandle handle);
+
+    [LibraryImport(Library, EntryPoint = "ob_store_snapshot_bin", StringMarshalling = StringMarshalling.Utf8)]
+    private static partial IntPtr ob_store_snapshot_bin(
+        StoreHandle handle, uint kind, string? projectId, string? selectedTaskId, out nuint len);
+
+    [LibraryImport(Library, EntryPoint = "ob_store_search_bin", StringMarshalling = StringMarshalling.Utf8)]
+    private static partial IntPtr ob_store_search_bin(
+        StoreHandle handle, string query, uint limit, out nuint len);
+
+    [LibraryImport(Library, EntryPoint = "ob_bytes_free")]
+    private static partial void ob_bytes_free(IntPtr ptr, nuint len);
+
     [LibraryImport(Library, EntryPoint = "ob_string_free")]
     private static partial void ob_string_free(IntPtr value);
 
@@ -102,6 +116,69 @@ internal static partial class Native
         {
             ob_string_free(raw);
         }
+    }
+
+    public static T SnapshotBin<T>(
+        StoreHandle handle, uint kind, string? projectId, string? selectedTaskId, SpanParser<T> parse)
+    {
+        if (handle.IsClosed || handle.IsInvalid)
+        {
+            throw new CoreException(CoreErrorKind.Storage, "The store is closed.");
+        }
+        var raw = ob_store_snapshot_bin(handle, kind, projectId, selectedTaskId, out var len);
+        if (raw == IntPtr.Zero)
+        {
+            throw new CoreException(CoreErrorKind.Storage, "The store gave no snapshot.");
+        }
+        try
+        {
+            unsafe
+            {
+                return parse(new ReadOnlySpan<byte>((void*)raw, checked((int)len)));
+            }
+        }
+        finally
+        {
+            ob_bytes_free(raw, len);
+        }
+    }
+
+    public static T SearchBin<T>(StoreHandle handle, string query, uint limit, SpanParser<T> parse)
+    {
+        if (handle.IsClosed || handle.IsInvalid)
+        {
+            throw new CoreException(CoreErrorKind.Storage, "The store is closed.");
+        }
+        var raw = ob_store_search_bin(handle, query, limit, out var len);
+        if (raw == IntPtr.Zero)
+        {
+            throw new CoreException(CoreErrorKind.Storage, "The store gave no search result.");
+        }
+        try
+        {
+            unsafe
+            {
+                return parse(new ReadOnlySpan<byte>((void*)raw, checked((int)len)));
+            }
+        }
+        finally
+        {
+            ob_bytes_free(raw, len);
+        }
+    }
+
+    public static long DataVersion(StoreHandle handle)
+    {
+        if (handle.IsClosed || handle.IsInvalid)
+        {
+            throw new CoreException(CoreErrorKind.Storage, "The store is closed.");
+        }
+        var version = ob_store_data_version(handle);
+        if (version < 0)
+        {
+            throw new CoreException(CoreErrorKind.Storage, "Could not read store data version.");
+        }
+        return version;
     }
 
     public static string Call(StoreHandle handle, string method, string? arguments)

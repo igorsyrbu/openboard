@@ -117,6 +117,7 @@ public sealed class AppModel : INotifyPropertyChanged
     private Dictionary<string, IReadOnlyList<Module>> cachedModulesByProject = new(StringComparer.Ordinal);
     private Dictionary<string, List<Pin>> pinsByProject = new();
     private HashSet<string> blockedTaskIds = new(StringComparer.Ordinal);
+    private readonly HashSet<string> hydratedTaskIds = new(StringComparer.Ordinal);
     private readonly Dictionary<string, long> laneVersions = new(StringComparer.Ordinal);
     private readonly Dictionary<(string LaneId, long LaneVersion, long FilterVersion, long? Cutoff), List<TaskItem>> visibleCache = new();
     private long tasksVersion;
@@ -169,25 +170,165 @@ public sealed class AppModel : INotifyPropertyChanged
         StorePath = storePath;
         Settings = settings;
         defaultProjectGrain = Onboarding.DefaultThemeGrain(supportsDefaultGrain);
-        Projects = Attempt(() => store.Projects(false)) ?? new List<Project>();
-        IndexProjects();
         var last = settings.String(SettingKey.LastProjectId);
         lastSpaceId = last.Length > 0 ? last : null;
-        if (settings.Choice(SettingKey.LaunchPage, LaunchPage.LastProject) == LaunchPage.LastProject
-            && lastSpaceId is { } id && projectsById.ContainsKey(id))
+        var requestedProjectId =
+            settings.Choice(SettingKey.LaunchPage, LaunchPage.LastProject) == LaunchPage.LastProject
+                ? lastSpaceId
+                : null;
+        var snapshot = Attempt(() => store.WorkspaceSnapshot(requestedProjectId, null));
+        if (snapshot is not null)
         {
-            destination = Destination.Project(id);
+            ApplyWorkspaceSnapshot(snapshot, notify: false);
         }
-        ReloadPins();
-        BindBoardProject();
-        ReloadTasks();
-        seenDataVersion = Attempt(() => store.DataVersion());
+        else
+        {
+            Projects = new List<Project>();
+            IndexProjects();
+            BindBoardProject();
+        }
         if (launchProfile is { } profile && !profile.StoreExistedBeforeOpen && !profile.SettingsExistedBeforeLoad &&
             !profile.IsSeededTest && Projects.Count == 0)
         {
             var allProjects = Attempt(() => store.Projects(true)) ?? new List<Project>();
             isShowingWelcome = Onboarding.ShouldShowWelcome(profile, settings, allProjects);
         }
+    }
+
+    private void ApplyPins(List<Pin> pins)
+    {
+        var loaded = new Dictionary<string, List<Pin>>(StringComparer.Ordinal);
+        foreach (var pin in pins)
+        {
+            if (!loaded.TryGetValue(pin.ProjectId, out var list))
+            {
+                list = new List<Pin>();
+                loaded[pin.ProjectId] = list;
+            }
+            list.Add(pin);
+        }
+        pinsByProject = loaded;
+    }
+
+    private void ApplyWorkspaceSnapshot(WorkspaceSnapshot snap, bool notify)
+    {
+        Projects = snap.Projects;
+        IndexProjects();
+        cachedLabelsByProject.Clear();
+        cachedModulesByProject.Clear();
+        ApplyPins(snap.Pins);
+        destination = snap.ActiveProjectId is { } activeId ? Destination.Project(activeId) : Destination.Home;
+        BindBoardProject();
+        Lanes = snap.Lanes;
+        Labels = snap.Labels;
+        Modules = snap.Modules;
+        Tasks = snap.Tasks;
+        if (destination.IsHome)
+        {
+            var byProject = new Dictionary<string, List<TaskItem>>(Projects.Count, StringComparer.Ordinal);
+            foreach (var project in Projects) byProject[project.Id] = new List<TaskItem>();
+            foreach (var task in snap.Tasks)
+            {
+                if (!byProject.TryGetValue(task.ProjectId, out var list))
+                {
+                    list = new List<TaskItem>();
+                    byProject[task.ProjectId] = list;
+                }
+                list.Add(task);
+            }
+            tasksByProject = byProject;
+        }
+        else
+        {
+            tasksByProject = new(StringComparer.Ordinal);
+        }
+        FinishTaskIndexes(snap.BlockedTaskIds, snap.DataVersion, notify);
+    }
+
+    private void FinishTaskIndexes(List<string> blocked, long? dataVersion, bool notify)
+    {
+        tasksList = Tasks as List<TaskItem> ?? Tasks.ToList();
+        Tasks = tasksList;
+        var byId = new Dictionary<string, TaskItem>(tasksList.Count, StringComparer.Ordinal);
+        var idxById = new Dictionary<string, int>(tasksList.Count, StringComparer.Ordinal);
+        var byLane = new Dictionary<string, List<TaskItem>>(Math.Max(Lanes.Count, 4), StringComparer.Ordinal);
+        for (var i = 0; i < tasksList.Count; i++)
+        {
+            var task = tasksList[i];
+            byId[task.Id] = task;
+            idxById[task.Id] = i;
+            if (!byLane.TryGetValue(task.LaneId, out var list))
+            {
+                list = new List<TaskItem>();
+                byLane[task.LaneId] = list;
+            }
+            list.Add(task);
+        }
+        tasksById = byId;
+        taskIndexById = idxById;
+        tasksByLane = byLane;
+        hydratedTaskIds.Clear();
+        if (selectedTaskId is { } sel && tasksById.ContainsKey(sel)) hydratedTaskIds.Add(sel);
+        labelsById = Labels.ToDictionary(label => label.Id, StringComparer.Ordinal);
+        modulesById = Modules.ToDictionary(module => module.Id, StringComparer.Ordinal);
+        if (LabelFilter.Count > 0) LabelFilter = LabelFilter.Where(labelId => labelsById.ContainsKey(labelId)).ToHashSet();
+        if (ModuleFilter is { } module && !modulesById.ContainsKey(module)) ModuleFilter = null;
+        if (IsFirstBoard && tasksList.Count > 0) firstTaskAdded = true;
+        blockedTaskIds = blocked.ToHashSet(StringComparer.Ordinal);
+        if (dataVersion is { } dv) seenDataVersion = dv;
+        BumpAllTaskIndexes();
+        if (selectedTaskId is { } selected && !tasksById.ContainsKey(selected)) SelectedTaskId = null;
+        if (notify)
+        {
+            Changed(nameof(Tasks));
+            Changed(nameof(SelectedTask));
+            Changed(nameof(ShowsInspector));
+            Reloaded?.Invoke();
+        }
+    }
+
+    private TaskItem? EnsureTaskHydrated(string taskId)
+    {
+        if (hydratedTaskIds.Contains(taskId) && tasksById.TryGetValue(taskId, out var existing)) return existing;
+        var full = Attempt(() => Store.Task(taskId));
+        if (full is null) return tasksById.TryGetValue(taskId, out var fallback) ? fallback : null;
+        if (taskIndexById.TryGetValue(taskId, out var idx) && idx < tasksList.Count && tasksList[idx].Id == taskId)
+        {
+            hydratedTaskIds.Add(taskId);
+            var previous = tasksList[idx];
+            tasksList[idx] = full;
+            tasksById[taskId] = full;
+            if (previous.LaneId != full.LaneId)
+            {
+                if (tasksByLane.TryGetValue(previous.LaneId, out var prevLane))
+                    prevLane.RemoveAll(t => t.Id == taskId);
+                if (!tasksByLane.TryGetValue(full.LaneId, out var nextLane))
+                {
+                    nextLane = new List<TaskItem>();
+                    tasksByLane[full.LaneId] = nextLane;
+                }
+                nextLane.Add(full);
+                BumpLaneVersion(previous.LaneId);
+            }
+            else if (tasksByLane.TryGetValue(full.LaneId, out var laneList))
+            {
+                var li = laneList.FindIndex(t => t.Id == taskId);
+                if (li >= 0) laneList[li] = full;
+            }
+            if (tasksByProject.TryGetValue(full.ProjectId, out var projectList))
+            {
+                var pi = projectList.FindIndex(t => t.Id == taskId);
+                if (pi >= 0) projectList[pi] = full;
+            }
+            aggregatesVersion = -1;
+            visibleCache.Clear();
+            if (!full.Same(previous with { Notes = full.Notes }))
+            {
+                tasksVersion++;
+                BumpLaneVersion(full.LaneId);
+            }
+        }
+        return full;
     }
 
     private void IndexProjects() =>
@@ -245,6 +386,7 @@ public sealed class AppModel : INotifyPropertyChanged
         set
         {
             if (!Set(ref selectedTaskId, value)) return;
+            if (value is not null && tasksById.ContainsKey(value)) EnsureTaskHydrated(value);
             if (RenamingTaskId is not null && RenamingTaskId != value) RenamingTaskId = null;
             Changed(nameof(SelectedTask));
             Changed(nameof(ShowsInspector));
@@ -531,14 +673,7 @@ public sealed class AppModel : INotifyPropertyChanged
     public TaskItem? FindTaskById(string taskId)
     {
         if (tasksById.TryGetValue(taskId, out var current)) return current;
-        foreach (var project in Projects)
-        {
-            var found = (Attempt(() => Store.Tasks(project.Id)) ?? new List<TaskItem>())
-                .Concat(Attempt(() => Store.ArchivedTasks(project.Id)) ?? new List<TaskItem>())
-                .FirstOrDefault(task => task.Id == taskId);
-            if (found is not null) return found;
-        }
-        return null;
+        return Attempt(() => Store.Task(taskId));
     }
 
     public bool CreateItemLink(string sourceItemId, LinkKind kind, string? targetItemId, string? targetRef)
@@ -644,25 +779,18 @@ public sealed class AppModel : INotifyPropertyChanged
 
     public void ReloadPins()
     {
-        var loaded = new Dictionary<string, List<Pin>>();
-        foreach (var project in Projects)
-        {
-            List<Pin> pins;
-            try { pins = Store.Pins(project.Id); }
-            catch (CoreException) { pins = new List<Pin>(); }
-            if (pins.Count > 0) loaded[project.Id] = pins;
-        }
-        pinsByProject = loaded;
+        var pins = Attempt(() => Store.AllPins()) ?? new List<Pin>();
+        ApplyPins(pins);
         Reloaded?.Invoke();
     }
 
 
     public void Reload()
     {
-        Projects = Attempt(() => Store.Projects(false)) ?? new List<Project>();
-        IndexProjects();
-        cachedLabelsByProject.Clear();
-        cachedModulesByProject.Clear();
+        var snap = Attempt(() => Store.WorkspaceSnapshot(destination.ProjectId, selectedTaskId));
+        if (snap is null) return;
+        var prevDest = destination;
+        ApplyWorkspaceSnapshot(snap, notify: false);
         if (Projects.Count > 0 && IsShowingWelcome)
         {
             creatingProjectFromWelcome = false;
@@ -670,13 +798,16 @@ public sealed class AppModel : INotifyPropertyChanged
             IsShowingWelcome = false;
         }
         Changed(nameof(Projects));
-        ReloadPins();
-        if (destination.ProjectId is { } id && !projectsById.ContainsKey(id))
+        if (destination != prevDest)
         {
-            Destination = Destination.Home;
+            AddingTaskInLaneId = null;
+            ClearFilters();
+            Changed(nameof(Destination));
         }
-        BindBoardProject();
-        ReloadTasks();
+        Changed(nameof(Tasks));
+        Changed(nameof(SelectedTask));
+        Changed(nameof(ShowsInspector));
+        Reloaded?.Invoke();
     }
 
     public void ReloadTasks()
@@ -685,60 +816,37 @@ public sealed class AppModel : INotifyPropertyChanged
         cachedModulesByProject.Clear();
         if (destination.ProjectId is { } id)
         {
-            Lanes = Attempt(() => Store.Lanes(id)) ?? new List<Lane>();
-            Labels = Attempt(() => Store.Labels(id)) ?? new List<TaskLabel>();
-            Modules = Attempt(() => Store.Modules(id)) ?? new List<Module>();
-            Tasks = Attempt(() => Store.Tasks(id)) ?? new List<TaskItem>();
-            tasksByProject = new();
+            var snap = Attempt(() => Store.ProjectSnapshot(id, selectedTaskId));
+            if (snap is null) return;
+            Lanes = snap.Lanes;
+            Labels = snap.Labels;
+            Modules = snap.Modules;
+            Tasks = snap.Tasks;
+            tasksByProject = new(StringComparer.Ordinal);
+            FinishTaskIndexes(snap.BlockedTaskIds, dataVersion: null, notify: true);
         }
         else
         {
+            var snap = Attempt(() => Store.HomeSnapshot(selectedTaskId));
+            if (snap is null) return;
             Lanes = Array.Empty<Lane>();
             Labels = Array.Empty<TaskLabel>();
             Modules = Array.Empty<Module>();
             var byProject = new Dictionary<string, List<TaskItem>>(Projects.Count, StringComparer.Ordinal);
-            var all = new List<TaskItem>();
-            foreach (var project in Projects)
+            foreach (var project in Projects) byProject[project.Id] = new List<TaskItem>();
+            foreach (var task in snap.Tasks)
             {
-                var list = Attempt(() => Store.Tasks(project.Id)) ?? new List<TaskItem>();
-                byProject[project.Id] = list;
-                all.AddRange(list);
+                if (!byProject.TryGetValue(task.ProjectId, out var list))
+                {
+                    list = new List<TaskItem>();
+                    byProject[task.ProjectId] = list;
+                }
+                list.Add(task);
             }
             tasksByProject = byProject;
-            Tasks = all;
+            Tasks = snap.Tasks;
+            FinishTaskIndexes(snap.BlockedTaskIds, dataVersion: null, notify: true);
         }
-        tasksList = Tasks as List<TaskItem> ?? Tasks.ToList();
-        Tasks = tasksList;
-        var byId = new Dictionary<string, TaskItem>(tasksList.Count, StringComparer.Ordinal);
-        var idxById = new Dictionary<string, int>(tasksList.Count, StringComparer.Ordinal);
-        var byLane = new Dictionary<string, List<TaskItem>>(Math.Max(Lanes.Count, 4), StringComparer.Ordinal);
-        for (var i = 0; i < tasksList.Count; i++)
-        {
-            var task = tasksList[i];
-            byId[task.Id] = task;
-            idxById[task.Id] = i;
-            if (!byLane.TryGetValue(task.LaneId, out var list))
-            {
-                list = new List<TaskItem>();
-                byLane[task.LaneId] = list;
-            }
-            list.Add(task);
-        }
-        tasksById = byId;
-        taskIndexById = idxById;
-        tasksByLane = byLane;
-        labelsById = Labels.ToDictionary(label => label.Id, StringComparer.Ordinal);
-        modulesById = Modules.ToDictionary(module => module.Id, StringComparer.Ordinal);
-        if (LabelFilter.Count > 0) LabelFilter = LabelFilter.Where(labelId => labelsById.ContainsKey(labelId)).ToHashSet();
-        if (ModuleFilter is { } module && !modulesById.ContainsKey(module)) ModuleFilter = null;
-        if (IsFirstBoard && tasksList.Count > 0) firstTaskAdded = true;
-        blockedTaskIds = (Attempt(() => Store.BlockedTaskIds(destination.ProjectId)) ?? new List<string>()).ToHashSet(StringComparer.Ordinal);
-        BumpAllTaskIndexes();
-        if (selectedTaskId is { } selected && !tasksById.ContainsKey(selected)) SelectedTaskId = null;
-        Changed(nameof(Tasks));
-        Changed(nameof(SelectedTask));
-        Changed(nameof(ShowsInspector));
-        Reloaded?.Invoke();
     }
 
     public bool PollOutsideChanges()
@@ -831,6 +939,7 @@ public sealed class AppModel : INotifyPropertyChanged
             ReloadTasks();
             return;
         }
+        hydratedTaskIds.Add(task.Id);
         var previous = tasksList[index];
         tasksList[index] = task;
         tasksById[task.Id] = task;
@@ -871,6 +980,7 @@ public sealed class AppModel : INotifyPropertyChanged
 
     private void InsertLocally(TaskItem task, bool atTop)
     {
+        hydratedTaskIds.Add(task.Id);
         if (!tasksByLane.TryGetValue(task.LaneId, out var laneList))
         {
             laneList = new List<TaskItem>();
@@ -898,6 +1008,7 @@ public sealed class AppModel : INotifyPropertyChanged
     private bool MoveLocally(TaskItem moved, int index, bool refreshBlocked)
     {
         if (!tasksById.TryGetValue(moved.Id, out var existing)) return false;
+        hydratedTaskIds.Add(moved.Id);
         var sourceLaneId = existing.LaneId;
         if (tasksByLane.TryGetValue(sourceLaneId, out var sourceLane))
         {
@@ -1621,7 +1732,7 @@ public sealed class AppModel : INotifyPropertyChanged
         return true;
     }
 
-    public void OpenInSheet(TaskItem task) => TaskDraft = TaskDraft.Editing(task);
+    public void OpenInSheet(TaskItem task) => TaskDraft = TaskDraft.Editing(EnsureTaskHydrated(task.Id) ?? task);
 
     public bool Apply(TaskDraft draft)
     {
@@ -1637,7 +1748,7 @@ public sealed class AppModel : INotifyPropertyChanged
         if (!baseTask.LabelIds.ToHashSet().SetEquals(draft.LabelIds))
         {
             // Only the labels this sheet added or removed; one an agent added meanwhile stays.
-            var now = Attempt(() => Store.Tasks(task.ProjectId))?.FirstOrDefault(item => item.Id == id) ?? task;
+            var now = Attempt(() => Store.Task(id)) ?? task;
             var labels = now.LabelIds.Except(baseTask.LabelIds.Except(draft.LabelIds)).Union(draft.LabelIds.Except(baseTask.LabelIds));
             if (Attempt(() => Store.SetTaskLabels(id, labels)) is { } labeled && taskIndexById.TryGetValue(id, out var li))
                 ReplaceLocally(labeled, li);
