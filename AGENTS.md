@@ -23,13 +23,15 @@ Every command prints JSON. Errors go to stderr with exit code 1 and say what to 
 openboard projects                                  projects, keys, lanes, labels, modules
 openboard repository WEB /absolute/path/to/repo     link local working tree (empty path unlinks)
 openboard tasks WEB [--status doing] [--label Bug] [--module Launch] [--blocked] [--parent WEB-1] [--all] [--archived]
-              [--agent claude] [--session working]
+              [--agent claude] [--session working] [--limit N]
                                                     open work items in board order (--blocked shows only blocked items,
-                                                    --parent filters subtasks,
+                                                    --parent filters subtasks, --limit caps the number returned,
                                                     --all adds done, --archived lists the archived ones instead)
 openboard next [WEB] [--label Bug] [--module Launch] top open To Do item by priority, due date, and position
                                                     (skips items blocked by an unfinished one)
-openboard show WEB-12                               one item with notes, links, attachments, and change history (each entry includes `actor`)
+openboard show WEB-12 [--no-history] [--history-limit N]
+                                                    one item with notes, links, attachments, and change history (each entry includes `actor`;
+                                                    --no-history omits history, --history-limit keeps the N newest entries)
 openboard search "header bug" [--limit 20]          search every project
 openboard add WEB "Title" [--notes …] [--status todo] [--priority high] [--type bug]
               [--commit-id abc1234]
@@ -123,7 +125,8 @@ openboard connector reset ID --yes                  back to just added: settings
                                                     and what it keeps (`connector-state`) go; it's off
 openboard connector serve                           run turned-on connectors by their mode until stopped
                                                     (when the app isn't open; one of the two at a time)
-openboard mcp                                       run as an MCP server on stdin and stdout
+openboard mcp [--compact]                           run as an MCP server on stdin and stdout (--compact
+                                                    exposes 3 consolidated tools to cut prompt tokens)
 ```
 
 A connector is a folder with `connector.json` and a program, kept beside the store (`Connectors/`).
@@ -144,11 +147,11 @@ while MCP records the client's `clientInfo.name` and app edits record `""`.
 
 ## MCP
 
-Add it to Claude Code with `claude mcp add openboard -- openboard mcp`. Tools: `set_project_repository`, `list_projects`,
+Add it to Claude Code with `claude mcp add openboard -- openboard mcp` (or append `--compact` / set `OPENBOARD_MCP_COMPACT=1` to expose just 3 consolidated tools — `openboard_read`, `openboard_write`, and `openboard_batch` — with a short instruction prompt and ~5× fewer upfront tokens; in `--compact` mode, `task` omits history unless `include_history` or `history_limit` is passed). Standard tools: `set_project_repository`, `list_projects`,
 `list_tasks`, `next_task`, `get_task`, `search_tasks`, `create_task`, `create_tasks`, `create_label`, `create_module`,
 `update_task`, `claim_task`, `release_task`, `log_time`, `start_timer`, `stop_timer`, `list_time`, `archive_task`, `restore_task`, `link_task`, `unlink_task`,
-`list_attachments`, `add_attachment`, `remove_attachment`, `get_history`, `restore_change`. They take the same fields as the command, in snake_case (`append_notes`,
-`add_labels`, `include_done`, `archived`, `agent_session`, `blocked`). There is no delete tool: archive instead, which
+`list_attachments`, `add_attachment`, `remove_attachment`, `get_history`, `restore_change`, `batch`. They take the same fields as the command, in snake_case (`append_notes`,
+`add_labels`, `include_done`, `archived`, `agent_session`, `blocked`, `include_history`, `history_limit`, `limit`). `batch` runs multiple tool calls in one atomic transaction with `"$1.id"` references (`openboard_batch` accepts short actions, standard tool names, or `openboard_read`/`openboard_write` with `args.action`). There is no delete tool: archive instead, which
 the user can undo in the app. Export, import, connector links (`connect` and the rest), and creating or editing
 projects and lanes (and editing labels and modules) are on the command only;
 `get_task` shows an item's `outside_links`.
@@ -193,7 +196,7 @@ The macOS, Windows, and Linux apps share a Rust core and SQLite file format.
 
 - `core/` Rust crate `openboard-core`: models, rules, SQLite (`rusqlite`, bundled), JSON export and import. All logic and validation live here. `uniffi` is enabled by default for macOS (`uniffi-cli` enables `uniffi-bindgen`); Windows (`--no-default-features`) and Linux (`default-features = false`) omit UniFFI. `build.rs` extracts the agent guide prefix of `AGENTS.md` into `OUT_DIR/agent_guide.txt` so only the guide is embedded.
   - `src/store.rs` the `ProjectStore` object exported to Swift; task edits record a `TaskChange` each (the task's history). `src/db.rs` schema migrations and queries. `src/transfer.rs` export and import. `src/search.rs` the ⌘K search: every word must match somewhere (title, notes, id, labels, module, cycle, project), ranked, any script.
-  - `src/agent.rs` what agents use: tools (`list_projects`, `list_tasks`, `get_task`, `search_tasks`, `create_task`, `update_task`, `claim_task`, `release_task`, `archive_task`, `restore_task`, `link_task`, `unlink_task`, the connector links for the command only (`connect_task`, `list_connections`, `set_connection_state`, `disconnect_task`, kept in `outside_link`; `get_task` shows them), `get_history`, `restore_change`, plus `delete_task` for the command only: agents archive instead) that take names people see (`WEB-12`, lane names, label names), the MCP handler, and the command-line parser. `src/bin/openboard.rs` is the standalone `openboard` command (`openboard mcp` serves MCP on stdio); `src/bin/openboard_thin.rs` is the thin Windows launcher shipped as `bin/openboard.exe` that loads `openboard_core.dll` and calls `ob_cli_run`. The first part of `AGENTS.md` (above its marker line) is the guide built into the binary (`openboard help`, MCP `instructions`), so keep it in step with the tools.
+  - `src/agent.rs` what agents use: tools (`list_projects`, `list_tasks`, `get_task`, `search_tasks`, `create_task`, `update_task`, `claim_task`, `release_task`, `archive_task`, `restore_task`, `link_task`, `unlink_task`, the connector links for the command only (`connect_task`, `list_connections`, `set_connection_state`, `disconnect_task`, kept in `outside_link`; `get_task` shows them), `get_history`, `restore_change`, `batch`, plus `delete_task` for the command only: agents archive instead) that take names people see (`WEB-12`, lane names, label names), the MCP handler (standard mode plus opt-in `--compact` / `OPENBOARD_MCP_COMPACT=1` 3-tool mode: `openboard_read`, `openboard_write`, `openboard_batch`), and the command-line parser. `src/bin/openboard.rs` is the standalone `openboard` command (`openboard mcp [--compact]` serves MCP on stdio); `src/bin/openboard_thin.rs` is the thin Windows launcher shipped as `bin/openboard.exe` that loads `openboard_core.dll` and calls `ob_cli_run`. The first part of `AGENTS.md` (above its marker line) is the guide built into the binary (`openboard help` and standard MCP `instructions`; `--compact` sends a short 3-tool reference), so keep it in step with the tools.
 - `mac/` the macOS app: `Package.swift`, `Info.plist.in`, `build.sh`, `Sources/`, `Tests/`, `tools/` (`snap.sh`, `stress.sh`, `make_icon.swift`). Run `swift build` and `swift test` from inside it. A `build.sh` at the repo root only calls `mac/build.sh`, and the DMG still goes to `dist/` at the root. Names below that don't start with `core/`, `linux/`, `windows/`, `samples/`, or `site/` (`Sources/`, `tools/`, `build.sh`) are inside `mac/`.
 - `mac/Sources/OpenBoardCore/` and `mac/Sources/OpenBoardCoreFFI/include/` are generated by `mac/build.sh` (UniFFI). Never edit them; they are git-ignored.
 - `mac/Sources/OpenBoard/` the SwiftUI app. `AppModel.swift` holds state and calls the store (projects, labels, modules, and lanes in `AppModel+Projects.swift`; work items, export, and import in `AppModel+Tasks.swift`); views stay thin. The loaded arrays are written only in `AppModel.swift` (`reload`, the `replaceLocally` helpers), and `attempt` wraps every store call so a failure shows as `errorMessage`. `Entry.swift` is `@main`: the app, or the agent command when started as `openboard`.
