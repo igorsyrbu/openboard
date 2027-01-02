@@ -1953,6 +1953,66 @@ pub(crate) fn set_pin_order(conn: &Connection, ordered_ids: &[String]) -> Result
     })
 }
 
+/// The order of a list as it was, to record later what became of it.
+pub(crate) struct Order {
+    entity: &'static str,
+    id: String,
+    project_id: String,
+    field: &'static str,
+    sql: &'static str,
+    before: Vec<String>,
+}
+
+/// The orders an import can change without a move: the projects, and each project's lanes, pins, and tasks.
+pub(crate) fn orders(conn: &Connection, project_ids: &[&str]) -> Result<Vec<Order>, CoreError> {
+    let mut lists = vec![(
+        "project",
+        String::new(),
+        String::new(),
+        "projects",
+        "SELECT id FROM project WHERE ?1 = ?1 ORDER BY sort_order, created_at",
+    )];
+    for id in project_ids.iter().map(|id| id.to_string()) {
+        for lane in ids(conn, "SELECT id FROM lane WHERE project_id = ?1", &id)? {
+            lists.push((
+                "lane",
+                lane,
+                id.clone(),
+                "tasks",
+                "SELECT id FROM task WHERE lane_id = ?1 ORDER BY sort_order",
+            ));
+        }
+        let pins = "SELECT id FROM pin WHERE project_id = ?1 ORDER BY sort_order, id";
+        lists.push(("project", id.clone(), id.clone(), "pins", pins));
+        lists.push((
+            "project",
+            id.clone(),
+            id,
+            "lanes",
+            "SELECT id FROM lane WHERE project_id = ?1 ORDER BY sort_order",
+        ));
+    }
+    lists
+        .into_iter()
+        .map(|(entity, id, project_id, field, sql)| {
+            let before = ids(conn, sql, &id)?;
+            Ok(Order { entity, id, project_id, field, sql, before })
+        })
+        .collect()
+}
+
+/// Records the orders that aren't what they were. A list that was empty is left out: what came into it says its place.
+pub(crate) fn record_orders(conn: &Connection, orders: &[Order]) -> Result<(), CoreError> {
+    for order in orders.iter().filter(|order| !order.before.is_empty()) {
+        let after = ids(conn, order.sql, &order.id)?;
+        if !after.is_empty() {
+            let target = Target { entity: order.entity, id: &order.id, project_id: &order.project_id };
+            feed::record_order(conn, &target, order.field, &order.before, &after, false)?;
+        }
+    }
+    Ok(())
+}
+
 /// Deletes one row of `entity` (`project`, `lane`, `label`, `cycle`, `module`, `task`, `pin`, or
 /// `link`, whose table is `item_link`), and records it. Returns how many rows went (0 or 1). What the database removes
 /// with it (a project's lanes and tasks, a task's labels) goes the same way on every device.

@@ -404,6 +404,13 @@ pub(crate) fn import(connection: &mut Connection, json: &str, mode: ImportMode) 
     validate(&file)?;
 
     let transaction = db::write(connection)?;
+    let projects: HashSet<&str> = file
+        .projects
+        .iter()
+        .map(|project| project.id.as_str())
+        .chain(file.tasks.iter().map(|task| task.project_id.as_str()))
+        .collect();
+    let orders = db::orders(&transaction, &projects.into_iter().collect::<Vec<_>>())?;
     if mode == ImportMode::Replace {
         record_replaced(&transaction, &file)?;
         transaction.execute_batch(
@@ -599,6 +606,7 @@ pub(crate) fn import(connection: &mut Connection, json: &str, mode: ImportMode) 
             Attachment { filename: attachment.filename.trim().to_string(), mime_type, ..attachment.clone() };
         db::write_attachment(&transaction, &normalized)?;
     }
+    db::record_orders(&transaction, &orders)?;
     transaction.commit()?;
 
     Ok(ImportSummary { projects: file.projects.len() as u32, tasks: file.tasks.len() as u32 })
@@ -948,6 +956,49 @@ mod tests {
         );
         peer.apply_changes(&delta).unwrap();
         assert!(peer.time_entries(kept_task.id).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_synced_device_gets_the_order_an_import_gave() {
+        for mode in [ImportMode::Merge, ImportMode::Replace] {
+            let source = ProjectStore::open(IN_MEMORY.into()).unwrap();
+            let project = source.create_project("Web".into()).unwrap();
+            let todo = lane(&source, &project.id, TaskStatus::Todo);
+            let titles = ["One", "Two", "Three"];
+            let tasks = titles.map(|title| source.create_task(todo.id.clone(), title.into(), false).unwrap());
+            source.pin_item(crate::model::PinKind::Task, tasks[0].id.clone()).unwrap();
+            let peer = ProjectStore::open(IN_MEMORY.into()).unwrap();
+            let peer_id = peer.device().unwrap();
+            let initial = source.changes_for(0, 100_000, &peer_id, "").unwrap();
+            peer.apply_changes(&initial).unwrap();
+            let seen = initial.last().unwrap()["seq"].as_i64().unwrap();
+
+            // The file has them the other way round, and a new one first.
+            let mut file: serde_json::Value = serde_json::from_str(&source.export_json().unwrap()).unwrap();
+            let list = file["tasks"].as_array_mut().unwrap();
+            for task in list.iter_mut() {
+                task["sort_order"] = (10 - task["sort_order"].as_i64().unwrap()).into();
+            }
+            let mut new = list[0].clone();
+            (new["id"], new["title"], new["sort_order"], new["number"]) =
+                ("new".into(), "New".into(), 0.into(), 0.into());
+            list.push(new);
+            for lane in file["lanes"].as_array_mut().unwrap() {
+                lane["sort_order"] = (10 - lane["sort_order"].as_i64().unwrap()).into();
+            }
+            source.import_json(file.to_string(), mode).unwrap();
+            peer.apply_changes(&source.changes_for(seen, 100_000, &peer_id, "").unwrap()).unwrap();
+
+            let order = |store: &ProjectStore| -> Vec<String> {
+                store.tasks(project.id.clone()).unwrap().into_iter().map(|task| task.title).collect()
+            };
+            let lanes = |store: &ProjectStore| -> Vec<String> {
+                store.lanes(project.id.clone()).unwrap().into_iter().map(|lane| lane.name).collect()
+            };
+            assert_eq!(order(&source), ["New", "Three", "Two", "One"], "{mode:?}");
+            assert_eq!(order(&peer), order(&source), "{mode:?}");
+            assert_eq!(lanes(&peer), lanes(&source), "{mode:?}");
+        }
     }
 
     #[test]
