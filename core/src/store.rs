@@ -3838,7 +3838,9 @@ mod tests {
         // Dropping a running timer logs nothing.
         store.start_timer(one.clone(), String::new()).unwrap();
         let feed = store.latest_change().unwrap();
-        store.delete_time_entry(store.time_entries(one.clone()).unwrap()[0].id.clone()).unwrap();
+        // Not the first one: both may have started in the same millisecond.
+        let timer = store.time_entries(one.clone()).unwrap().into_iter().find(|entry| entry.ended_at.is_none());
+        store.delete_time_entry(timer.unwrap().id).unwrap();
         assert_eq!((store.time_entries(one).unwrap().len(), store.latest_change().unwrap()), (1, feed));
         assert!(store.delete_time_entry("missing".into()).is_err());
     }

@@ -726,7 +726,9 @@ mod tests {
         assert!(hub.start());
         hub.run_now("echo".into()).unwrap();
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        while hub.get("echo".into()).unwrap().last_run.map(|run| run.status) != Some("Ran".into()) {
+        // Until it has ended: its question comes after its status.
+        while hub.get("echo".into()).unwrap().last_run.is_none_or(|run| run.exit_code.is_none() || run.status != "Ran")
+        {
             assert!(std::time::Instant::now() < deadline, "the run never ended");
             std::thread::sleep(Duration::from_millis(20));
         }
