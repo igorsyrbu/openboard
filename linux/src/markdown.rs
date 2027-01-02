@@ -104,12 +104,19 @@ fn inline(line: &[char], from: usize, spans: &mut Vec<Span>) {
     while i < n {
         let c = line[i];
         let doubled = line.get(i + 1) == Some(&c);
-        let word_before = i > 0 && line[i - 1].is_alphanumeric();
+        // Past the other underscores, so the second one in snake__case is inside the word too.
+        let before = line[..i].iter().rev().find(|b| c != '_' || **b != '_');
+        let word_before = before.is_some_and(|b| b.is_alphanumeric());
         let next = match c {
             '`' => find(i + 1, &['`']).map(|j| wrap(spans, i, j, 1, "code")),
             '*' | '~' if doubled => find(i + 2, &[c, c])
                 .filter(|j| *j > i + 2)
                 .map(|j| wrap(spans, i, j, 2, if c == '*' { "bold" } else { "strike" })),
+            '_' if doubled && !word_before && line.get(i + 2).is_some_and(|c| !matches!(c, ' ' | '_')) => {
+                let mut ends = i + 3..n.saturating_sub(1);
+                ends.find(|j| line[*j..*j + 2] == ['_', '_'] && line[*j - 1] != ' ')
+                    .map(|j| wrap(spans, i, j, 2, "bold"))
+            }
             // An underscore inside a word (snake_case) is not emphasis.
             '*' | '_' if line.get(i + 1).is_some_and(|c| *c != ' ') && !(c == '_' && word_before) => {
                 find(i + 1, &[c]).filter(|j| *j > i + 1).map(|j| wrap(spans, i, j, 1, "italic"))
@@ -425,6 +432,16 @@ mod tests {
         assert_eq!(spans("[a](u)"), vec![(0, 1, "hide"), (1, 2, "link"), (2, 6, "hide")]);
         assert!(spans("snake_case_name and 2 * 3 * 4").is_empty());
         assert!(spans("an open ** mark").is_empty());
+    }
+
+    #[test]
+    fn double_underscores_are_bold() {
+        assert_eq!(spans("a __b__ c"), vec![(2, 4, "hide"), (4, 5, "bold"), (5, 7, "hide")]);
+        assert_eq!(spans("__a snake_case b__"), vec![(0, 2, "hide"), (2, 16, "bold"), (16, 18, "hide")]);
+        assert_eq!(spans("_b_"), vec![(0, 1, "hide"), (1, 2, "italic"), (2, 3, "hide")]);
+        for line in ["snake__case__name", "a __ b __ c", "an open __mark", "Name: ________", "__", "___"] {
+            assert!(spans(line).is_empty(), "{line}");
+        }
     }
 
     #[test]
