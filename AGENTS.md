@@ -29,7 +29,8 @@ openboard tasks WEB [--status doing] [--label Bug] [--module Launch] [--blocked]
                                                     --all adds done, --archived lists the archived ones instead)
 openboard next [WEB] [--label Bug] [--module Launch] top open To Do item by priority, due date, and position
                                                     (skips items blocked by an unfinished one)
-openboard show WEB-12                               one item with notes, links, attachments, and change history (each entry includes `actor`)
+openboard show WEB-12 [--brief]                     one item with notes, links, attachments, and change history (each entry includes `actor`;
+                                                    --brief skips history and keeps only the tail of notes, with `notes_truncated` when shortened)
 openboard search "header bug" [--limit 20]          search every project
 openboard add WEB "Title" [--notes …] [--status todo] [--priority high] [--type bug]
               [--commit-id abc1234]
@@ -148,10 +149,10 @@ Add it to Claude Code with `claude mcp add openboard -- openboard mcp`. Tools: `
 `list_tasks`, `next_task`, `get_task`, `search_tasks`, `create_task`, `create_tasks`, `create_label`, `create_module`,
 `update_task`, `claim_task`, `release_task`, `log_time`, `start_timer`, `stop_timer`, `list_time`, `archive_task`, `restore_task`, `link_task`, `unlink_task`,
 `list_attachments`, `add_attachment`, `remove_attachment`, `get_history`, `restore_change`. They take the same fields as the command, in snake_case (`append_notes`,
-`add_labels`, `include_done`, `archived`, `agent_session`, `blocked`). There is no delete tool: archive instead, which
+`add_labels`, `include_done`, `archived`, `agent_session`, `blocked`, `brief`). There is no delete tool: archive instead, which
 the user can undo in the app. Export, import, connector links (`connect` and the rest), and creating or editing
 projects and lanes (and editing labels and modules) are on the command only;
-`get_task` shows an item's `outside_links`.
+`get_task` shows an item's `outside_links`; `brief: true` skips history and keeps only the tail of notes.
 
 ## Claiming work
 
