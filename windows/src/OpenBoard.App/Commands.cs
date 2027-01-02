@@ -1,8 +1,10 @@
+using Microsoft.UI.Input;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using OpenBoard.Core;
 using Windows.System;
+using Windows.UI.Core;
 
 namespace OpenBoard.App;
 
@@ -261,6 +263,23 @@ public static class Commands
         return item;
     }
 
+    private static bool IsAltGrTextKey(VirtualKey key)
+    {
+        var code = (int)key;
+        return key is (>= VirtualKey.Number0 and <= VirtualKey.Number9) or (>= VirtualKey.A and <= VirtualKey.Z)
+            || code is (>= 186 and <= 192) or (>= 219 and <= 222);
+    }
+
+    private static bool ShouldSkipForAltGr(Microsoft.UI.Xaml.UIElement root, VirtualKey key, VirtualKeyModifiers modifiers)
+    {
+        if (modifiers != CtrlAlt || !IsAltGrTextKey(key)) return false;
+        var rightAltDown = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.RightMenu).HasFlag(CoreVirtualKeyStates.Down);
+        var leftAltDown = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.LeftMenu).HasFlag(CoreVirtualKeyStates.Down);
+        var textFocused = root.XamlRoot is { } xamlRoot
+            && FocusManager.GetFocusedElement(xamlRoot) is TextBox or PasswordBox or RichEditBox or AutoSuggestBox;
+        return ShortcutGuard.ShouldIgnoreForAltGr(true, true, rightAltDown, leftAltDown, textFocused);
+    }
+
     public static void RegisterShortcuts(Microsoft.UI.Xaml.UIElement root, MainWindow shell)
     {
         root.KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;
@@ -273,6 +292,7 @@ public static class Commands
                 var accelerator = new KeyboardAccelerator { Key = key, Modifiers = modifiers };
                 accelerator.Invoked += (_, e) =>
                 {
+                    if (ShouldSkipForAltGr(root, key, modifiers)) return;
                     var current = All(shell).FirstOrDefault(item => item.Id == id);
                     if (current is null || !current.IsEnabled()) return;
                     e.Handled = true;
