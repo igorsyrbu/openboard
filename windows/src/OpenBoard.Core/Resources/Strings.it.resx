@@ -1082,7 +1082,7 @@
     <value>Aggiornato</value>
   </data>
   <data name="Panel_Completed" xml:space="preserve">
-    <value>Completati</value>
+    <value>Completato</value>
   </data>
   <data name="Panel_NoChangesTitle" xml:space="preserve">
     <value>Nessuna modifica</value>

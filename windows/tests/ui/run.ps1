@@ -37,8 +37,13 @@ function Wait([string] $selector, [int] $timeout = 10000) { Ui wait-for $selecto
 function Gone([string] $selector, [int] $timeout = 10000) { Ui wait-for $selector --gone --timeout $timeout | Out-Null }
 function Click([string] $selector) { Ui click $selector | Out-Null }
 function Invoke-Ui([string] $selector) { Ui invoke $selector @args | Out-Null }
-# Items of a menu that is still opening can go away under the click.
-function Open-Menu([string] $selector) { Invoke-Ui $selector; Start-Sleep -Milliseconds 800 }
+# An item is there before its menu has finished opening, and can go away under the click: wait for the
+# item, then for the menu to settle.
+function Open-Menu([string] $selector, [string] $item, [string] $type = 'MenuItem') {
+    Invoke-Ui $selector
+    Ui wait-for $item --type $type --timeout 10000 | Out-Null
+    Start-Sleep -Milliseconds 800
+}
 function Keys([string] $keys) { Ui focus | Out-Null; Ui send-keys $keys --via send-input | Out-Null; Start-Sleep -Milliseconds 400 }
 function Set-UiValue([string] $selector, [string] $text) { Ui set-value $selector $text | Out-Null }
 function ShiftClick([string] $selector, [switch] $RightShift, [switch] $HoverFirst) {
@@ -297,7 +302,7 @@ foreach ($theme in @('light', 'dark')) {
         if (@(Agent tasks WEB --all).Count -ne $beforeCancel) { throw 'canceling TaskSheet wrote a task' }
 
         # Right Shift-click on header opens TaskSheet with module filter context and creates one task.
-        Invoke-Ui 'filter-module'
+        Open-Menu 'filter-module' 'Launch' 'RadioButton'
         Invoke-Ui 'Launch' --type RadioButton
         Keys 'esc'
         ShiftClick 'lane-add-To Do' -RightShift
@@ -336,7 +341,7 @@ foreach ($theme in @('light', 'dark')) {
         Gone 'task-sheet'
 
         # Swimlane header Shift-click opens TaskSheet for that lane.
-        Open-Menu 'display-menu'
+        Open-Menu 'display-menu' 'Swimlanes'
         Invoke-Ui 'Swimlanes' --type MenuItem
         Invoke-Ui 'Label' --type MenuItem
         Start-Sleep -Milliseconds 400
@@ -350,7 +355,7 @@ foreach ($theme in @('light', 'dark')) {
         if ($statusVal -notmatch 'In Progress') { throw "expected In Progress in swimlane sheet-status, got: $statusVal" }
         Keys 'esc'
         Gone 'task-sheet'
-        Open-Menu 'display-menu'
+        Open-Menu 'display-menu' 'Swimlanes'
         Invoke-Ui 'Swimlanes' --type MenuItem
         Invoke-Ui 'None' --type MenuItem
         Start-Sleep -Milliseconds 400
@@ -370,7 +375,7 @@ foreach ($theme in @('light', 'dark')) {
     }
 
     Step 'list layout' {
-        Open-Menu 'layout-menu'
+        Open-Menu 'layout-menu' 'List'
         Invoke-Ui 'List' --type MenuItem
         Wait 'list-layout'
         Shot 'list'
@@ -387,7 +392,7 @@ foreach ($theme in @('light', 'dark')) {
         Wait 'confirmation'
         Invoke-Ui 'Delete Task' --type Button
         Gone $row
-        Open-Menu 'layout-menu'
+        Open-Menu 'layout-menu' 'Kanban'
         Invoke-Ui 'Kanban' --type MenuItem
         Wait 'board'
     }
