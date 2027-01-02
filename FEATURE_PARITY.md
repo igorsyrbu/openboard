@@ -133,7 +133,7 @@ Headline gaps:
 | Feature | macOS | Windows | Linux |
 |---|---|---|---|
 | Live Preview: caret line raw, other lines formatted | ✅ all lines formatted when unfocused | ◐ while editing, other lines hide their marks but draw no bullet or checkbox; fully formatted once focus leaves; optional live preview below the editor | ✅ marks hidden off the caret line |
-| Block/inline subset (headings, lists, quotes, rules, bold, italic, strike, code, links) | ✅ | ✅ | ◐ h4–h6 render at h3 size; no nested inline marks; `__bold__` renders as italic; rules dimmed, not drawn (`***`/`___` unsupported); list markers and `[ ]` not redrawn |
+| Block/inline subset (headings, lists, quotes, rules, bold, italic, strike, code, links) | ✅ | ✅ | ◐ h4–h6 render at h3 size; no nested inline marks; rules dimmed, not drawn (`***`/`___` unsupported); list markers and `[ ]` not redrawn |
 | Clickable checklist toggle | ❌ drawn glyphs; complete by editing text | ◐ works in preview surface only | ✅ click the marker in the task panel or new-item editor |
 | Clickable links | ◐ `[text](url)` links in the editor, http/https/mailto only; bare web addresses aren't links | ◐ preview surface only; http/https/mailto only; notes Link uses an inline field (Ctrl+Shift+K) | ✅ Ctrl+click Markdown links and bare web addresses in the editor (HTTP and HTTPS only) |
 | Note images | ◐ pasting an image in the task panel (not the sheet) attaches it and inserts `![…](attachments/…)`; the editor doesn't draw images | ◐ draws local `attachments/` images in the preview, including mid-line and in lists; click opens the file; Image button attaches one (saved items only); no image paste; web and `file://` sources are not loaded | ❌ |
