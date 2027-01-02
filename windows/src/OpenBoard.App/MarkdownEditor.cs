@@ -23,6 +23,7 @@ public sealed class MarkdownEditor
     private const double BodySize = 14;
 
     private const long MaxPreviewImageBytes = 20 * 1024 * 1024;
+    private static readonly TimeSpan ClipboardReadTimeout = TimeSpan.FromSeconds(5);
 
     private readonly MainWindow shell;
     private readonly Func<string?> notesTaskId;
@@ -471,6 +472,20 @@ public sealed class MarkdownEditor
         }
     }
 
+    // A clipboard owner can block its read indefinitely; bound the wait so Create is never stuck,
+    // and clean up a late result so a timed-out image does not leave its temporary file behind.
+    private static async Task<T?> ReadClipboardAsync<T>(
+        Task<T> read, CancellationToken token, Action<T>? cleanupLate = null) where T : class
+    {
+        if (await Task.WhenAny(read, Task.Delay(ClipboardReadTimeout, token)) == read) return await read;
+        _ = read.ContinueWith(task =>
+        {
+            if (task.IsCompletedSuccessfully) cleanupLate?.Invoke(task.Result);
+            else _ = task.Exception;
+        }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        return null;
+    }
+
     private bool AttachmentTargetCurrent(string? taskId, long context) =>
         attachmentContext.IsCurrent(context) && string.Equals(notesTaskId(), taskId, StringComparison.Ordinal);
 
@@ -484,8 +499,9 @@ public sealed class MarkdownEditor
         {
             await RunAttachmentOperationAsync(async () =>
             {
-                var pasted = (await content.GetTextAsync()).Replace("\r\n", "\n").Replace('\r', '\n');
-                if (!AttachmentTargetCurrent(taskId, context)) return;
+                var pasted = await ReadClipboardAsync(content.GetTextAsync().AsTask(), token);
+                if (pasted is null || !AttachmentTargetCurrent(taskId, context)) return;
+                pasted = pasted.Replace("\r\n", "\n").Replace('\r', '\n');
                 var selection = box.Document.Selection;
                 var start = Math.Min(selection.StartPosition, text.Length);
                 var end = Math.Min(selection.EndPosition, text.Length);
@@ -498,7 +514,12 @@ public sealed class MarkdownEditor
 
     private async Task PasteImagesAsync(DataPackageView content, string? taskId, long context, CancellationToken token)
     {
-        var images = await ClipboardImages.ReadAsync(content);
+        var images = await ReadClipboardAsync(ClipboardImages.ReadAsync(content), token, late => late.DeleteTemporaries());
+        if (images is null)
+        {
+            if (AttachmentTargetCurrent(taskId, context)) shell.ShowError(L10n.Get("Notes_ImageUnreadable"));
+            return;
+        }
         if (!images.HasImage) return;
         try
         {

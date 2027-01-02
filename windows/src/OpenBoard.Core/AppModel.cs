@@ -606,24 +606,10 @@ public sealed class AppModel : INotifyPropertyChanged
         return added;
     }
 
-    public bool RemoveAttachment(Attachment attachment)
+    public bool RemoveAttachment(string id)
     {
-        var task = Tasks.FirstOrDefault(item => item.Id == attachment.TaskId) ?? FindTaskById(attachment.TaskId);
-        if (!Attempt(() => Store.RemoveAttachment(attachment.Id))) return false;
-        if (task is not null)
-        {
-            var notes = NoteImages.RemoveImageByStorageKey(task.Notes, attachment.StorageKey);
-            if (notes != task.Notes && Attempt(() => Store.UpdateTaskFrom(task, task with { Notes = notes })) is { } saved)
-            {
-                var index = Tasks.ToList().FindIndex(item => item.Id == saved.Id);
-                if (index >= 0)
-                {
-                    ReplaceLocally(saved, index);
-                    return true;
-                }
-            }
-        }
-        Reloaded?.Invoke();
+        if (!Attempt(() => Store.RemoveAttachment(id))) return false;
+        ReloadTasks();
         return true;
     }
 

@@ -71,6 +71,37 @@ fn sanitize_extension(ext: Option<&str>) -> Option<String> {
     valid.then_some(lower)
 }
 
+/// Removes `![alt](attachments/<storage_key>)` image references from markdown notes. Matches any
+/// alt text and whitespace around the target, like the apps' note editors.
+pub(crate) fn remove_image_reference(notes: &str, storage_key: &str) -> String {
+    if notes.is_empty() || storage_key.is_empty() {
+        return notes.to_string();
+    }
+    let mut out = String::with_capacity(notes.len());
+    let mut rest = notes;
+    while let Some(start) = rest.find("![") {
+        out.push_str(&rest[..start]);
+        let candidate = &rest[start..];
+        if let Some(consumed) = match_image_reference(candidate, storage_key) {
+            rest = &candidate[consumed..];
+        } else {
+            out.push_str("![");
+            rest = &candidate[2..];
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn match_image_reference(candidate: &str, storage_key: &str) -> Option<usize> {
+    let after_bang = candidate.strip_prefix("![")?;
+    let alt_end = after_bang.find(']')?;
+    let after_open = after_bang[alt_end + 1..].strip_prefix('(')?;
+    let after_prefix = after_open.trim_start().strip_prefix("attachments/")?;
+    let after_close = after_prefix.strip_prefix(storage_key)?.trim_start().strip_prefix(')')?;
+    Some(candidate.len() - after_close.len())
+}
+
 /// Accepts only flat `<uuid32>` or `<uuid32>.<ext>` keys with lowercase hex and alphanumeric extensions.
 pub(crate) fn validate_storage_key(key: &str) -> Result<(), CoreError> {
     let invalid = || CoreError::invalid(format!("'{key}' is not a valid attachment storage key."));
@@ -428,6 +459,32 @@ mod tests {
         let plain = make_storage_key("notes.a b", "/tmp/blob.bin");
         assert!(!plain.contains('.'), "{plain}");
         assert_eq!(mime_type_for("notes.a b", &plain), "application/octet-stream");
+    }
+
+    #[test]
+    fn removes_attachment_image_references_from_notes() {
+        let key = "0123456789abcdef0123456789abcdef.png";
+        assert_eq!(
+            remove_image_reference(&format!("Before\n![edited alt](attachments/{key})\nAfter"), key),
+            "Before\n\nAfter"
+        );
+        assert_eq!(
+            remove_image_reference(
+                &format!("Before\n![a](  attachments/{key}  )\n![other](attachments/keep.png)"),
+                key
+            ),
+            "Before\n\n![other](attachments/keep.png)"
+        );
+        assert_eq!(remove_image_reference(&format!("![a](attachments/{key})![b](attachments/{key})"), key), "");
+        assert_eq!(
+            remove_image_reference(&format!("![a](attachments/{key}extra)"), key),
+            format!("![a](attachments/{key}extra)")
+        );
+        assert_eq!(remove_image_reference("No images here", key), "No images here");
+        assert_eq!(
+            remove_image_reference(&format!("![unclosed(attachments/{key})"), key),
+            format!("![unclosed(attachments/{key})")
+        );
     }
 
     #[test]

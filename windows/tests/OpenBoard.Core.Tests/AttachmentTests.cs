@@ -448,6 +448,26 @@ public class AttachmentTests
     }
 
     [Fact]
+    public async Task StagingPendingAttachmentRejectsOversizedSourceBeforeCopying()
+    {
+        using var temp = new TempStore();
+        var source = Path.Combine(temp.Folder, "huge.png");
+        using (var file = File.Create(source)) file.SetLength(PendingAttachmentCollection.MaxAttachmentBytes + 1);
+        var pending = new PendingAttachmentCollection();
+        var copied = false;
+
+        var markup = await pending.StageAsync(source, "huge.png", default, (_, _, _) =>
+        {
+            copied = true;
+            return Task.CompletedTask;
+        });
+
+        Assert.Null(markup);
+        Assert.False(copied);
+        Assert.Empty(pending);
+    }
+
+    [Fact]
     public async Task DiscardDuringStagingDeletesTemporaryFileWhenCopyFinishes()
     {
         var pending = new PendingAttachmentCollection();
@@ -595,65 +615,9 @@ public class AttachmentTests
         Assert.Equal(2, model.AttachmentsFor(task.Id).Count);
         Assert.Contains("folder", model.ErrorMessage ?? "");
 
-        Assert.True(model.RemoveAttachment(added));
+        Assert.True(model.RemoveAttachment(added.Id));
         Assert.Equal(3, reloadedCount);
         Assert.Single(model.AttachmentsFor(task.Id));
-    }
-
-    [Fact]
-    public void RemovingAttachmentRemovesItsNoteImageReferenceAndKeepsOtherAttachments()
-    {
-        using var temp = new TempStore();
-        var model = temp.Model();
-        var (project, task) = CreateTask(temp.Store);
-        model.Reload();
-
-        var firstSrc = Path.Combine(temp.Folder, "first.png");
-        File.WriteAllBytes(firstSrc, [137, 80, 78, 71, 1, 2, 3]);
-        var secondSrc = Path.Combine(temp.Folder, "second.jpg");
-        File.WriteAllBytes(secondSrc, [255, 216, 255, 224, 4, 5, 6]);
-
-        var first = model.AddAttachment(task.Id, firstSrc, "first.png")!;
-        var second = model.AddAttachment(task.Id, secondSrc, "second.jpg")!;
-        var current = model.Tasks.Single(item => item.Id == task.Id);
-        var firstSnippet = NoteImages.MarkdownSnippet(first.Filename, first.StorageKey);
-        var secondSnippet = NoteImages.MarkdownSnippet(second.Filename, second.StorageKey);
-        var notes = $"Intro\n{firstSnippet}\nMiddle\n{secondSnippet}\nOutro";
-        model.Save(current with { Notes = notes }, current);
-        Assert.Equal(notes, model.Tasks.Single(item => item.Id == task.Id).Notes);
-
-        var firstPath = model.AttachmentPath(first.Id)!;
-        Assert.True(model.RemoveAttachment(first));
-
-        Assert.False(File.Exists(firstPath));
-        Assert.Equal(new[] { second.Id }, model.AttachmentsFor(task.Id).Select(item => item.Id).ToArray());
-        var saved = temp.Store.Tasks(project.Id).Single(item => item.Id == task.Id);
-        Assert.Equal($"Intro\n\nMiddle\n{secondSnippet}\nOutro", saved.Notes);
-        Assert.DoesNotContain(first.StorageKey, saved.Notes);
-        Assert.Equal(saved.Notes, model.Tasks.Single(item => item.Id == task.Id).Notes);
-    }
-
-    [Fact]
-    public void RemovingUnreferencedAttachmentLeavesNotesAlone()
-    {
-        using var temp = new TempStore();
-        var model = temp.Model();
-        var (project, task) = CreateTask(temp.Store);
-        model.Reload();
-
-        var src = Path.Combine(temp.Folder, "spec.txt");
-        File.WriteAllText(src, "spec");
-        var added = model.AddAttachment(task.Id, src, "spec.txt")!;
-        var current = model.Tasks.Single(item => item.Id == task.Id);
-        model.Save(current with { Notes = "No image here" }, current);
-        Assert.Equal("No image here", model.Tasks.Single(item => item.Id == task.Id).Notes);
-
-        Assert.True(model.RemoveAttachment(added));
-
-        var saved = temp.Store.Tasks(project.Id).Single(item => item.Id == task.Id);
-        Assert.Equal("No image here", saved.Notes);
-        Assert.Equal("No image here", model.Tasks.Single(item => item.Id == task.Id).Notes);
-        Assert.Empty(model.AttachmentsFor(task.Id));
     }
 }
 

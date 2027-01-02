@@ -9,6 +9,9 @@ namespace OpenBoard.Core;
 /// </summary>
 public sealed class PendingAttachmentCollection : IReadOnlyList<PendingAttachment>
 {
+    /// <summary>Matches MAX_ATTACHMENT_BYTES in core/src/model.rs; checked before staging a copy.</summary>
+    public const long MaxAttachmentBytes = 100L * 1024 * 1024;
+
     private readonly object gate = new();
     private readonly List<PendingAttachment> items = new();
     private readonly List<TaskCompletionSource<bool>> active = new();
@@ -117,6 +120,7 @@ public sealed class PendingAttachmentCollection : IReadOnlyList<PendingAttachmen
         var token = linked.Token;
         try
         {
+            if (File.Exists(sourcePath) && new FileInfo(sourcePath).Length > MaxAttachmentBytes) return null;
             if (copy is not null) await copy(sourcePath, temp, token);
             else await CopyFileAsync(sourcePath, temp, token);
             lock (gate)

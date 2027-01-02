@@ -982,22 +982,7 @@ public sealed class TaskPanel
     {
         if (Model.SelectedTask is not { } task || task.Id != attachment.TaskId) return;
         SaveText();
-        if (!Model.RemoveAttachment(attachment)) return;
-        if (this.taskId == attachment.TaskId && Model.Tasks.FirstOrDefault(item => item.Id == attachment.TaskId) is { } updated)
-        {
-            syncing = true;
-            try
-            {
-                loadedNotes = updated.Notes;
-                notes.Text = updated.Notes;
-            }
-            finally
-            {
-                syncing = false;
-            }
-            UpdateSaveButtons();
-            RenderNoteImages(notes.Text);
-        }
+        Model.RemoveAttachment(attachment.Id);
     }
 
     internal async void AttachFilesAsync()
