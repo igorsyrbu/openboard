@@ -1025,5 +1025,6 @@ mod tests {
         assert_eq!(format_size(1024 * 1024), "1.0 MB");
         assert_eq!(format_size(100 * 1024 * 1024), "100 MB");
         assert_eq!(shown_in(Lang::Portuguese, || [1536, 10 * 1024].map(format_size)), ["1,5 KB", "10 KB"]);
+        assert_eq!(shown_in(Lang::Italian, || [1536, 10 * 1024].map(format_size)), ["1,5 KB", "10 KB"]);
     }
 }
