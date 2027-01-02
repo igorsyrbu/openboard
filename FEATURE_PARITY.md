@@ -115,7 +115,7 @@ Headline gaps:
 | Inspector panel with Details/History tabs | ✅ 330pt right-side panel, on the Board tab (Kanban or List), Home, and Overview | ✅ 356px column, resizable from 320px and persisted, Board tab (Kanban or List) | ✅ 360px column beside the page |
 | Inspector panel resize by dragging its edge | ✅ from 300pt until the page has 400pt left, persisted | ✅ from 320px, persisted | ❌ fixed 360px |
 | Expand panel to full edit sheet (⌘O) | ✅ | ✅ Ctrl+O | ◐ Settings → Open work items in → Larger window; no Ctrl+O toggle |
-| Double-click a card or List row to open the edit sheet | ❌ (⌘O or the panel's expand button) | ✅ | ❌ no edit sheet |
+| Double-click a card or List row to open the edit sheet | ❌ (⌘O or the panel's expand button) | ✅ | ❌ Double-click does not open the editor. Use Settings → Open work items in → Larger window |
 | Title/notes autosave with dirty indicator | ✅ 2s pause, Return, blur, or ✓ | ✅ 2s pause, ✓ buttons, Return, blur | ◐ Return or focus-leave only (title, notes, due); no ✓, no timer |
 | Status/Type/Priority/Module editing in panel | ✅ status moves task to top of lane | ✅ status moves task to top of lane | ◐ status moves task to end of lane, not the top |
 | Labels editor in panel | ✅ chips + "+" toggle menu | ✅ chips + toggle menu | ✅ checkboxes, saved when popover closes |
