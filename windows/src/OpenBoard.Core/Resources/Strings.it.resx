@@ -722,7 +722,7 @@
     <value>Progetti</value>
   </data>
   <data name="Home_OpenCount" xml:space="preserve">
-    <value>{0} aperti</value>
+    <value>Aperti: {0}</value>
   </data>
   <data name="Sidebar_NoProjectsTitle" xml:space="preserve">
     <value>Nessun progetto</value>
@@ -860,10 +860,10 @@
     <value>{0} in corso</value>
   </data>
   <data name="Project_CompleteRatio" xml:space="preserve">
-    <value>{0} completati su {1}</value>
+    <value>Completati: {0} su {1}</value>
   </data>
   <data name="Project_DoneRatio" xml:space="preserve">
-    <value>{0} completati su {1}</value>
+    <value>Completati: {0} su {1}</value>
   </data>
   <data name="Project_OpenBoard" xml:space="preserve">
     <value>Apri bacheca</value>
