@@ -30,7 +30,7 @@ public sealed class MarkdownEditor
     private readonly Grid root = new();
     private readonly Grid body = new();
     private readonly StackPanel chrome = new() { Spacing = 4 };
-    private readonly StackPanel toolbar = new() { Orientation = Orientation.Horizontal, Spacing = 2, Margin = new Thickness(0, 0, 0, 6) };
+    private readonly FlowPanel toolbar = new() { Spacing = 2, Margin = new Thickness(0, 0, 0, 6) };
     private readonly Grid linkBar = new() { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 0, 0, 6), ColumnSpacing = 6 };
     private readonly CheckBox live = new() { Content = "Live preview", MinHeight = 28 };
     private readonly DispatcherTimer refresh = new() { Interval = TimeSpan.FromMilliseconds(180) };

@@ -37,6 +37,8 @@ function Wait([string] $selector, [int] $timeout = 10000) { Ui wait-for $selecto
 function Gone([string] $selector, [int] $timeout = 10000) { Ui wait-for $selector --gone --timeout $timeout | Out-Null }
 function Click([string] $selector) { Ui click $selector | Out-Null }
 function Invoke-Ui([string] $selector) { Ui invoke $selector @args | Out-Null }
+# Items of a menu that is still opening can go away under the click.
+function Open-Menu([string] $selector) { Invoke-Ui $selector; Start-Sleep -Milliseconds 800 }
 function Keys([string] $keys) { Ui focus | Out-Null; Ui send-keys $keys --via send-input | Out-Null; Start-Sleep -Milliseconds 400 }
 function Set-UiValue([string] $selector, [string] $text) { Ui set-value $selector $text | Out-Null }
 function ShiftClick([string] $selector, [switch] $RightShift, [switch] $HoverFirst) {
@@ -95,7 +97,7 @@ foreach ($theme in @('light', 'dark')) {
     $script:store = Join-Path $welcomeFolder 'OpenBoard.sqlite'
     $env:APP_STORE = $script:store
     $env:APP_SEED = '0'
-    $env:APP_SET = "appearance=$theme"
+    $env:APP_SET = "appearance=$theme,language=en"
     $env:APP_PICK_FILE = $null
     $welcomeProcess = Start-Process -FilePath $exe -PassThru
     $script:appId = "$($welcomeProcess.Id)"
@@ -149,7 +151,7 @@ foreach ($theme in @('light', 'dark')) {
         $script:store = Join-Path $skipFolder 'OpenBoard.sqlite'
         $env:APP_STORE = $script:store
         $env:APP_SEED = '0'
-        $env:APP_SET = "appearance=$theme"
+        $env:APP_SET = "appearance=$theme,language=en"
         $skipFirst = Start-Process -FilePath $exe -PassThru
         $script:appId = "$($skipFirst.Id)"
         try {
@@ -178,7 +180,7 @@ foreach ($theme in @('light', 'dark')) {
     $script:store = Join-Path $folder 'OpenBoard.sqlite'
     $env:APP_STORE = $script:store
     $env:APP_SEED = '1'
-    $env:APP_SET = "appearance=$theme,launchPage=home"
+    $env:APP_SET = "appearance=$theme,launchPage=home,language=en"
     $env:APP_PICK_FILE = Join-Path $folder 'export.json'
     $process = Start-Process -FilePath $exe -PassThru
     $script:appId = "$($process.Id)"
@@ -334,7 +336,7 @@ foreach ($theme in @('light', 'dark')) {
         Gone 'task-sheet'
 
         # Swimlane header Shift-click opens TaskSheet for that lane.
-        Invoke-Ui 'display-menu'
+        Open-Menu 'display-menu'
         Invoke-Ui 'Swimlanes' --type MenuItem
         Invoke-Ui 'Label' --type MenuItem
         Start-Sleep -Milliseconds 400
@@ -348,7 +350,7 @@ foreach ($theme in @('light', 'dark')) {
         if ($statusVal -notmatch 'In Progress') { throw "expected In Progress in swimlane sheet-status, got: $statusVal" }
         Keys 'esc'
         Gone 'task-sheet'
-        Invoke-Ui 'display-menu'
+        Open-Menu 'display-menu'
         Invoke-Ui 'Swimlanes' --type MenuItem
         Invoke-Ui 'None' --type MenuItem
         Start-Sleep -Milliseconds 400
@@ -368,7 +370,7 @@ foreach ($theme in @('light', 'dark')) {
     }
 
     Step 'list layout' {
-        Invoke-Ui 'layout-menu'
+        Open-Menu 'layout-menu'
         Invoke-Ui 'List' --type MenuItem
         Wait 'list-layout'
         Shot 'list'
@@ -385,7 +387,7 @@ foreach ($theme in @('light', 'dark')) {
         Wait 'confirmation'
         Invoke-Ui 'Delete Task' --type Button
         Gone $row
-        Invoke-Ui 'layout-menu'
+        Open-Menu 'layout-menu'
         Invoke-Ui 'Kanban' --type MenuItem
         Wait 'board'
     }
