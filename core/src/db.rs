@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -1953,62 +1953,47 @@ pub(crate) fn set_pin_order(conn: &Connection, ordered_ids: &[String]) -> Result
     })
 }
 
-/// The order of a list as it was, to record later what became of it.
-pub(crate) struct Order {
+/// A list whose order syncs: whose it is, its project, and what it lists, as the change feed names them.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct OrderedList {
     entity: &'static str,
     id: String,
     project_id: String,
     field: &'static str,
-    sql: &'static str,
-    before: Vec<String>,
 }
 
-/// The orders an import can change without a move: the projects, and each project's lanes, pins, and tasks.
-pub(crate) fn orders(conn: &Connection, project_ids: &[&str]) -> Result<Vec<Order>, CoreError> {
-    let mut lists = vec![(
-        "project",
-        String::new(),
-        String::new(),
-        "projects",
-        "SELECT id FROM project WHERE ?1 = ?1 ORDER BY sort_order, created_at",
-    )];
-    for id in project_ids.iter().map(|id| id.to_string()) {
-        for lane in ids(conn, "SELECT id FROM lane WHERE project_id = ?1", &id)? {
-            lists.push((
-                "lane",
-                lane,
-                id.clone(),
-                "tasks",
-                "SELECT id FROM task WHERE lane_id = ?1 ORDER BY sort_order",
-            ));
+/// The orders an import can change without a move: the projects, and each project's lanes, pins, and tasks by lane.
+pub(crate) fn orders(
+    conn: &Connection,
+    project_ids: &HashSet<&str>,
+) -> Result<BTreeMap<OrderedList, Vec<String>>, CoreError> {
+    let mut orders = BTreeMap::new();
+    let mut add = |entity, id: &str, project_id: &str, field, sql| -> Result<Vec<String>, CoreError> {
+        let listed = ids(conn, sql, id)?;
+        orders.insert(OrderedList { entity, id: id.into(), project_id: project_id.into(), field }, listed.clone());
+        Ok(listed)
+    };
+    add("project", "", "", "projects", "SELECT id FROM project WHERE ?1 = ?1 ORDER BY sort_order, created_at")?;
+    for id in project_ids {
+        add("project", id, id, "pins", "SELECT id FROM pin WHERE project_id = ?1 ORDER BY sort_order, id")?;
+        for lane in add("project", id, id, "lanes", "SELECT id FROM lane WHERE project_id = ?1 ORDER BY sort_order")? {
+            add("lane", &lane, id, "tasks", "SELECT id FROM task WHERE lane_id = ?1 ORDER BY sort_order")?;
         }
-        let pins = "SELECT id FROM pin WHERE project_id = ?1 ORDER BY sort_order, id";
-        lists.push(("project", id.clone(), id.clone(), "pins", pins));
-        lists.push((
-            "project",
-            id.clone(),
-            id,
-            "lanes",
-            "SELECT id FROM lane WHERE project_id = ?1 ORDER BY sort_order",
-        ));
     }
-    lists
-        .into_iter()
-        .map(|(entity, id, project_id, field, sql)| {
-            let before = ids(conn, sql, &id)?;
-            Ok(Order { entity, id, project_id, field, sql, before })
-        })
-        .collect()
+    Ok(orders)
 }
 
-/// Records the orders that aren't what they were. A list that was empty is left out: what came into it says its place.
-pub(crate) fn record_orders(conn: &Connection, orders: &[Order]) -> Result<(), CoreError> {
-    for order in orders.iter().filter(|order| !order.before.is_empty()) {
-        let after = ids(conn, order.sql, &order.id)?;
-        if !after.is_empty() {
-            let target = Target { entity: order.entity, id: &order.id, project_id: &order.project_id };
-            feed::record_order(conn, &target, order.field, &order.before, &after, false)?;
-        }
+/// Records the orders that aren't what they were in `before`. A list that was empty, or wasn't there, counts too:
+/// an item moved into it keeps its old place on other devices until an order says otherwise.
+pub(crate) fn record_orders(
+    conn: &Connection,
+    project_ids: &HashSet<&str>,
+    before: &BTreeMap<OrderedList, Vec<String>>,
+) -> Result<(), CoreError> {
+    for (list, after) in orders(conn, project_ids)?.iter().filter(|(_, after)| !after.is_empty()) {
+        let was = before.get(list).map_or(&[][..], Vec::as_slice);
+        let target = Target { entity: list.entity, id: &list.id, project_id: &list.project_id };
+        feed::record_order(conn, &target, list.field, was, after, false)?;
     }
     Ok(())
 }
