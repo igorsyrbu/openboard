@@ -28,7 +28,7 @@ type Command = (&'static str, &'static str, fn(&A));
 /// A modal window on the page colors; Escape closes it.
 fn modal(app: &A, title: &str, width: i32) -> (gtk::Window, gtk::Box) {
     let window = gtk::Window::builder()
-        .transient_for(&app.win)
+        .transient_for(app.dialog_parent())
         .modal(true)
         .title(title)
         .default_width(width)
@@ -106,7 +106,7 @@ pub fn confirm(app: &A, message: &str, detail: &str, action: &str, f: impl Fn() 
         .default_button(0)
         .modal(true)
         .build();
-    dialog.choose(Some(&app.win), gio::Cancellable::NONE, move |choice| {
+    dialog.choose(Some(app.dialog_parent()), gio::Cancellable::NONE, move |choice| {
         if choice == Ok(1) {
             f();
         }
@@ -520,6 +520,16 @@ pub fn settings(app: &A) {
         a.refresh();
     });
     body.append(&field(tr!("Appearance"), &look));
+
+    let editor = gtk::DropDown::from_strings(&[tr!("Side panel"), tr!("Larger window")]);
+    editor.set_selected(u32::from(app.st.borrow().large_editor));
+    let a = app.clone();
+    editor.connect_selected_notify(move |choice| {
+        a.st.borrow_mut().large_editor = choice.selected() == 1;
+        a.save_settings();
+        a.refresh();
+    });
+    body.append(&field(tr!("Open work items in"), &editor));
 
     let names: Vec<&str> = std::iter::once(tr!("System")).chain(LANGUAGES.iter().map(|(_, _, name)| *name)).collect();
     let chosen = LANGUAGES.iter().position(|(_, code, _)| *code == app.st.borrow().language);

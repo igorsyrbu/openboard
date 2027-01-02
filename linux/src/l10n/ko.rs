@@ -242,6 +242,9 @@ pub const KO: &[(&str, &str)] = &[
         "프로젝트와 모든 작업 항목이 삭제됩니다. 이 작업은 실행 취소할 수 없습니다.",
     ),
     // Settings
+    ("Open work items in", "작업 항목 열기 방식"),
+    ("Side panel", "사이드 패널"),
+    ("Larger window", "더 큰 창"),
     ("Appearance", "모양"),
     ("Language", "언어"),
     ("System", "시스템"),

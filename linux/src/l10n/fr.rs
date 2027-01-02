@@ -264,6 +264,9 @@ pub const FR: &[(&str, &str)] = &[
         "Le projet et tous ses éléments de travail sont supprimés. Cette action est irréversible.",
     ),
     // Settings
+    ("Open work items in", "Ouvrir les éléments de travail dans"),
+    ("Side panel", "Panneau latéral"),
+    ("Larger window", "Fenêtre agrandie"),
     ("Appearance", "Apparence"),
     ("Language", "Langue"),
     ("System", "Système"),
