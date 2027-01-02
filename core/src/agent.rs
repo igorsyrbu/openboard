@@ -2116,12 +2116,8 @@ fn compact_mcp_value(value: Value, top_level: bool) -> Value {
                     continue;
                 }
                 let compacted = compact_mcp_value(v, false);
-                match &compacted {
-                    Value::Array(items) if items.is_empty() && !top_level => continue,
-                    Value::String(text) if text.is_empty() && matches!(k.as_str(), "icon" | "actor" | "note") => {
-                        continue;
-                    }
-                    _ => {}
+                if matches!(&compacted, Value::Array(items) if items.is_empty() && !top_level) {
+                    continue;
                 }
                 out.insert(k, compacted);
             }
@@ -4255,6 +4251,12 @@ mod tests {
                 { "entry": null, "items": [] }
             ])
         );
+
+        // App edits record `actor: ""`, which must stay present in MCP history responses.
+        let std_history = call_mcp(false, "get_history", json!({ "id": "WEB-1" }));
+        assert_eq!(std_history["history"][0]["actor"], json!(""));
+        let compact_history = call_mcp(true, "openboard_read", json!({ "action": "history", "id": "WEB-1" }));
+        assert_eq!(compact_history["history"][0]["actor"], json!(""));
     }
 
     #[test]
