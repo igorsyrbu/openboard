@@ -42,7 +42,15 @@ public static class TaskSheet
             TextWrapping = TextWrapping.Wrap,
             MaxHeight = 110,
         }.Id("sheet-title");
-        var notes = new MarkdownEditor(shell, () => draft.EditingTaskId) { Placeholder = L10n.Get("Sheet_DescriptionPlaceholder"), MinEditorHeight = 180 };
+        var notes = new MarkdownEditor(
+            shell,
+            () => draft.EditingTaskId,
+            isEditing ? null : (sourcePath, fileName, token) => draft.PendingAttachments.StageAsync(sourcePath, fileName, token),
+            isEditing ? null : source => PendingImagePath(draft, source))
+        {
+            Placeholder = L10n.Get("Sheet_DescriptionPlaceholder"),
+            MinEditorHeight = 180,
+        };
         notes.Text = draft.Notes;
         notes.Element.Id("sheet-notes");
         var notesScroll = new ScrollViewer
@@ -140,20 +148,39 @@ public static class TaskSheet
             }
         }
 
-        bool Finish()
+        var closed = false;
+        var finishing = false;
+        async Task<bool> FinishAsync(bool allowClosed = false)
         {
-            draft.Title = title.Text;
-            draft.Notes = notes.Text;
-            if (!CanFinish()) return false;
-            if (isEditing) return model.Apply(draft);
-            if (!model.Create(draft)) return false;
-            if (!createsMore.IsOn) return true;
-            draft.Title = "";
-            draft.Notes = "";
-            title.Text = "";
-            notes.Text = "";
-            title.Focus(FocusState.Programmatic);
-            return false;
+            if (finishing || (closed && !allowClosed)) return false;
+            finishing = true;
+            try
+            {
+                // A paste or pick still copying has to land in this item's notes before it is created.
+                await notes.WaitForAttachmentsAsync();
+                await draft.PendingAttachments.WaitForIdleAsync();
+                if (closed && !allowClosed) return false;
+                draft.Title = title.Text;
+                draft.Notes = notes.Text;
+                if (!CanFinish()) return false;
+                if (isEditing) return model.Apply(draft);
+                if (!model.Create(draft)) return false;
+                if (!createsMore.IsOn) return true;
+                draft.Title = "";
+                draft.Notes = "";
+                title.Text = "";
+                notes.Text = "";
+                title.Focus(FocusState.Programmatic);
+                return false;
+            }
+            finally
+            {
+                finishing = false;
+            }
+        }
+        async Task SubmitAsync()
+        {
+            if (await FinishAsync()) dialog.Hide();
         }
 
         var isTitleComposing = Ui.TrackComposition(title, () =>
@@ -173,7 +200,7 @@ public static class TaskSheet
             // Unhandled, Enter would press the dialog's default button with the title from before composing.
             e.Handled = true;
             if (isTitleComposing()) return;
-            if (Finish()) dialog.Hide();
+            _ = SubmitAsync();
         };
         dialog.Opened += (_, _) =>
         {
@@ -183,16 +210,29 @@ public static class TaskSheet
                 if (title.IsLoaded) title.Focus(FocusState.Programmatic);
             });
         };
-        dialog.IsPrimaryButtonEnabled = CanFinish();
-        dialog.PrimaryButtonClick += (_, e) =>
+        dialog.Closed += (_, _) =>
         {
-            if (!Finish()) e.Cancel = true;
+            closed = true;
+            notes.InvalidateAttachmentContext();
+        };
+        dialog.IsPrimaryButtonEnabled = CanFinish();
+        dialog.PrimaryButtonClick += async (_, e) =>
+        {
+            var deferral = e.GetDeferral();
+            try
+            {
+                if (!await FinishAsync()) e.Cancel = true;
+            }
+            finally
+            {
+                deferral.Complete();
+            }
         };
         var save = new KeyboardAccelerator { Key = VirtualKey.Enter, Modifiers = VirtualKeyModifiers.Control };
-        save.Invoked += (_, e) =>
+        save.Invoked += async (_, e) =>
         {
             e.Handled = true;
-            if (Finish()) dialog.Hide();
+            await SubmitAsync();
         };
 
         var header = Ui.Row(6,
@@ -235,10 +275,16 @@ public static class TaskSheet
             NotesLinkOpen = () => notes.IsLinkBarOpen,
             CancelNotesLink = notes.CancelLink,
             Capture = Capture,
-            Save = Finish,
+            Save = () => FinishAsync(allowClosed: true),
         };
         dialog.Content = content;
         return dialog;
+    }
+
+    private static string? PendingImagePath(TaskDraft draft, string source)
+    {
+        var key = NoteImages.PendingStorageKeyFromSource(source);
+        return key is null ? null : draft.PendingAttachments.FirstOrDefault(item => item.StorageKey == key)?.SourcePath;
     }
 
     public sealed class SheetSession
@@ -249,7 +295,7 @@ public static class TaskSheet
         public required Func<bool> NotesLinkOpen { get; init; }
         public required Action CancelNotesLink { get; init; }
         public required Action Capture { get; init; }
-        public required Func<bool> Save { get; init; }
+        public required Func<Task<bool>> Save { get; init; }
     }
 
     private static DropDownButton Property(string glyph, string title, MenuFlyout menu, string id) =>

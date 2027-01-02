@@ -48,6 +48,36 @@ public static partial class NoteImages
         return $"![{alt}](attachments/{storageKey})";
     }
 
+    public static string PastedImageName(DateTimeOffset time) =>
+        $"pasted-image-{time.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture)}.png";
+
+    public static string PendingStorageKey(string fileName) =>
+        $"pending-{Guid.NewGuid():N}{Path.GetExtension(fileName)}";
+
+    public static string? PendingStorageKeyFromSource(string source)
+    {
+        var normalized = source.Replace('\\', '/');
+        const string prefix = "attachments/";
+        if (!normalized.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return null;
+        var key = normalized[prefix.Length..];
+        return key.StartsWith("pending-", StringComparison.Ordinal) && IsSupportedImage(key) ? key : null;
+    }
+
+    public static bool HasImageByStorageKey(string markdown, string storageKey)
+    {
+        if (string.IsNullOrEmpty(markdown) || string.IsNullOrEmpty(storageKey)) return false;
+        return Regex.IsMatch(markdown, ImageByStorageKeyPattern(storageKey));
+    }
+
+    public static string RemoveImageByStorageKey(string markdown, string storageKey)
+    {
+        if (string.IsNullOrEmpty(markdown) || string.IsNullOrEmpty(storageKey)) return markdown;
+        return Regex.Replace(markdown, ImageByStorageKeyPattern(storageKey), "");
+    }
+
+    private static string ImageByStorageKeyPattern(string storageKey) =>
+        @"!\[[^\]]*\]\(\s*attachments/" + Regex.Escape(storageKey) + @"\s*\)";
+
     public static string FormatFileSize(long bytes)
     {
         if (bytes < 0) bytes = 0;

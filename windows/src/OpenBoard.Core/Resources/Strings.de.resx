@@ -1959,10 +1959,6 @@ Aktiviere Einstellungen › Allgemein › „openboard zu PATH hinzufügen“, u
     <value>Bild hinzufügen</value>
     <comment>Tooltip.</comment>
   </data>
-  <data name="Notes_ImageNeedsTask" xml:space="preserve">
-    <value>Erstelle die Aufgabe, bevor du ein Bild hinzufügst.</value>
-    <comment>Error.</comment>
-  </data>
   <data name="Notes_ImageUnreadable" xml:space="preserve">
     <value>Das ausgewählte Bild konnte nicht gelesen werden.</value>
     <comment>Error.</comment>

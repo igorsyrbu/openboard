@@ -2531,10 +2531,6 @@ Turn on Settings › General › “Add openboard to PATH” to use it from any 
     <value>Add image</value>
     <comment>Tooltip.</comment>
   </data>
-  <data name="Notes_ImageNeedsTask" xml:space="preserve">
-    <value>Create the work item before adding an image.</value>
-    <comment>Error.</comment>
-  </data>
   <data name="Notes_ImageUnreadable" xml:space="preserve">
     <value>Could not read the selected image.</value>
     <comment>Error.</comment>

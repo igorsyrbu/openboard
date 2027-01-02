@@ -1070,14 +1070,22 @@ impl ProjectStore {
         write_result
     }
 
-    /// Removes an attachment's metadata, records it in history, and deletes its file after commit.
+    /// Removes an attachment's metadata, records it and any removed note image reference in history,
+    /// and deletes its file after commit.
     pub fn remove_attachment(&self, id: String) -> Result<(), CoreError> {
         let storage_key = {
             let mut connection = self.connection();
             let transaction = db::write(&mut connection)?;
             let attachment = db::attachment(&transaction, &id)?;
+            let task = db::task(&transaction, &attachment.task_id)?;
+            let notes = attachments::remove_image_reference(&task.notes, &attachment.storage_key);
+            let actor = self.current_actor();
             db::delete_attachment(&transaction, &id)?;
-            record(&transaction, &attachment.task_id, "attachments", &attachment.filename, "", &self.current_actor())?;
+            record(&transaction, &attachment.task_id, "attachments", &attachment.filename, "", &actor)?;
+            if notes != task.notes {
+                let edited = TaskItem { notes, ..task.clone() };
+                write_task_edit(&transaction, &task, edited, false, &actor)?;
+            }
             transaction.commit()?;
             attachment.storage_key
         };
@@ -3943,6 +3951,60 @@ mod tests {
         assert!(!a2_path.exists());
         assert!(a3_path.exists());
         assert_eq!(store.attachments(t3.id).unwrap().len(), 1);
+
+        drop(store);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn removing_attachment_strips_its_note_reference_and_keeps_other_notes() {
+        let root = std::env::temp_dir().join(format!("openboard-attach-notes-{}", uuid::Uuid::new_v4()));
+        let src_dir = root.join("src");
+        std::fs::create_dir_all(&src_dir).unwrap();
+        let first_src = src_dir.join("first.png");
+        std::fs::write(&first_src, b"first").unwrap();
+        let second_src = src_dir.join("second.png");
+        std::fs::write(&second_src, b"second").unwrap();
+
+        let store = ProjectStore::open(root.join("OpenBoard.sqlite").to_string_lossy().into_owned()).unwrap();
+        store.set_actor("tester");
+        let project = store.create_project("Notes".into()).unwrap();
+        let task =
+            store.create_task(lane(&store, &project, TaskStatus::Todo).id, "Pasted images".into(), false).unwrap();
+        let first = store.add_attachment(task.id.clone(), first_src.to_string_lossy().into_owned(), None).unwrap();
+        let second = store.add_attachment(task.id.clone(), second_src.to_string_lossy().into_owned(), None).unwrap();
+        let first_link = format!("![edited alt](attachments/{})", first.storage_key);
+        let second_link = format!("![second](attachments/{})", second.storage_key);
+        let notes = format!("Intro\n{first_link}\nMiddle\n{second_link}\nOutro");
+        let updated = store.update_task(TaskItem { notes: notes.clone(), ..task.clone() }).unwrap();
+        assert_eq!(updated.notes, notes);
+        let feed_before = store.latest_change().unwrap();
+
+        store.remove_attachment(first.id.clone()).unwrap();
+
+        let saved = store.tasks(project.id.clone()).unwrap().into_iter().find(|item| item.id == task.id).unwrap();
+        let expected = format!("Intro\n\nMiddle\n{second_link}\nOutro");
+        assert_eq!(saved.notes, expected);
+        assert!(!saved.notes.contains(&first.storage_key));
+        assert!(saved.notes.contains(&second.storage_key));
+        assert_eq!(
+            store.attachments(task.id.clone()).unwrap().into_iter().map(|item| item.id).collect::<Vec<_>>(),
+            vec![second.id.clone()]
+        );
+        assert_eq!(store.latest_change().unwrap(), feed_before + 1);
+        let history = store.task_history(task.id.clone()).unwrap();
+        let notes_change = history.iter().find(|change| change.field == "notes" && change.old_value == notes).unwrap();
+        assert_eq!(notes_change.new_value, expected);
+        assert_eq!(notes_change.actor, "tester");
+
+        // Removing an attachment that is not referenced in notes leaves them and the feed untouched.
+        let final_notes = "No image references here";
+        store.update_task(TaskItem { notes: final_notes.into(), ..saved }).unwrap();
+        let feed_before = store.latest_change().unwrap();
+        store.remove_attachment(second.id).unwrap();
+        let saved = store.tasks(project.id.clone()).unwrap().into_iter().find(|item| item.id == task.id).unwrap();
+        assert_eq!(saved.notes, final_notes);
+        assert_eq!(store.latest_change().unwrap(), feed_before);
 
         drop(store);
         std::fs::remove_dir_all(&root).unwrap();

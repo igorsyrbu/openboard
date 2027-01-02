@@ -1959,10 +1959,6 @@
     <value>画像を追加</value>
     <comment>Tooltip.</comment>
   </data>
-  <data name="Notes_ImageNeedsTask" xml:space="preserve">
-    <value>画像を追加する前に、作業項目を作成してください。</value>
-    <comment>Error.</comment>
-  </data>
   <data name="Notes_ImageUnreadable" xml:space="preserve">
     <value>選択した画像を読み込めませんでした。</value>
     <comment>Error.</comment>

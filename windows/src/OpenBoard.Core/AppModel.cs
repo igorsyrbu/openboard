@@ -35,6 +35,19 @@ public static class ProjectTabs
     };
 }
 
+public sealed record PendingAttachment(string StorageKey, string SourcePath, string FileName)
+{
+    public void DeleteSource()
+    {
+        try
+        {
+            if (File.Exists(SourcePath)) File.Delete(SourcePath);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+}
+
 public sealed record TaskDraft
 {
     public Guid Id { get; init; } = Guid.NewGuid();
@@ -50,6 +63,8 @@ public sealed record TaskDraft
     public string? EditingTaskId { get; set; }
     /// The work item as it was when the sheet opened, so saving changes only what the sheet changed.
     public TaskItem? Base { get; init; }
+    /// Images pasted or picked into a new work item, attached once it is created.
+    public PendingAttachmentCollection PendingAttachments { get; init; } = new();
 
     public static TaskDraft Editing(TaskItem task) => new()
     {
@@ -57,6 +72,8 @@ public sealed record TaskDraft
         Priority = task.Priority, LabelIds = task.LabelIds.ToHashSet(), DueDate = task.DueDate, ModuleId = task.ModuleId,
         EditingTaskId = task.Id, Base = task,
     };
+
+    public void DiscardPendingAttachments() => PendingAttachments.Discard();
 }
 
 public sealed record PinnedItem(Pin Pin, TaskItem? Task, Module? Module);
@@ -592,7 +609,7 @@ public sealed class AppModel : INotifyPropertyChanged
     public bool RemoveAttachment(string id)
     {
         if (!Attempt(() => Store.RemoveAttachment(id))) return false;
-        Reloaded?.Invoke();
+        ReloadTasks();
         return true;
     }
 
@@ -955,7 +972,15 @@ public sealed class AppModel : INotifyPropertyChanged
     public TaskDraft? TaskDraft
     {
         get => taskDraft;
-        set { if (Set(ref taskDraft, value) && value is not null) Opened(Presentation.NewTask); }
+        set
+        {
+            if (!ReferenceEquals(taskDraft, value) && taskDraft is not null
+                && (value is null || !ReferenceEquals(taskDraft.PendingAttachments, value.PendingAttachments)))
+            {
+                taskDraft.DiscardPendingAttachments();
+            }
+            if (Set(ref taskDraft, value) && value is not null) Opened(Presentation.NewTask);
+        }
     }
 
     private Project? projectDraft;
@@ -1610,9 +1635,31 @@ public sealed class AppModel : INotifyPropertyChanged
     {
         var atTop = NewTasksGoOnTop;
         if (Attempt(() => Store.CreateTask(draft.LaneId, draft.Title, atTop)) is not { } task) return false;
+        var notes = draft.Notes;
+        foreach (var pending in draft.PendingAttachments)
+        {
+            if (!NoteImages.HasImageByStorageKey(notes, pending.StorageKey))
+            {
+                pending.DeleteSource();
+                continue;
+            }
+            Attachment? added = null;
+            try { added = Store.AddAttachment(task.Id, pending.SourcePath, pending.FileName); }
+            catch (CoreException error) { ErrorMessage = error.UserMessage; }
+            if (added is not null)
+            {
+                notes = notes.Replace(pending.StorageKey, added.StorageKey, StringComparison.Ordinal);
+            }
+            else
+            {
+                notes = NoteImages.RemoveImageByStorageKey(notes, pending.StorageKey);
+            }
+            pending.DeleteSource();
+        }
+        draft.PendingAttachments.Clear();
         var edited = task with
         {
-            Notes = draft.Notes, Kind = draft.Kind, Priority = draft.Priority, DueDate = draft.DueDate, ModuleId = draft.ModuleId,
+            Notes = notes, Kind = draft.Kind, Priority = draft.Priority, DueDate = draft.DueDate, ModuleId = draft.ModuleId,
         };
         if (edited != task && Attempt(() => Store.UpdateTask(edited)) is { } updated) task = updated;
         if (draft.LabelIds.Count > 0 && Attempt(() => Store.SetTaskLabels(task.Id, draft.LabelIds)) is { } labeled) task = labeled;

@@ -2531,10 +2531,6 @@
     <value>添加图片</value>
     <comment>Tooltip.</comment>
   </data>
-  <data name="Notes_ImageNeedsTask" xml:space="preserve">
-    <value>请先创建工作项，再添加图片。</value>
-    <comment>Error.</comment>
-  </data>
   <data name="Notes_ImageUnreadable" xml:space="preserve">
     <value>无法读取所选图片。</value>
     <comment>Error.</comment>

@@ -117,7 +117,7 @@ public sealed class Presenter
             var choice = await ShowDialog(UnsavedDialog());
             if (choice == ContentDialogResult.Primary)
             {
-                if (session.Save()) ClearModel(key);
+                if (await session.Save()) ClearModel(key);
             }
             else if (choice == ContentDialogResult.Secondary)
             {
