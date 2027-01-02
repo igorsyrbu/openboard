@@ -1,8 +1,10 @@
+using Microsoft.UI.Input;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using OpenBoard.Core;
 using Windows.System;
+using Windows.UI.Core;
 
 namespace OpenBoard.App;
 
@@ -261,6 +263,49 @@ public static class Commands
         return item;
     }
 
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern IntPtr GetKeyboardLayout(uint idThread);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern uint MapVirtualKeyEx(uint uCode, uint uMapType, IntPtr dwhkl);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern int ToUnicodeEx(
+        uint wVirtKey,
+        uint wScanCode,
+        byte[] lpKeyState,
+        [System.Runtime.InteropServices.Out] char[] pwszBuff,
+        int cchBuff,
+        uint wFlags,
+        IntPtr dwhkl);
+
+    private static bool LayoutProducesCtrlAltChar(VirtualKey key)
+    {
+        const uint mapVkToVsc = 0;
+        const uint preserveKeyboardState = 0x4;
+        var hkl = GetKeyboardLayout(0);
+        var vk = (uint)key;
+        var scanCode = MapVirtualKeyEx(vk, mapVkToVsc, hkl);
+        var keyState = new byte[256];
+        keyState[0x11] = 0x80; // VK_CONTROL
+        keyState[0x12] = 0x80; // VK_MENU (Alt)
+        var buffer = new char[8];
+        var result = ToUnicodeEx(vk, scanCode, keyState, buffer, buffer.Length, preserveKeyboardState, hkl);
+        return ShortcutGuard.ProducesPrintableCharacter(result, buffer[0]);
+    }
+
+    private static bool ShouldSkipForAltGr(Microsoft.UI.Xaml.UIElement root, VirtualKey key, VirtualKeyModifiers modifiers)
+    {
+        var isCtrlAltOnly = modifiers == CtrlAlt;
+        if (!isCtrlAltOnly) return false;
+        var rightAltDown = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.RightMenu).HasFlag(CoreVirtualKeyStates.Down);
+        var leftAltDown = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.LeftMenu).HasFlag(CoreVirtualKeyStates.Down);
+        var textFocused = root.XamlRoot is { } xamlRoot
+            && FocusManager.GetFocusedElement(xamlRoot) is TextBox or PasswordBox or RichEditBox or AutoSuggestBox;
+        var producesCharacter = LayoutProducesCtrlAltChar(key);
+        return ShortcutGuard.ShouldIgnoreForAltGr(isCtrlAltOnly, (int)key, producesCharacter, rightAltDown, leftAltDown, textFocused);
+    }
+
     public static void RegisterShortcuts(Microsoft.UI.Xaml.UIElement root, MainWindow shell)
     {
         root.KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;
@@ -273,6 +318,11 @@ public static class Commands
                 var accelerator = new KeyboardAccelerator { Key = key, Modifiers = modifiers };
                 accelerator.Invoked += (_, e) =>
                 {
+                    if (ShouldSkipForAltGr(root, key, modifiers))
+                    {
+                        e.Handled = false;
+                        return;
+                    }
                     var current = All(shell).FirstOrDefault(item => item.Id == id);
                     if (current is null || !current.IsEnabled()) return;
                     e.Handled = true;
