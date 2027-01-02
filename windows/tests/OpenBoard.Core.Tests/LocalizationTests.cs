@@ -41,7 +41,7 @@ public class LocalizationTests : IDisposable
         var english = L10n.ReadResourceSet(CultureInfo.InvariantCulture);
         Assert.NotEmpty(english);
 
-        foreach (var tag in new[] { "ar", "es", "zh-Hans", "pt-BR", "pl", "vi", "uk", "de", "fr", "ja", "ko" })
+        foreach (var tag in new[] { "ar", "es", "zh-Hans", "pt-BR", "pl", "vi", "uk", "de", "fr", "it", "ja", "ko" })
         {
             var localized = L10n.ReadResourceSet(CultureInfo.GetCultureInfo(tag));
             Assert.Equal(Installed(tag), localized.Count > 0);
@@ -164,7 +164,7 @@ public class LocalizationTests : IDisposable
     {
         Assert.Equal(Installed("ar") ? "ar" : "en", L10n.ResolveTag("system", CultureInfo.GetCultureInfo("ar-EG")));
         Assert.Equal(Installed("es") ? "es" : "en", L10n.ResolveTag("system", CultureInfo.GetCultureInfo("es-MX")));
-        Assert.Equal("en", L10n.ResolveTag("system", CultureInfo.GetCultureInfo("it-IT")));
+        Assert.Equal("en", L10n.ResolveTag("system", CultureInfo.GetCultureInfo("nl-NL")));
         Assert.Equal("ar", L10n.MatchLanguage("ar-SA"));
         Assert.Equal("es", L10n.MatchLanguage("es-ES"));
         Assert.Equal("en", L10n.ResolveTag("unknown"));
@@ -174,6 +174,7 @@ public class LocalizationTests : IDisposable
     [InlineData("pt-BR", "pt-PT", "Cancelar", "13 dez")]
     [InlineData("de", "de-DE", "Abbrechen", "13. Dez.")]
     [InlineData("fr", "fr-FR", "Annuler", "13 déc.")]
+    [InlineData("it", "it-IT", "Annulla", "13 dic")]
     [InlineData("ja", "ja-JP", "キャンセル", "12月13日")]
     [InlineData("ko", "ko-KR", "취소", "12월 13일")]
     [InlineData("pl", "pl-PL", "Anuluj", "13 gru")]
@@ -195,8 +196,16 @@ public class LocalizationTests : IDisposable
     public void TheLanguageSettingListsEachLanguageOnce()
     {
         var tags = L10n.Supported.Select(option => option.Tag).ToList();
-        Assert.Equal(new[] { "system", "en", "ar", "de", "es", "fr", "pl", "pt-BR", "vi", "uk", "ko", "ja", "zh-Hans" }, tags);
+        Assert.Equal(new[] { "system", "en", "ar", "de", "es", "fr", "it", "pl", "pt-BR", "vi", "uk", "ko", "ja", "zh-Hans" }, tags);
         Assert.Equal(tags.Count, L10n.Supported.Select(L10n.OptionLabel).Distinct().Count());
+    }
+
+    [Fact]
+    public void ItalianCountsOnlyOneAsSingular()
+    {
+        Assert.Equal(PluralCategory.Other, L10n.SelectPluralCategory("it", 0));
+        Assert.Equal(PluralCategory.One, L10n.SelectPluralCategory("it", 1));
+        Assert.Equal(PluralCategory.Other, L10n.SelectPluralCategory("it", 2));
     }
 
     [Fact]

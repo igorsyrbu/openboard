@@ -330,8 +330,11 @@ public sealed class TaskPanel
     {
         var label = Ui.Text(L10n.Get(key), 13, null, Ui.TextSecondary);
         label.Tip(L10n.Get(key));
+        // A longer name in another language takes a second line instead of being cut off.
+        label.TextWrapping = TextWrapping.Wrap;
+        label.Margin = new Thickness(6, 0, 0, 0);
         propertyLabels.Add((key, label));
-        return Ui.Columns("118,*", Ui.Row(6, icon, label).Margin(0, 0, 8, 0), control);
+        return Ui.Columns("118,*", Ui.Columns("auto,*", icon, label).Margin(0, 0, 8, 0), control);
     }
 
     public void ApplyLanguage()
