@@ -4298,6 +4298,30 @@ mod tests {
     }
 
     #[test]
+    fn create_task_handles_extreme_sort_order_bounds_without_overflow() {
+        let primary = store();
+        let web = primary.create_project("Website".into()).unwrap();
+        let todo = lane(&primary, &web, TaskStatus::Todo);
+
+        let existing = primary.create_task(todo.id.clone(), "Existing".into(), false).unwrap();
+        {
+            let conn = primary.tests_connection();
+            conn.execute("UPDATE task SET sort_order = ?2 WHERE id = ?1", rusqlite::params![&existing.id, i64::MIN])
+                .unwrap();
+        }
+        primary.create_task(todo.id.clone(), "Top".into(), true).unwrap();
+        assert_eq!(titles_in(&primary, &todo), vec!["Top", "Existing"]);
+
+        {
+            let conn = primary.tests_connection();
+            conn.execute("UPDATE task SET sort_order = ?2 WHERE id = ?1", rusqlite::params![&existing.id, i64::MAX])
+                .unwrap();
+        }
+        primary.create_task(todo.id.clone(), "Bottom".into(), false).unwrap();
+        assert_eq!(titles_in(&primary, &todo), vec!["Top", "Existing", "Bottom"]);
+    }
+
+    #[test]
     fn task_details_loads_links_attachments_and_history_in_one_call() {
         let root = std::env::temp_dir().join(format!("openboard-details-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();

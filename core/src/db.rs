@@ -1740,13 +1740,36 @@ pub(crate) fn task_ids_and_orders_in_lane(
 }
 
 /// O(1) sort_order computation via `task_by_lane (lane_id, sort_order)` index.
+/// Falls back to renumbering the lane when the boundary is already at `i64::MIN` or `i64::MAX`.
 pub(crate) fn next_task_sort_order(conn: &Connection, lane_id: &str, at_top: bool) -> Result<i64, CoreError> {
     let sql = if at_top {
-        "SELECT COALESCE(MIN(sort_order), 2) - 1 FROM task WHERE lane_id = ?1"
+        "SELECT MIN(sort_order) FROM task WHERE lane_id = ?1"
     } else {
-        "SELECT COALESCE(MAX(sort_order), 0) + 1 FROM task WHERE lane_id = ?1"
+        "SELECT MAX(sort_order) FROM task WHERE lane_id = ?1"
     };
-    Ok(conn.prepare_cached(sql)?.query_row([lane_id], |row| row.get(0))?)
+    let edge: Option<i64> = conn.prepare_cached(sql)?.query_row([lane_id], |row| row.get(0))?;
+    let next = match edge {
+        None => 1,
+        Some(value) => {
+            let candidate = if at_top { value.checked_sub(1) } else { value.checked_add(1) };
+            if let Some(order) = candidate {
+                order
+            } else {
+                let ids = task_ids_in_lane(conn, lane_id)?;
+                if at_top {
+                    let mut stmt = conn.prepare_cached("UPDATE task SET sort_order = ?2 WHERE id = ?1")?;
+                    for (i, id) in ids.iter().enumerate() {
+                        stmt.execute(params![id, i as i64 + 2])?;
+                    }
+                    1
+                } else {
+                    write_task_order(conn, &ids)?;
+                    ids.len() as i64 + 1
+                }
+            }
+        }
+    };
+    Ok(next)
 }
 
 /// Places `task_id` at visible `index` inside `lane_id` in O(1) SQL UPDATEs whenever a gap or edge
