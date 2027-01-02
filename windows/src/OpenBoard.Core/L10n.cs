@@ -35,6 +35,7 @@ public static class L10n
         new AppLanguageOption("de", "Deutsch", false),
         new AppLanguageOption("es", "Español", false),
         new AppLanguageOption("fr", "Français", false),
+        new AppLanguageOption("it", "Italiano", false),
         new AppLanguageOption("pl", "Polski", false),
         new AppLanguageOption("pt-BR", "Português (Brasil)", false),
         new AppLanguageOption("vi", "Tiếng Việt", false),
@@ -106,6 +107,7 @@ public static class L10n
         if (lower == "uk" || lower.StartsWith("uk-", StringComparison.Ordinal)) return "uk";
         if (lower == "de" || lower.StartsWith("de-", StringComparison.Ordinal)) return "de";
         if (lower == "fr" || lower.StartsWith("fr-", StringComparison.Ordinal)) return "fr";
+        if (lower == "it" || lower.StartsWith("it-", StringComparison.Ordinal)) return "it";
         if (lower == "ja" || lower.StartsWith("ja-", StringComparison.Ordinal)) return "ja";
         if (lower == "ko" || lower.StartsWith("ko-", StringComparison.Ordinal)) return "ko";
         return "en";
