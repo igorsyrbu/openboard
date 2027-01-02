@@ -404,6 +404,13 @@ pub(crate) fn import(connection: &mut Connection, json: &str, mode: ImportMode) 
     validate(&file)?;
 
     let transaction = db::write(connection)?;
+    let touched: HashSet<&str> = file
+        .projects
+        .iter()
+        .map(|project| project.id.as_str())
+        .chain(file.tasks.iter().map(|task| task.project_id.as_str()))
+        .collect();
+    let orders = db::orders(&transaction, &touched)?;
     if mode == ImportMode::Replace {
         record_replaced(&transaction, &file)?;
         transaction.execute_batch(
@@ -599,6 +606,7 @@ pub(crate) fn import(connection: &mut Connection, json: &str, mode: ImportMode) 
             Attachment { filename: attachment.filename.trim().to_string(), mime_type, ..attachment.clone() };
         db::write_attachment(&transaction, &normalized)?;
     }
+    db::record_orders(&transaction, &touched, &orders)?;
     transaction.commit()?;
 
     Ok(ImportSummary { projects: file.projects.len() as u32, tasks: file.tasks.len() as u32 })
@@ -765,7 +773,7 @@ fn as_import_error(error: CoreError) -> CoreError {
 #[cfg(test)]
 mod tests {
     use crate::attachments::AttachmentCopies;
-    use crate::model::{Priority, TaskStatus};
+    use crate::model::{PinKind, Priority, TaskStatus};
     use crate::store::{IN_MEMORY, ProjectStore};
 
     use super::*;
@@ -948,6 +956,107 @@ mod tests {
         );
         peer.apply_changes(&delta).unwrap();
         assert!(peer.time_entries(kept_task.id).unwrap().is_empty());
+    }
+
+    /// A device that has everything in `source`, with its id and the last change it got.
+    fn synced_peer(source: &ProjectStore) -> (std::sync::Arc<ProjectStore>, String, i64) {
+        let peer = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        let peer_id = peer.device().unwrap();
+        let initial = source.changes_for(0, 100_000, &peer_id, "").unwrap();
+        peer.apply_changes(&initial).unwrap();
+        (peer, peer_id, initial.last().unwrap()["seq"].as_i64().unwrap())
+    }
+
+    /// Turns the order of the items around in an export file.
+    fn reverse(items: &mut serde_json::Value) {
+        for item in items.as_array_mut().unwrap() {
+            item["sort_order"] = (10 - item["sort_order"].as_i64().unwrap()).into();
+        }
+    }
+
+    fn task_titles(store: &ProjectStore, project_id: &str) -> Vec<String> {
+        store.tasks(project_id.into()).unwrap().into_iter().map(|task| task.title).collect()
+    }
+
+    #[test]
+    fn a_synced_device_gets_the_order_an_import_gave() {
+        for mode in [ImportMode::Merge, ImportMode::Replace] {
+            let source = ProjectStore::open(IN_MEMORY.into()).unwrap();
+            let project = source.create_project("Web".into()).unwrap();
+            source.create_project("App".into()).unwrap();
+            let todo = lane(&source, &project.id, TaskStatus::Todo);
+            let titles = ["One", "Two", "Three"];
+            let tasks = titles.map(|title| source.create_task(todo.id.clone(), title.into(), false).unwrap());
+            for task in &tasks[..2] {
+                source.pin_item(PinKind::Task, task.id.clone()).unwrap();
+            }
+            let (peer, peer_id, seen) = synced_peer(&source);
+
+            // The file has them the other way round, and a new task first.
+            let mut file: serde_json::Value = serde_json::from_str(&source.export_json().unwrap()).unwrap();
+            for list in ["projects", "lanes", "tasks", "pins"] {
+                reverse(&mut file[list]);
+            }
+            let mut new = file["tasks"][0].clone();
+            (new["id"], new["title"], new["sort_order"], new["number"]) =
+                ("new".into(), "New".into(), 0.into(), 0.into());
+            file["tasks"].as_array_mut().unwrap().push(new);
+            source.import_json(file.to_string(), mode).unwrap();
+            peer.apply_changes(&source.changes_for(seen, 100_000, &peer_id, "").unwrap()).unwrap();
+
+            let projects = |store: &ProjectStore| -> Vec<String> {
+                store.projects(true).unwrap().into_iter().map(|project| project.name).collect()
+            };
+            let lanes = |store: &ProjectStore| -> Vec<String> {
+                store.lanes(project.id.clone()).unwrap().into_iter().map(|lane| lane.name).collect()
+            };
+            let pins = |store: &ProjectStore| -> Vec<String> {
+                store.pins(project.id.clone()).unwrap().into_iter().map(|pin| pin.item_id).collect()
+            };
+            assert_eq!(task_titles(&source, &project.id), ["New", "Three", "Two", "One"], "{mode:?}");
+            assert_eq!(task_titles(&peer, &project.id), task_titles(&source, &project.id), "{mode:?}");
+            assert_eq!(lanes(&peer), lanes(&source), "{mode:?}");
+            assert_eq!(projects(&source), ["App", "Web"], "{mode:?}");
+            assert_eq!(projects(&peer), projects(&source), "{mode:?}");
+            assert_eq!(pins(&source), [tasks[1].id.clone(), tasks[0].id.clone()], "{mode:?}");
+            assert_eq!(pins(&peer), pins(&source), "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn a_synced_device_gets_the_order_of_tasks_an_import_moved_to_an_empty_or_new_lane() {
+        for (mode, new_lane) in
+            [ImportMode::Merge, ImportMode::Replace].into_iter().flat_map(|mode| [(mode, false), (mode, true)])
+        {
+            let source = ProjectStore::open(IN_MEMORY.into()).unwrap();
+            let project = source.create_project("Web".into()).unwrap();
+            let todo = lane(&source, &project.id, TaskStatus::Todo);
+            for title in ["One", "Two", "Three"] {
+                source.create_task(todo.id.clone(), title.into(), false).unwrap();
+            }
+            let (peer, peer_id, seen) = synced_peer(&source);
+
+            // The file has the tasks in another lane, the other way round.
+            let mut file: serde_json::Value = serde_json::from_str(&source.export_json().unwrap()).unwrap();
+            let mut target = lane(&source, &project.id, TaskStatus::Doing);
+            if new_lane {
+                (target.id, target.name, target.sort_order) = ("review".into(), "Review".into(), 9);
+                file["lanes"].as_array_mut().unwrap().push(serde_json::to_value(&target).unwrap());
+            }
+            reverse(&mut file["tasks"]);
+            for task in file["tasks"].as_array_mut().unwrap() {
+                (task["lane_id"], task["status"]) = (target.id.clone().into(), "doing".into());
+            }
+            source.import_json(file.to_string(), mode).unwrap();
+            peer.apply_changes(&source.changes_for(seen, 100_000, &peer_id, "").unwrap()).unwrap();
+
+            for store in [&source, &peer] {
+                let tasks = store.tasks(project.id.clone()).unwrap();
+                assert!(tasks.iter().all(|task| task.lane_id == target.id), "{mode:?}, new lane: {new_lane}");
+                let titles = task_titles(store, &project.id);
+                assert_eq!(titles, ["Three", "Two", "One"], "{mode:?}, new lane: {new_lane}");
+            }
+        }
     }
 
     #[test]

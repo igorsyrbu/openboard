@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -1951,6 +1951,51 @@ pub(crate) fn set_pin_order(conn: &Connection, ordered_ids: &[String]) -> Result
         let target = Target { entity: "project", id: &project_id, project_id: &project_id };
         feed::record_order(conn, &target, "pins", &before, &after, false)
     })
+}
+
+/// A list whose order syncs: whose it is, its project, and what it lists, as the change feed names them.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct OrderedList {
+    entity: &'static str,
+    id: String,
+    project_id: String,
+    field: &'static str,
+}
+
+/// The orders an import can change without a move: the projects, and each project's lanes, pins, and tasks by lane.
+pub(crate) fn orders(
+    conn: &Connection,
+    project_ids: &HashSet<&str>,
+) -> Result<BTreeMap<OrderedList, Vec<String>>, CoreError> {
+    let mut orders = BTreeMap::new();
+    let mut add = |entity, id: &str, project_id: &str, field, sql| -> Result<Vec<String>, CoreError> {
+        let listed = ids(conn, sql, id)?;
+        orders.insert(OrderedList { entity, id: id.into(), project_id: project_id.into(), field }, listed.clone());
+        Ok(listed)
+    };
+    add("project", "", "", "projects", "SELECT id FROM project WHERE ?1 = ?1 ORDER BY sort_order, created_at")?;
+    for id in project_ids {
+        add("project", id, id, "pins", "SELECT id FROM pin WHERE project_id = ?1 ORDER BY sort_order, id")?;
+        for lane in add("project", id, id, "lanes", "SELECT id FROM lane WHERE project_id = ?1 ORDER BY sort_order")? {
+            add("lane", &lane, id, "tasks", "SELECT id FROM task WHERE lane_id = ?1 ORDER BY sort_order")?;
+        }
+    }
+    Ok(orders)
+}
+
+/// Records the orders that aren't what they were in `before`. A list that was empty, or wasn't there, counts too:
+/// an item moved into it keeps its old place on other devices until an order says otherwise.
+pub(crate) fn record_orders(
+    conn: &Connection,
+    project_ids: &HashSet<&str>,
+    before: &BTreeMap<OrderedList, Vec<String>>,
+) -> Result<(), CoreError> {
+    for (list, after) in orders(conn, project_ids)?.iter().filter(|(_, after)| !after.is_empty()) {
+        let was = before.get(list).map_or(&[][..], Vec::as_slice);
+        let target = Target { entity: list.entity, id: &list.id, project_id: &list.project_id };
+        feed::record_order(conn, &target, list.field, was, after, false)?;
+    }
+    Ok(())
 }
 
 /// Deletes one row of `entity` (`project`, `lane`, `label`, `cycle`, `module`, `task`, `pin`, or
