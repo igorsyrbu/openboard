@@ -84,8 +84,17 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "get_task",
-        description: "Get one work item by id (WEB-12), with its notes and its change history.",
-        schema: || json!({ "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] }),
+        description: "Get one work item by id (WEB-12), with its notes and its change history. Pass brief to skip history and keep only the tail of the notes (notes_truncated is true when shortened).",
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string" },
+                    "brief": { "type": "boolean", "description": "Short handoff: skip history and keep only the tail of notes" }
+                },
+                "required": ["id"]
+            })
+        },
     },
     Tool {
         name: "search_tasks",
@@ -1037,9 +1046,30 @@ fn list_tasks(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     Ok(json!(listed))
 }
 
+/// How much of the end of a task's notes `get_task` with `brief` keeps.
+const BRIEF_NOTES_CHARS: usize = 1000;
+
+/// The last [`BRIEF_NOTES_CHARS`] characters of `notes`, and whether any were dropped. Cuts only
+/// between characters, so any script or emoji stays valid.
+fn brief_notes(notes: &str) -> (&str, bool) {
+    if notes.chars().count() <= BRIEF_NOTES_CHARS {
+        return (notes, false);
+    }
+    let start = notes.char_indices().rev().nth(BRIEF_NOTES_CHARS - 1).map(|(index, _)| index).unwrap_or(0);
+    (&notes[start..], true)
+}
+
 fn get_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
+    let brief = args.flag("brief");
     let (context, task) = find_task(store, &args.required("id")?)?;
     let mut value = context.task_json(&task, true);
+    if brief {
+        let (notes, truncated) = brief_notes(&task.notes);
+        value["notes"] = json!(notes);
+        if truncated {
+            value["notes_truncated"] = json!(true);
+        }
+    }
     let blocked_ids: HashSet<String> = store.blocked_task_ids(Some(context.project.id.clone()))?.into_iter().collect();
     if blocked_ids.contains(&task.id) {
         value["blocked"] = json!(true);
@@ -1070,7 +1100,9 @@ fn get_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     }
     value["subtasks"] =
         json!(store.subtasks(task.id.clone())?.iter().map(|child| context.task_json(child, false)).collect::<Vec<_>>());
-    value["history"] = json!(task_history(store, &task, None)?);
+    if !brief {
+        value["history"] = json!(task_history(store, &task, None)?);
+    }
     Ok(value)
 }
 
@@ -1908,7 +1940,7 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
         if let Some(name) = arg.strip_prefix("--") {
             let key = name.replace('-', "_");
             match key.as_str() {
-                "all" | "top" | "yes" | "archived" | "force" | "replace" | "follow" | "blocked" | "clear" => {
+                "all" | "top" | "yes" | "archived" | "force" | "replace" | "follow" | "blocked" | "clear" | "brief" => {
                     options.insert(key, json!(true));
                 }
                 "no_due" => {
@@ -2008,7 +2040,7 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
             "next_task"
         }
         "show" => {
-            exactly(1, "show <ID>")?;
+            exactly(1, "show <ID> [--brief]")?;
             options.insert("id".into(), json!(positional[0]));
             "get_task"
         }
@@ -3587,6 +3619,98 @@ mod tests {
         assert!(run(&store, tool, json!({ "id": "WEB-1", "entry_id": entry })).is_err());
         run(&store, tool, args).unwrap();
         assert_eq!(mcp("list_time", json!({ "id": "WEB-2" }))["total_seconds"], 0);
+    }
+
+    #[test]
+    fn brief_notes_tail_is_unicode_safe() {
+        let exact = "中😀".repeat(BRIEF_NOTES_CHARS / 2);
+        let (tail, truncated) = brief_notes(&exact);
+        assert_eq!((tail, truncated), (exact.as_str(), false));
+
+        let longer = format!("start-{}", "😀".repeat(BRIEF_NOTES_CHARS + 7));
+        let (tail, truncated) = brief_notes(&longer);
+        assert!(truncated);
+        assert_eq!(tail, "😀".repeat(BRIEF_NOTES_CHARS));
+
+        let mixed = format!("{}😀中文", "é".repeat(BRIEF_NOTES_CHARS));
+        let (tail, truncated) = brief_notes(&mixed);
+        assert!(truncated);
+        assert_eq!(tail, format!("{}😀中文", "é".repeat(BRIEF_NOTES_CHARS - 3)));
+        assert_eq!(brief_notes(""), ("", false));
+    }
+
+    #[test]
+    fn brief_task_handoff_skips_history_and_keeps_state_links_and_notes_tail() {
+        let root = std::env::temp_dir().join(format!("openboard-agent-brief-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let source = root.join("spec.pdf");
+        std::fs::write(&source, b"%PDF-1.4 spec").unwrap();
+        let store = ProjectStore::open(root.join("OpenBoard.sqlite").to_string_lossy().into_owned()).unwrap();
+        let project = store.create_project("Website".into()).unwrap();
+        store.update_project(Project { key: "WEB".into(), ..project }).unwrap();
+
+        let tail = format!("{}😀中文", "é".repeat(BRIEF_NOTES_CHARS - 3));
+        let notes = format!("{} {tail}", "x".repeat(500));
+        run(&store, "create_task", json!({ "project": "WEB", "title": "Handoff", "notes": notes, "priority": "low" }))
+            .unwrap();
+        run(&store, "create_task", json!({ "project": "WEB", "title": "Blocked" })).unwrap();
+        run(&store, "create_task", json!({ "project": "WEB", "title": "Blocker" })).unwrap();
+        run(&store, "create_task", json!({ "project": "WEB", "title": "Short", "notes": "still short" })).unwrap();
+        run(&store, "update_task", json!({ "id": "WEB-1", "priority": "high" })).unwrap();
+        run(&store, "link_task", json!({ "id": "WEB-1", "kind": "blocks", "target": "WEB-2" })).unwrap();
+        run(&store, "link_task", json!({ "id": "WEB-3", "kind": "blocks", "target": "WEB-1" })).unwrap();
+        run(&store, "link_task", json!({ "id": "WEB-1", "kind": "evidence", "target": "https://example.com/run/7" }))
+            .unwrap();
+        let attachment =
+            run(&store, "add_attachment", json!({ "id": "WEB-1", "path": source.to_string_lossy() })).unwrap();
+
+        let normal = run(&store, "get_task", json!({ "id": "WEB-1" })).unwrap();
+        assert!(!normal["history"].as_array().unwrap().is_empty());
+        assert_eq!(normal["notes"], notes);
+        assert!(normal.get("notes_truncated").is_none());
+        assert_eq!(run(&store, "get_task", json!({ "id": "WEB-1", "brief": false })).unwrap(), normal);
+
+        let brief = run(&store, "get_task", json!({ "id": "WEB-1", "brief": true })).unwrap();
+        assert!(brief.get("history").is_none());
+        assert_eq!(brief["notes"], tail);
+        assert_eq!(brief["notes_truncated"], true);
+        for field in ["id", "title", "status", "lane", "priority", "labels", "links", "attachments", "blocked"] {
+            assert_eq!(brief[field], normal[field], "{field}");
+        }
+        let relations: Vec<&str> =
+            brief["links"].as_array().unwrap().iter().filter_map(|link| link["relation"].as_str()).collect();
+        assert!(relations.contains(&"blocks") && relations.contains(&"blocked_by") && relations.contains(&"evidence"));
+        assert_eq!(brief["attachments"][0]["id"], attachment["id"]);
+
+        let short = run(&store, "get_task", json!({ "id": "WEB-4", "brief": true })).unwrap();
+        assert_eq!(short["notes"], "still short");
+        assert!(short.get("notes_truncated").is_none());
+        assert!(short.get("history").is_none());
+
+        // MCP exposes brief as an optional boolean and passes it through.
+        let schema = TOOLS.iter().find(|tool| tool.name == "get_task").unwrap();
+        assert_eq!((schema.schema)()["properties"]["brief"]["type"], "boolean");
+        assert_eq!((schema.schema)()["required"], json!(["id"]));
+        let mcp = |arguments: Value| {
+            let message = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                  "params": { "name": "get_task", "arguments": arguments } });
+            let result = handle_mcp(&store, &message).unwrap()["result"].clone();
+            assert_eq!(result["isError"], false, "{result}");
+            serde_json::from_str::<Value>(result["content"][0]["text"].as_str().unwrap()).unwrap()
+        };
+        assert_eq!(mcp(json!({ "id": "WEB-1", "brief": true })), brief);
+        assert_eq!(mcp(json!({ "id": "WEB-1", "brief": false })), normal);
+        assert_eq!(mcp(json!({ "id": "WEB-1" })), normal);
+
+        // The command parses --brief on `show`.
+        assert_eq!(
+            parse_command(&argv("show|WEB-1|--brief")).unwrap(),
+            Command::Tool("get_task", json!({ "id": "WEB-1", "brief": true }))
+        );
+        assert_eq!(parse_command(&argv("show|WEB-1")).unwrap(), Command::Tool("get_task", json!({ "id": "WEB-1" })));
+
+        drop(store);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
