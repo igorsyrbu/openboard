@@ -318,7 +318,11 @@ public static class Commands
                 var accelerator = new KeyboardAccelerator { Key = key, Modifiers = modifiers };
                 accelerator.Invoked += (_, e) =>
                 {
-                    if (ShouldSkipForAltGr(root, key, modifiers)) return;
+                    if (ShouldSkipForAltGr(root, key, modifiers))
+                    {
+                        e.Handled = false;
+                        return;
+                    }
                     var current = All(shell).FirstOrDefault(item => item.Id == id);
                     if (current is null || !current.IsEnabled()) return;
                     e.Handled = true;
