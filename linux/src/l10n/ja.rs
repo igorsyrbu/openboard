@@ -254,6 +254,9 @@ pub const JA: &[(&str, &str)] = &[
         "プロジェクトとそのすべての作業項目が削除されます。この操作は元に戻せません。",
     ),
     // Settings
+    ("Open work items in", "作業項目の表示先"),
+    ("Side panel", "サイドパネル"),
+    ("Larger window", "大きなウィンドウ"),
     ("Appearance", "外観"),
     ("Language", "言語"),
     ("System", "システム"),

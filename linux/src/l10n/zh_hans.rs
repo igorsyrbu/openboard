@@ -240,6 +240,9 @@ pub const ZH_HANS: &[(&str, &str)] = &[
         "该项目及其所有工作项将被删除。此操作无法撤销。",
     ),
     // Settings
+    ("Open work items in", "工作项打开方式"),
+    ("Side panel", "侧边栏"),
+    ("Larger window", "较大窗口"),
     ("Appearance", "外观"),
     ("Language", "语言"),
     ("System", "系统"),

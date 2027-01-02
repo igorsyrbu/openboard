@@ -86,6 +86,8 @@ pub struct State {
     pub labels: Vec<TaskLabel>,
     pub modules: Vec<Module>,
     pub pins: Vec<Pin>,
+    pub large_editor: bool,
+    pub in_window: bool,
     pub selected: Option<String>,
     pub history_tab: bool,
     pub sidebar: bool,
@@ -123,10 +125,32 @@ impl State {
         Some((task.id.clone(), destination.id.clone(), 0))
     }
 
+    // A change in Settings applies to the next opening, not an edit in progress.
+    fn select_task(&mut self, id: Option<String>) {
+        self.in_window = self.large_editor && id.is_some();
+        self.selected = id;
+    }
+
     /// Hidden by Ctrl S, and while a narrow window shows the task panel.
     pub fn sidebar_shown(&self) -> bool {
-        self.sidebar && !(self.compact && self.selected.is_some())
+        self.sidebar && !(self.compact && !self.in_window && self.selected.is_some())
     }
+}
+
+#[test]
+fn editor_preference_applies_on_open_and_leaves_room_for_the_sidebar() {
+    let mut state = State { sidebar: true, compact: true, ..Default::default() };
+    state.select_task(Some("A".into()));
+    assert!(!state.in_window);
+    assert!(!state.sidebar_shown());
+    state.large_editor = true;
+    assert!(!state.in_window);
+    state.select_task(Some("B".into()));
+    assert!(state.in_window);
+    assert!(state.sidebar_shown());
+    state.select_task(None);
+    assert!(!state.in_window);
+    assert!(state.large_editor);
 }
 
 pub struct App {
@@ -136,6 +160,8 @@ pub struct App {
     pub sidebar: gtk::Box,
     pub page: gtk::Box,
     pub panel: gtk::Box,
+    pub root: gtk::Box,
+    pub editor: gtk::Window,
     pub st: RefCell<State>,
     /// Scroll positions by name, so a rebuilt board stays where it was.
     pub scroll: RefCell<HashMap<String, gtk::Adjustment>>,
@@ -206,6 +232,10 @@ impl App {
         }
     }
 
+    pub fn dialog_parent(&self) -> &gtk::Window {
+        if self.editor.is_visible() { &self.editor } else { self.win.upcast_ref() }
+    }
+
     pub fn adjustment(&self, name: &str) -> gtk::Adjustment {
         self.scroll.borrow_mut().entry(name.to_string()).or_default().clone()
     }
@@ -214,7 +244,7 @@ impl App {
     /// (for example leaving Due date for Notes) doesn't open a modal dialog mid-focus-change.
     pub fn error(&self, message: &str) {
         let message = message.to_string();
-        let win = self.win.clone();
+        let win = self.dialog_parent().clone();
         glib::idle_add_local_once(move || {
             gtk::AlertDialog::builder().message(message).modal(true).build().show(Some(&win));
         });
@@ -262,7 +292,7 @@ impl App {
         if let Some(id) = &s.selected
             && !s.tasks.iter().any(|t| &t.id == id)
         {
-            s.selected = None;
+            s.select_task(None);
         }
     }
 
@@ -284,16 +314,20 @@ impl App {
         sidebar::build(self);
         pages::build(self);
         panel::build(self);
+        if self.st.borrow().in_window && !self.editor.is_visible() {
+            self.editor.present();
+        }
     }
 
     pub fn save_settings(&self) {
         let s = self.st.borrow();
         let show: String = s.show.iter().map(|on| if *on { '1' } else { '0' }).collect();
         let swimlanes = s.swimlanes;
+        let large_editor = s.large_editor;
         let (width, height) = self.win.default_size();
         let maximized = self.win.is_maximized();
         let text = format!(
-            "size={width}x{height}\nmaximized={maximized}\nswimlanes={swimlanes}\nproject={}\nlist={}\nappearance={}\naccent={}\nsidebar={}\nshow={show}\nbacklog={}\ndense={}\nsolid={}\ndone={}\nbackup_files={}\nicon={}\nlanguage={}\n",
+            "size={width}x{height}\nmaximized={maximized}\nswimlanes={swimlanes}\nlarge_editor={large_editor}\nproject={}\nlist={}\nappearance={}\naccent={}\nsidebar={}\nshow={show}\nbacklog={}\ndense={}\nsolid={}\ndone={}\nbackup_files={}\nicon={}\nlanguage={}\n",
             s.pid,
             s.list,
             s.appearance,
@@ -328,7 +362,7 @@ impl App {
             let mut s = self.st.borrow_mut();
             if s.pid != pid {
                 s.pid = pid.to_string();
-                s.selected = None;
+                s.select_task(None);
                 s.filter = Filter::default();
             }
             if matches!(s.view, View::Archived | View::Home) {
@@ -340,7 +374,7 @@ impl App {
     }
 
     pub fn select(self: &Rc<Self>, id: Option<String>) {
-        self.st.borrow_mut().selected = id;
+        self.st.borrow_mut().select_task(id);
         self.refresh();
     }
 
@@ -351,7 +385,7 @@ impl App {
             s.pid = task.project_id.clone();
             s.view = View::Items;
             s.filter = Filter::default();
-            s.selected = Some(task.id.clone());
+            s.select_task(Some(task.id.clone()));
         }
         self.save_settings();
         self.refresh();
@@ -507,6 +541,7 @@ fn load_settings(state: &mut State, win: &gtk::ApplicationWindow) {
             "list" => state.list = value == "true",
             "appearance" => state.appearance = value.parse().unwrap_or(0),
             "accent" => state.accent = value.into(),
+            "large_editor" => state.large_editor = value == "true",
             "sidebar" => state.sidebar = value != "false",
             "show" => value.chars().zip(state.show.iter_mut()).for_each(|(c, on)| *on = c != '0'),
             "swimlanes" => state.swimlanes = value.parse().ok().filter(|n| *n < 4).unwrap_or_default(),
@@ -645,6 +680,14 @@ fn build(application: &gtk::Application) {
         sidebar,
         page,
         panel,
+        root,
+        editor: gtk::Window::builder()
+            .transient_for(&win)
+            .modal(true)
+            .destroy_with_parent(true)
+            .default_width(760)
+            .default_height(720)
+            .build(),
         st: RefCell::new(state),
         scroll: RefCell::default(),
         panel_key: RefCell::default(),
@@ -654,6 +697,27 @@ fn build(application: &gtk::Application) {
         pending: Cell::new(false),
         system,
     });
+
+    app.editor.add_css_class("ob-ob");
+    let weak = Rc::downgrade(&app);
+    app.editor.connect_close_request(move |_| {
+        if let Some(app) = weak.upgrade() {
+            app.select(None);
+        }
+        glib::Propagation::Stop
+    });
+    let keys = gtk::EventControllerKey::new();
+    let weak = Rc::downgrade(&app);
+    keys.connect_key_pressed(move |_, key, _, mods| {
+        let Some(app) = weak.upgrade() else { return glib::Propagation::Proceed };
+        match key {
+            gdk::Key::Escape => app.select(None),
+            gdk::Key::l if mods.contains(gdk::ModifierType::CONTROL_MASK) => dialogs::links::show(&app),
+            _ => return glib::Propagation::Proceed,
+        }
+        glib::Propagation::Stop
+    });
+    app.editor.add_controller(keys);
 
     if let Some(system) = &app.system {
         let a = app.clone();

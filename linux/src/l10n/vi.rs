@@ -245,6 +245,9 @@ pub const VI: &[(&str, &str)] = &[
         "Dự án và mọi hạng mục công việc của nó sẽ bị xóa. Không thể hoàn tác việc này.",
     ),
     // Settings
+    ("Open work items in", "Mở mục công việc trong"),
+    ("Side panel", "Bảng bên"),
+    ("Larger window", "Cửa sổ lớn hơn"),
     ("Appearance", "Giao diện"),
     ("Language", "Ngôn ngữ"),
     ("System", "Hệ thống"),

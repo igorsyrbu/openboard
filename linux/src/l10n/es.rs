@@ -257,6 +257,9 @@ pub const ES: &[(&str, &str)] = &[
         "Se eliminarán el proyecto y todos sus elementos de trabajo. Esta acción no se puede deshacer.",
     ),
     // Settings
+    ("Open work items in", "Abrir elementos de trabajo en"),
+    ("Side panel", "Panel lateral"),
+    ("Larger window", "Ventana más grande"),
     ("Appearance", "Apariencia"),
     ("Language", "Idioma"),
     ("System", "Sistema"),

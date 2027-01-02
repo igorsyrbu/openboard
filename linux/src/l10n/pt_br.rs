@@ -251,6 +251,9 @@ pub const PT_BR: &[(&str, &str)] = &[
         "O projeto e todos os itens de trabalho dele serão excluídos. Não é possível desfazer esta ação.",
     ),
     // Settings
+    ("Open work items in", "Abrir itens de trabalho em"),
+    ("Side panel", "Painel lateral"),
+    ("Larger window", "Janela maior"),
     ("Appearance", "Aparência"),
     ("Language", "Idioma"),
     ("System", "Sistema"),

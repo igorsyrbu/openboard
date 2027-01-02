@@ -125,7 +125,7 @@ fn attach_files(app: &A, task_id: &str, files: &[gio::File]) {
 fn pick_attachments(app: &A, task_id: &str) {
     let dialog = gtk::FileDialog::builder().title(tr!("Add attachments")).build();
     let (a, tid) = (app.clone(), task_id.to_string());
-    dialog.open_multiple(Some(&app.win), gio::Cancellable::NONE, move |result| {
+    dialog.open_multiple(Some(app.dialog_parent()), gio::Cancellable::NONE, move |result| {
         let list = match result {
             Ok(list) => list,
             Err(error) if matches!(error.kind::<gtk::DialogError>(), Some(gtk::DialogError::Dismissed)) => return,
@@ -579,6 +579,18 @@ fn fill_links(slot: &gtk::Box, links: &[OutsideLink]) {
 }
 
 pub fn build(app: &A) {
+    // Move the single editor only when its destination changes, never on a routine refresh.
+    let large = app.st.borrow().in_window;
+    if large != app.editor.child().is_some() {
+        if large {
+            app.root.remove(&app.panel);
+            app.editor.set_child(Some(&app.panel));
+        } else {
+            app.editor.set_visible(false);
+            app.editor.set_child(gtk::Widget::NONE);
+            app.root.append(&app.panel);
+        }
+    }
     let (what, title, notes, agent) = {
         let s = app.st.borrow();
         let task = s.selected.as_ref().and_then(|id| s.tasks.iter().find(|t| &t.id == id));
@@ -588,6 +600,7 @@ pub fn build(app: &A) {
             app.panel_key.replace(None);
             ui::clear(&app.panel);
             app.panel.set_visible(false);
+            app.editor.set_visible(false);
             return;
         };
         let (title, notes) = (task.title.clone(), task.notes.clone());
@@ -704,6 +717,9 @@ pub fn build(app: &A) {
     }
     crumb.append(&ui::glyph(Glyph::Icon("chevron"), 10));
     let number = crate::pages::task_id(&what.key, &task);
+    if large {
+        app.editor.set_title(Some(&number));
+    }
     let clipboard = app.win.clipboard();
     crumb.append(&ui::button(&ui::lbl(&number, "small strong"), "bare", tr!("Copy task ID"), move || {
         clipboard.set_text(&number);

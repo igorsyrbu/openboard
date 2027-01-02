@@ -254,6 +254,9 @@ pub const DE: &[(&str, &str)] = &[
         "Das Projekt und alle seine Aufgaben werden gelöscht. Das lässt sich nicht rückgängig machen.",
     ),
     // Settings
+    ("Open work items in", "Arbeitselemente öffnen in"),
+    ("Side panel", "Seitenbereich"),
+    ("Larger window", "Größerem Fenster"),
     ("Appearance", "Erscheinungsbild"),
     ("Language", "Sprache"),
     ("System", "System"),
